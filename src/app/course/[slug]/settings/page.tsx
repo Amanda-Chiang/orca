@@ -8,6 +8,7 @@ import { useCramming, useOrca } from "@/lib/store";
 import { BackButton } from "@/components/layout/BackButton";
 import { Screen } from "@/components/layout/Screen";
 import { Card } from "@/components/ui/Card";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { Button } from "@/components/ui/Button";
 import { ConfigRow, REVIEW_LABELS } from "@/components/config/ConfigRow";
 import { NotesForOrca } from "@/components/config/NotesForOrca";
@@ -92,28 +93,40 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
     }
   };
 
+  const status = problem ?? problemWithTimes;
   return (
-    <Screen bg="ocean" className="overflow-auto" data-cram={cram ? "1" : undefined}>
-      <header className="flex items-center gap-[12px] px-[24px] pt-[20px]">
+    <Screen bg="ocean" className="h-screen-below-bar max-h-screen-below-bar" data-cram={cram ? "1" : undefined}>
+      <header className="flex shrink-0 items-center gap-[12px] px-[24px] pt-[18px]">
         <BackButton href={`/course/${course.slug}`} />
-        <div>
-          <h1 className="text-[40px] font-bold leading-none text-prussian">{course.name} settings</h1>
-          <p className="mt-[5px] text-[14px] font-medium text-wisteria-deep">Overrides for this course only. They take priority over your master settings.</p>
+        <h1 className="flex min-w-0 items-center gap-[10px] text-[32px] font-bold leading-none text-prussian">
+          <span className="truncate">{course.name} settings</span>
+          <InfoTip label="About course settings">Overrides for this course only. They take priority over your master settings, and your study preferences in Settings still apply.</InfoTip>
+        </h1>
+        <div className="ml-auto flex shrink-0 items-center gap-[12px]">
+          {status && <span role="alert" className="text-[14px] font-semibold text-bad-text">{status}</span>}
+          {saved && <span role="status" aria-label="Saved" className="text-[14px] font-semibold text-good-deep">Saved</span>}
+          <Button size="sm" onClick={() => void save()} disabled={saving || problemWithTimes !== null}>{saving ? "Saving…" : "Save"}</Button>
         </div>
       </header>
 
-      <motion.div variants={stagger(0.05, 0.08)} initial="hidden" animate="show" className="flex min-w-[1102px] items-start gap-[12px] px-[24px] pb-[28px] pt-[20px]">
-        <div className="flex w-[600px] flex-col gap-[12px]">
+      {/* Two columns that fit the window (owner, 2026-11-28): reviews on the left, the class's times and notes on the right. */}
+      <motion.div variants={stagger(0.05, 0.08)} initial="hidden" animate="show" className="flex min-h-0 flex-1 items-start gap-[14px] px-[24px] pb-[16px] pt-[16px]">
+        <div className="flex min-w-0 flex-1 flex-col gap-[14px]">
           <motion.div variants={fadeUp}>
-            <Card className="flex flex-col gap-[12px] px-[24px] pb-[22px] pt-[20px]">
-              <div className="flex flex-col gap-[4px]">
-                <h2 className="text-[22px] font-bold text-prussian">Course review settings</h2>
-                <p className="text-[14px] font-medium text-wisteria-deep">{inheritsConfig ? "Using master review settings until you edit a row." : "This course has its own review override."}</p>
+            <Card className="flex flex-col gap-[12px] px-[22px] pb-[18px] pt-[18px]">
+              <div className="flex items-center justify-between gap-[12px]">
+                <h2 className="text-[20px] font-bold text-prussian">Review settings</h2>
+                {inheritsConfig ? (
+                  <span className="text-[13px] font-semibold text-wisteria-deep">Using your master settings</span>
+                ) : (
+                  <Button size="xs" variant="ghost" onClick={() => change({ config: null })}>Use master settings</Button>
+                )}
               </div>
               <motion.div variants={stagger(0, 0.05)} className="flex flex-col gap-[10px]">
                 {(["quick", "deep", "exam"] as const).map((key) => (
                   <div key={key} className="flex flex-col gap-[8px]">
                     <ConfigRow
+                      compact
                       allowNever={key !== "exam"}
                       label={REVIEW_LABELS[key]}
                       row={config[key]}
@@ -123,7 +136,7 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
                       }}
                     />
                     {key === "quick" && config.quick.cadence === "Daily" && classCadence(schedule.meetings) && (
-                      <p className="pl-[180px] text-[13px] font-medium text-wisteria-deep">
+                      <p className="pl-[104px] text-[12px] font-medium text-wisteria-deep">
                         Every day.
                         <button type="button" onClick={() => changeConfig({ ...config, quick: { ...config.quick, cadence: classCadence(schedule.meetings)! } })} className="ml-[8px] font-bold underline">
                           Review the day before class instead
@@ -132,6 +145,7 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
                     )}
                     {key !== "exam" && (
                       <ReviewDays
+                        compact
                         label={REVIEW_LABELS[key]}
                         cadence={config[key].cadence}
                         picked={key === "quick" ? schedule.quickDays : schedule.deepDays}
@@ -142,38 +156,31 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
                   </div>
                 ))}
               </motion.div>
-              {!inheritsConfig && <Button size="sm" variant="ghost" className="self-start" onClick={() => change({ config: null })}>Use master review settings</Button>}
             </Card>
           </motion.div>
-          <motion.div variants={fadeUp}>
-            <NotesForOrca scope="course" value={notes} onChange={(v) => change({ notes: v })} />
-          </motion.div>
-          <motion.div variants={fadeUp} className="flex items-center justify-end gap-[12px]">
-            {(problem ?? problemWithTimes) && <span role="alert" className="text-[14px] font-semibold text-bad-text">{problem ?? problemWithTimes}</span>}
-            {saved && <span role="status" aria-label="Saved" className="text-[14px] font-semibold text-good-deep">Saved</span>}
-            <Button size="sm" onClick={() => void save()} disabled={saving || problemWithTimes !== null}>{saving ? "Saving…" : "Save"}</Button>
+          <motion.div variants={fadeUp} className="flex">
+            <DeleteCourse
+              compact
+              course={course}
+              onDeleted={() => {
+                router.replace("/");
+                void refresh();
+              }}
+            />
           </motion.div>
         </div>
-        <motion.aside variants={fadeUp} className="flex w-[490px] flex-col gap-[12px]">
-          <Card className="flex flex-col gap-[8px] px-[20px] py-[20px]" tone="alice" lip={4}>
-            <p className="text-[13px] font-bold uppercase tracking-[0.08em] text-wisteria-deep">Course override</p>
-            <h2 className="text-[22px] font-bold leading-tight text-prussian">{course.name}</h2>
-            <p className="pt-[4px] text-[14px] font-medium leading-relaxed text-wisteria-deep">Review settings: {inheritsConfig ? "inheriting master settings" : "course override"}. Notes for Orca: {notes.trim() ? "set for this class" : "none for this class"}; your study preferences in Settings apply too.</p>
+        <motion.aside variants={fadeUp} className="flex max-h-full w-[500px] shrink-0 flex-col gap-[14px] self-stretch">
+          {/* The class times scroll inside their card once there are more than fit. */}
+          <Card className="flex min-h-0 shrink flex-col gap-[12px] px-[22px] pb-[18px] pt-[18px]">
+            <h2 className="flex items-center gap-[8px] text-[20px] font-bold text-prussian">
+              Class times
+              <InfoTip label="About class times">When this class meets each week. A twice-a-week or weekly review lands the day before class unless you pick its days.</InfoTip>
+            </h2>
+            <ClassMeetings fit meetings={schedule.meetings} onChange={changeMeetings} />
           </Card>
-          <Card className="flex flex-col gap-[12px] px-[20px] pb-[22px] pt-[20px]">
-            <div className="flex flex-col gap-[4px]">
-              <h2 className="text-[22px] font-bold text-prussian">Class times</h2>
-              <p className="text-[14px] font-medium text-wisteria-deep">When this class meets each week. A twice-a-week or weekly review lands the day before class unless you pick its days in the review settings.</p>
-            </div>
-            <ClassMeetings meetings={schedule.meetings} onChange={changeMeetings} />
-          </Card>
-          <DeleteCourse
-            course={course}
-            onDeleted={() => {
-              router.replace("/");
-              void refresh();
-            }}
-          />
+          <div className="shrink-0">
+            <NotesForOrca scope="course" rows={3} value={notes} onChange={(v) => change({ notes: v })} />
+          </div>
         </motion.aside>
       </motion.div>
     </Screen>

@@ -26,7 +26,7 @@ const COPY = {
   },
 } as const;
 
-export function NotesForOrca({ scope, value, onChange }: { scope: "account" | "course"; value: string; onChange: (value: string) => void }) {
+export function NotesForOrca({ scope, value, onChange, rows = 4 }: { scope: "account" | "course"; value: string; onChange: (value: string) => void; rows?: number }) {
   const copy = COPY[scope];
   return (
     <Card className="flex flex-col gap-[10px] px-[22px] pb-[16px] pt-[18px]" data-part="notes-for-orca">
@@ -41,10 +41,10 @@ export function NotesForOrca({ scope, value, onChange }: { scope: "account" | "c
         value={value}
         onChange={(e) => onChange(e.target.value)}
         maxLength={LIMITS.notesChars}
-        rows={4}
+        rows={rows}
         aria-label={copy.title}
         placeholder={copy.placeholder}
-        className="min-h-[100px] w-full resize-y rounded-[16px] border-2 border-alice-deep bg-parchment px-[16px] py-[12px] text-[16px] text-prussian outline-none focus:border-wisteria"
+        className="min-h-[76px] w-full resize-y rounded-[16px] border-2 border-alice-deep bg-parchment px-[16px] py-[12px] text-[16px] text-prussian outline-none focus:border-wisteria"
       />
       <p className="-mt-[4px] self-end text-[12px] font-semibold text-wisteria-deep">
         {value.length.toLocaleString()} / {LIMITS.notesChars.toLocaleString()}
