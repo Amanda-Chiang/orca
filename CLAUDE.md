@@ -271,7 +271,12 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   `src/lib/server/google.ts`). **Calendar is read only** (owner, 2026-11-28: Orca reads the student's calendars; the
   writer that kept an "Orca" calendar in Google is gone, and the subscription feed puts Orca's dates in their calendar
   app): `GET /api/google/calendar/events` reads the shown days' events from every calendar they show in Google (not
-  one named "Orca", the feed), never stored, and the calendar page draws them dashed (`src/lib/google/events.ts`).
+  one named "Orca", the feed), never stored, and the calendar page draws them dashed (`src/lib/google/events.ts`). Since
+  2026-11-28 (owner) they also plan (`src/lib/google/planning.ts`, read through `src/lib/google/client.ts`): cram
+  setup shows each day's free hours (8:00–23:00 minus Busy events) and "Use my free time" (`cram-from-google`) fills the
+  rows with half of it, at most 6 h; a course's settings has "Fill from Google Calendar" (`class-times-from-google`),
+  which adds the weekly slots of events named after the course (name or short name) seen on two days in the next three
+  weeks. Both only suggest; the student edits and saves.
   The `calendar_*` columns of `google_connections` are unused since. Public `/privacy` and `/terms` (for Google's
   Branding) must match the scopes. Drive: Add material's "Google Drive" opens Google's picker on My Drive's folders
   (select a folder's files; `drive.file` can't read a picked folder) (`src/lib/google-picker.ts`, a `drive.file` token from

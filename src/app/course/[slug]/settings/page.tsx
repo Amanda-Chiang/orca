@@ -11,7 +11,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { ConfigRow, REVIEW_LABELS } from "@/components/config/ConfigRow";
 import { NotesForOrca } from "@/components/config/NotesForOrca";
-import { ClassMeetings, meetingProblem } from "@/components/config/ClassMeetings";
+import { ClassMeetings, FromGoogleCalendar, meetingProblem } from "@/components/config/ClassMeetings";
 import { ReviewDays } from "@/components/config/ReviewDays";
 import { DeleteCourse } from "@/components/config/DeleteCourse";
 import { classCadence } from "@/lib/mastery/review-days";
@@ -166,6 +166,7 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
               <p className="text-[14px] font-medium text-wisteria-deep">When this class meets each week. A twice-a-week or weekly review lands the day before class unless you pick its days in the review settings.</p>
             </div>
             <ClassMeetings meetings={schedule.meetings} onChange={changeMeetings} />
+            <FromGoogleCalendar course={course} meetings={schedule.meetings} onChange={changeMeetings} />
           </Card>
           <DeleteCourse
             course={course}
