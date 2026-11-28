@@ -22,6 +22,8 @@ export interface GoogleCalendarEvent {
   allDay: boolean;
   start: string;
   end: string;
+  /** Blocks time (Google's "Busy"); an event marked Free doesn't. */
+  busy: boolean;
 }
 
 /** null for a cancelled or malformed event. A title-less event is "Busy", as Google shows one it can't name. */
@@ -31,7 +33,7 @@ export function fromGoogleEvent(e: RawGoogleEvent, calendar: string): GoogleCale
   const start = allDay ? e.start?.date : e.start?.dateTime;
   const end = allDay ? e.end?.date : e.end?.dateTime;
   if (!start || !end) return null;
-  return { id: e.id, calendar, title: e.summary?.trim() || "Busy", allDay, start, end };
+  return { id: e.id, calendar, title: e.summary?.trim() || "Busy", allDay, start, end, busy: e.transparency !== "transparent" };
 }
 
 /** A Google event on one day of Orca's calendar. */
@@ -45,7 +47,7 @@ export interface GoogleEntry {
   time: string | null;
 }
 
-function localDayAndTime(instant: string, timeZone: string): { day: string; time: string } {
+export function localDayAndTime(instant: string, timeZone: string): { day: string; time: string } {
   const d = new Date(instant);
   if (Number.isNaN(d.getTime())) throw new Error(`Not a time: ${instant}`);
   const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);

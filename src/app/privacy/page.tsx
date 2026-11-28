@@ -35,8 +35,9 @@ export default function PrivacyPage() {
         <li>
           <strong>Google Calendar</strong> (scopes <code>calendar.events.readonly</code> and <code>calendar.calendarlist.readonly</code>): Orca reads
           the list of your calendars and the events on them, read only, to
-          show them beside your exams, due dates and review days in Orca&apos;s calendar. Orca never creates, changes or deletes
-          anything in your Google Calendar. Event details are fetched when needed and are not kept after they are shown.
+          show them beside your exams, due dates and review days in Orca&apos;s calendar, to suggest study hours from your free time when you set up a cram, and to
+          suggest a course&apos;s class times from events named after it, and, if you connect your own AI assistant, to let it ask about the day&apos;s events while it plans a cram day with you. Orca never creates, changes or deletes
+          anything in your Google Calendar. Events are read when needed and not stored; only class times you choose to save are kept, with your course.
         </li>
         <li>
           <strong>Google Drive</strong> (scope <code>drive.file</code>): Orca can open only the files you pick in Google&apos;s file picker. It

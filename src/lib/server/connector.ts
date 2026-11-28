@@ -13,6 +13,7 @@ import { setPreferences } from "@/lib/server/connector/preferences";
 import { checkNotes } from "@/lib/pipeline/notes";
 import { LIMITS } from "@/lib/limits";
 import { cramFields } from "@/lib/server/connector/cram-plan";
+import { calendarToday } from "@/lib/server/connector/calendar-today";
 import { logEvidence } from "@/lib/server/connector/log-evidence";
 import { materialFor } from "@/lib/server/connector/material-for";
 import type { ExamScope, MaterialType, ObjectiveSignal } from "@/lib/data";
@@ -309,6 +310,8 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       ...cram,
       readiness: ready?.readiness ?? null,
       lastSession: (await recentSessions(db, ownerId, courseId, 1))[0] ?? null,
+      // The day's events to ask about, only while a plan runs, today (not an asOf rehearsal) and with Google Calendar connected.
+      ...(cram.plan && !options.asOf ? await calendarToday(db, ownerId, at, timezone) : {}),
     };
   };
 

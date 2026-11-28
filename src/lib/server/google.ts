@@ -36,13 +36,14 @@ export function redirectUri(request: Request): string {
 }
 
 export class GoogleError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-    /** Google refused the stored refresh token: the student must connect again. */
-    public reconnect = false,
-  ) {
+  status: number;
+  /** Google refused the stored refresh token: the student must connect again. */
+  reconnect: boolean;
+  // No parameter properties: unit tests load this module through the connector with type stripping.
+  constructor(status: number, message: string, reconnect = false) {
     super(message);
+    this.status = status;
+    this.reconnect = reconnect;
   }
 }
 

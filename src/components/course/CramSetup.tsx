@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DEFAULT_CONFIG, type Course, type Exam, type ExamScope, type Material, type MaterialType, type Objective } from "@/lib/data";
 import { hoursFromDuration, perDayHours, remainingDays, weekdayName } from "@/lib/course/cram-page";
+import { addDays } from "@/lib/mastery/agenda";
+import { type GoogleRead, readGoogleCalendar } from "@/lib/google/client";
+import { type DayFree, freeTime } from "@/lib/google/planning";
 import { scopeFromSetup, splitByMaterials } from "@/lib/course/exam-card";
 import { HOUR_STEP, budgetFromPerDay, isHalfHours, perDayOf } from "@/lib/mastery/cram-budget";
 import { NOT_WEAK } from "@/lib/mastery/cram-plan";
@@ -62,6 +65,22 @@ export function CramSetup({ exam, course, candidates, materials, catalogue, mast
   const hoursOk = hoursByDay.every((h) => h !== null);
   const studyDays = days.filter((d, i) => (hoursByDay[i] ?? 0) > 0);
   const total = hoursOk ? hoursByDay.reduce((sum, h) => sum + (h ?? 0), 0) : 0;
+  // Free time from the student's Google Calendar, when it's connected (owner, 2026-11-28): each row
+  // shows it, and "Use my free time" fills the rows with the suggested hours. Read now, never stored.
+  const [google, setGoogle] = useState<GoogleRead>({ status: "off" });
+  const firstDay = days[0];
+  const lastDay = days.at(-1);
+  useEffect(() => {
+    if (!firstDay || !lastDay) return;
+    const ctrl = new AbortController();
+    const to = addDays(lastDay, 1) < addDays(firstDay, 45) ? addDays(lastDay, 1) : addDays(firstDay, 45);
+    void readGoogleCalendar(firstDay, to, ctrl.signal).then((r) => {
+      if (!ctrl.signal.aborted) setGoogle(r);
+    });
+    return () => ctrl.abort();
+  }, [firstDay, lastDay]);
+  const free: Record<string, DayFree> = google.status === "on" ? freeTime(google.events, days, Intl.DateTimeFormat().resolvedOptions().timeZone) : {};
+  const useFreeTime = () => setPerDay((map) => ({ ...map, ...Object.fromEntries(Object.entries(free).map(([d, f]) => [d, String(f.suggested)])) }));
   const fillAll = (text: string) => {
     setSame(text);
     if (parseHours(text) !== null) setPerDay(Object.fromEntries(days.map((d) => [d, text])));
@@ -163,6 +182,12 @@ export function CramSetup({ exam, course, candidates, materials, catalogue, mast
         <label className="flex items-center gap-[8px] text-[13px] font-semibold text-wisteria-deep">
           <input type="number" min={0} max={24} step={HOUR_STEP} value={same} onChange={(e) => fillAll(e.target.value)} aria-label="Same for every day" data-part="cram-hours" className={`${FIELD} w-[88px]`} />
           Same for every day
+          {google.status === "on" && (
+            <Button size="xs" variant="ghost" onClick={useFreeTime} data-part="cram-from-google">
+              Use my free time
+            </Button>
+          )}
+          {google.status === "error" && <span className="text-bad-text" data-part="cram-google-error">{google.message}</span>}
         </label>
         {days.length > 0 && (
           <ul className="flex max-h-[240px] flex-col gap-[4px] overflow-auto rounded-[12px] border-2 border-alice-deep bg-parchment px-[12px] py-[8px]" data-part="cram-days">
@@ -173,6 +198,11 @@ export function CramSetup({ exam, course, candidates, materials, catalogue, mast
                   <span className={`text-[14px] font-semibold ${day === today ? "text-wisteria-deep" : "text-prussian"}`}>
                     {dayLabel(day)}
                     {day === today ? " · today" : ""}
+                    {free[day] && (
+                      <span className="ml-[8px] text-[12px] font-medium text-wisteria-deep" data-part="cram-day-free">
+                        {hoursText(free[day].free)}h free
+                      </span>
+                    )}
                   </span>
                   <label className="flex items-center gap-[6px] text-[13px] font-semibold text-wisteria-deep">
                     <input
