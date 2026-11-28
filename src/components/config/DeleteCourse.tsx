@@ -18,7 +18,7 @@ async function deleteCourseRequest(courseId: string) {
  * "Delete this course" on a course's settings page, behind a confirmation. The course is
  * soft-deleted on the server (DELETE /api/courses/:id); `onDeleted` runs after it succeeds.
  */
-export function DeleteCourse({ course, onDeleted }: { course: { id: string; name: string }; onDeleted: () => void }) {
+export function DeleteCourse({ course, onDeleted, compact = false }: { course: { id: string; name: string }; onDeleted: () => void; /** Just the button (the course settings page, which fits the window); the pop-up says what goes. */ compact?: boolean }) {
   const [open, setOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -49,6 +49,11 @@ export function DeleteCourse({ course, onDeleted }: { course: { id: string; name
 
   return (
     <>
+      {compact ? (
+        <Button size="sm" variant="danger" className="self-start" onClick={() => setOpen(true)} data-part="delete-course">
+          Delete this course
+        </Button>
+      ) : (
       <Card className="flex flex-col gap-[12px] px-[20px] pb-[22px] pt-[20px]">
         <div className="flex flex-col gap-[4px]">
           <h2 className="text-[22px] font-bold text-bad-text">Delete this course</h2>
@@ -58,6 +63,7 @@ export function DeleteCourse({ course, onDeleted }: { course: { id: string; name
           Delete this course
         </Button>
       </Card>
+      )}
 
       <AnimatePresence>
         {open && (

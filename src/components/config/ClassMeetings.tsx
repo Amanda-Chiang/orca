@@ -28,13 +28,14 @@ function TimeInput({ label, value, onChange }: { label: string; value: string; o
 }
 
 /** When a class meets each week: a weekday and a start and end time per meeting. */
-export function ClassMeetings({ meetings, onChange }: { meetings: ClassMeeting[]; onChange: (m: ClassMeeting[]) => void }) {
+export function ClassMeetings({ meetings, onChange, fit = false }: { meetings: ClassMeeting[]; onChange: (m: ClassMeeting[]) => void; /** In a card that fits the window: the times scroll inside it once there are many, and Add is smaller. */ fit?: boolean }) {
   const set = (i: number, m: ClassMeeting) => onChange(meetings.map((x, j) => (j === i ? m : x)));
   const last = meetings.at(-1);
   return (
-    <div className="flex flex-col gap-[10px]" data-part="class-meetings">
+    <div className={fit ? "flex min-h-0 flex-col gap-[10px]" : "flex flex-col gap-[10px]"} data-part="class-meetings">
+      <div className={fit ? "-mx-[4px] -mb-[6px] flex min-h-0 flex-col gap-[10px] overflow-y-auto px-[4px] pb-[6px]" : "contents"}>
       {meetings.map((m, i) => (
-        <div key={i} className="flex items-center gap-[8px]">
+        <div key={i} className="flex shrink-0 items-center gap-[8px]">
           <Select label={`Class ${i + 1} day`} value={String(m.day) as (typeof DAY_OPTIONS)[number]} options={DAY_OPTIONS} labels={DAY_LABELS} onChange={(d) => set(i, { ...m, day: Number(d) as Weekday })} className="w-[132px] shrink-0" />
           <TimeInput label={`Class ${i + 1} starts`} value={m.start} onChange={(start) => set(i, { ...m, start })} />
           <span className="text-[14px] font-semibold text-wisteria-deep">to</span>
@@ -44,12 +45,13 @@ export function ClassMeetings({ meetings, onChange }: { meetings: ClassMeeting[]
           </button>
         </div>
       ))}
+      </div>
       {meetings.length < LIMITS.classMeetings && (
         <Button
-          size="sm"
+          size={fit ? "xs" : "sm"}
           variant="ghost"
-          className="self-start"
-          icon={<IconPlus size={16} />}
+          className="shrink-0 self-start"
+          icon={<IconPlus size={fit ? 14 : 16} />}
           // A new row copies the last one's times (classes usually share them) on the next weekday.
           onClick={() => onChange([...meetings, last ? { ...last, day: ((last.day + 2) % 7) as Weekday } : { day: 1, start: "10:00", end: "11:15" }])}
         >
