@@ -108,3 +108,21 @@ export function classMeetingsFrom(events: readonly GoogleCalendarEvent[], course
     .sort((a, b) => mondayFirst(a.day) - mondayFirst(b.day) || a.start.localeCompare(b.start))
     .slice(0, max);
 }
+
+/** A busy event still ahead today, as the student's Claude asks about it ("2:00 PM"). */
+export interface TodayEvent {
+  title: string;
+  start: string;
+  end: string;
+}
+
+/** Timed Busy events on the student's local day of `now` that haven't ended yet, in order, at most `max`. */
+export function eventsLeftToday(events: readonly GoogleCalendarEvent[], now: Date, timeZone: string, max = 8): TodayEvent[] {
+  const today = parts(now.toISOString(), timeZone).day;
+  const clock = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" });
+  return events
+    .filter((e) => e.busy && !e.allDay && parts(e.start, timeZone).day === today && new Date(e.end).getTime() > now.getTime())
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+    .slice(0, max)
+    .map((e) => ({ title: e.title, start: clock.format(new Date(e.start)), end: clock.format(new Date(e.end)) }));
+}

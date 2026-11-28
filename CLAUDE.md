@@ -276,7 +276,10 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   setup shows each day's free hours (8:00–23:00 minus Busy events) and "Use my free time" (`cram-from-google`) fills the
   rows with half of it, at most 6 h; a course's settings has "Fill from Google Calendar" (`class-times-from-google`),
   which adds the weekly slots of events named after the course (name or short name) seen on two days in the next three
-  weeks. Both only suggest; the student edits and saves.
+  weeks. Both only suggest; the student edits and saves. While a cram plan runs, the connector's `course_state` carries
+  `calendarToday` (the Busy events still ahead today, `src/lib/server/connector/calendar-today.ts`; absent without
+  Calendar), and the instructions have Claude ask plainly, one line each, "You have <title> from <start> to <end>. Are
+  you attending?" before laying out the day (owner's wording); the answers aren't recorded.
   The `calendar_*` columns of `google_connections` are unused since. Public `/privacy` and `/terms` (for Google's
   Branding) must match the scopes. Drive: Add material's "Google Drive" opens Google's picker on My Drive's folders
   (select a folder's files; `drive.file` can't read a picked folder) (`src/lib/google-picker.ts`, a `drive.file` token from

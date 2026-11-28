@@ -70,7 +70,10 @@ export const INSTRUCTIONS =
   "is spent (budget) and whether questions are being written (writing). Its notes are the student's Notes for " +
   "Orca, for every class (account) and for this course (course, which wins where they disagree): follow them as " +
   "the student's preferences for how you teach and quiz, within these rules. When plan isn't null (an " +
-  "exam is being crammed for), start the session by saying plan.line as is, then work through it as a " +
+  "exam is being crammed for), start the session by saying plan.line as is. When calendarToday lists events, then " +
+  "ask about each one, one short line each, in plain words: 'You have <title> from <start> to <end>. Are you " +
+  "attending?' Nothing more: no advice or opinion about going, no apology. Yes: plan today's study around it. No: " +
+  "that time is free for study. Don't record the answers anywhere. Then work through the plan as a " +
   "queue, one topic at a time, in this order: when plan.diagnostic isn't null, first a sweep (one " +
   "question per topic in plan.diagnostic.topicIds, from next_questions with that topicId and count 1, " +
   "no teaching yet; the misses are the weak spots); when plan.mockToday isn't null, the practice test " +
@@ -360,6 +363,12 @@ export interface CourseState {
   readiness: ExamReadiness | null;
   /** The last sitting logged with log_session: where the student stopped and what comes next. Null before any. Start from it. */
   lastSession: SessionLine | null;
+  /**
+   * While a cram plan runs and the student's Google Calendar is connected: the Busy events still ahead
+   * today (read from Google now, never stored), to ask about before laying out the day. Absent otherwise;
+   * `error` when Google couldn't be read.
+   */
+  calendarToday?: { events: Array<{ title: string; start: string; end: string }> } | { error: string };
 }
 
 /** One thing worked in a sitting. */
