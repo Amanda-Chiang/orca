@@ -43,3 +43,19 @@ test("a course's weekly class times come from events named after it, seen on two
   ]);
   assert.deepEqual(classMeetingsFrom(events, course, NY, 1).length, 1);
 });
+
+test("the events still ahead today, for Claude to ask about: Busy, timed, not ended, in order", async () => {
+  const { eventsLeftToday } = await import("../../src/lib/google/planning.ts");
+  const now = new Date("2026-12-01T18:30:00Z"); // 1:30 PM in New York
+  const events = [
+    ev("lab", "ELEN Lab", "2026-12-01T19:00:00Z", "2026-12-01T22:00:00Z"), // 2–5 PM
+    ev("done", "Lecture", "2026-12-01T14:00:00Z", "2026-12-01T15:00:00Z"), // over
+    ev("now", "Office hours", "2026-12-01T18:00:00Z", "2026-12-01T19:00:00Z"), // running
+    ev("free", "Gym", "2026-12-01T23:00:00Z", "2026-12-02T00:00:00Z", { busy: false }),
+    ev("tomorrow", "Seminar", "2026-12-02T15:00:00Z", "2026-12-02T16:00:00Z"),
+  ];
+  assert.deepEqual(eventsLeftToday(events, now, NY), [
+    { title: "Office hours", start: "1:00 PM", end: "2:00 PM" },
+    { title: "ELEN Lab", start: "2:00 PM", end: "5:00 PM" },
+  ]);
+});
