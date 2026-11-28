@@ -277,9 +277,10 @@ async function chatgptStyleClient(C: Student) {
   const nothing = await tool(link, "next_questions", { courseId: empty, write: false });
   check("next_questions on a course with nothing says why, never an empty list alone", !nothing.isError && (nothing.value.questions ?? []).length === 0 && typeof (nothing.value.reason ?? nothing.value.pending?.reason) === "string", nothing.value);
 
-  // The link is the only credential, so a leaked one is bounded: 120 calls a minute.
+  // The link is the only credential, so a leaked one is bounded: 120 calls a minute. The window is
+  // fixed to the clock's minute, so a burst can straddle two windows: 245 calls put 121+ in one of them.
   let limited: Reply | null = null;
-  for (let i = 0; i < 125 && !limited; i++) {
+  for (let i = 0; i < 245 && !limited; i++) {
     const r = await rpc(link, "ping");
     if (r.status === 429) limited = r;
   }
