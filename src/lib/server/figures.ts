@@ -19,13 +19,12 @@ export type PageRender = ((material: Material, page: number) => Promise<string |
 const PAGE = { maxWidth: 1600, quality: 85 };
 
 /**
- * One student's stored files, each downloaded once and checked against its hash, then opened once
- * per kind of drawing (2026-11-29: reopening a large PDF for every page ran the workers out of
- * memory): with pdf.js for figures, with PDFium for whole pages. Pages of one open file are drawn one
- * at a time. Closing never fails a job: a document that won't close is logged.
+ * One student's stored files, each checked against its hash and opened once per kind of drawing
+ * (2026-11-29: reopening a large PDF for every page ran the workers out of memory): with pdf.js for
+ * figures, with PDFium for whole pages. Pages of one open file are drawn one at a time. Closing never
+ * fails a job: a document that won't close is logged.
  */
 class StoredPdfs {
-  private readonly files = new Map<string, Promise<Uint8Array | null>>();
   private readonly figures = new Map<string, Promise<OpenPdf | null>>();
   private readonly pages = new Map<string, Promise<PdfPages | null>>();
   private readonly db: OrcaSupabase;
@@ -36,27 +35,24 @@ class StoredPdfs {
     this.ownerId = ownerId;
   }
 
-  private file(materialId: string): Promise<Uint8Array | null> {
-    let f = this.files.get(materialId);
-    if (!f) {
-      f = (async () => {
-        const { data: m, error } = await this.db.from("materials").select("storage_path, content_hash").eq("owner_id", this.ownerId).eq("id", materialId).maybeSingle();
-        if (error || !m?.storage_path || !m.content_hash) return null;
-        const got = await this.db.storage.from(BUCKET).download(m.storage_path);
-        if (got.error) return null;
-        const bytes = new Uint8Array(await got.data.arrayBuffer());
-        return createHash("sha256").update(bytes).digest("hex") === m.content_hash ? bytes : null;
-      })();
-      this.files.set(materialId, f);
-    }
-    return f;
+  /**
+   * The stored file, checked against its hash. Not kept: each renderer holds its own copy once open,
+   * so a second copy here would only cost memory (a job that needs both kinds downloads it twice).
+   */
+  private async file(materialId: string): Promise<Uint8Array | null> {
+    const { data: m, error } = await this.db.from("materials").select("storage_path, content_hash").eq("owner_id", this.ownerId).eq("id", materialId).maybeSingle();
+    if (error || !m?.storage_path || !m.content_hash) return null;
+    const got = await this.db.storage.from(BUCKET).download(m.storage_path);
+    if (got.error) return null;
+    const bytes = new Uint8Array(await got.data.arrayBuffer());
+    return createHash("sha256").update(bytes).digest("hex") === m.content_hash ? bytes : null;
   }
 
-  /** The same open document for every call on a material; `open` gets its own copy of the bytes (pdf.js may detach them). */
+  /** The same open document for every call on a material. */
   private opened<T>(cache: Map<string, Promise<T | null>>, materialId: string, open: (bytes: Uint8Array) => Promise<T>): Promise<T | null> {
     let d = cache.get(materialId);
     if (!d) {
-      d = this.file(materialId).then((bytes) => (bytes ? open(bytes.slice()) : null));
+      d = this.file(materialId).then((bytes) => (bytes ? open(bytes) : null));
       cache.set(materialId, d);
     }
     return d;
@@ -76,7 +72,6 @@ class StoredPdfs {
     const opened: Array<[string, Promise<{ close(): Promise<void> } | null>]> = [...this.figures.entries(), ...this.pages.entries()];
     this.figures.clear();
     this.pages.clear();
-    this.files.clear();
     await Promise.all(opened.map(async ([id, d]) => {
       try {
         await (await d.catch(() => null))?.close();

@@ -22,6 +22,8 @@ export interface PageImageOptions {
   maxWidth: number;
   /** JPEG quality, 1–100. */
   quality: number;
+  /** Most the page is enlarged (default 2×); previews pass Infinity to always come out `maxWidth` wide. */
+  maxScale?: number;
 }
 
 export interface PdfPages {
@@ -43,11 +45,11 @@ function pdfium(): Promise<PDFiumLibrary> {
   return library;
 }
 
-/** The scale a page of `width`×`height` points is drawn at: fits `maxWidth`, at most 2×, at most `MAX_PAGE_PIXELS`. */
-export function pageScale(width: number, height: number, maxWidth: number): number {
+/** The scale a page of `width`×`height` points is drawn at: fits `maxWidth`, at most `maxScale` (2× unless asked), at most `MAX_PAGE_PIXELS`. */
+export function pageScale(width: number, height: number, maxWidth: number, maxScale = MAX_SCALE): number {
   if (!(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) throw new Error("the page has no size");
   if (!(maxWidth >= 1 && Number.isFinite(maxWidth))) throw new Error("the image needs a width");
-  let scale = Math.min(MAX_SCALE, maxWidth / width);
+  let scale = Math.min(maxScale, maxWidth / width);
   const pixels = width * scale * (height * scale);
   if (pixels > MAX_PAGE_PIXELS) scale *= Math.sqrt(MAX_PAGE_PIXELS / pixels);
   return scale;
@@ -68,7 +70,7 @@ export async function openPdfPages(bytes: Uint8Array): Promise<PdfPages> {
   const sharp = (await import("sharp")).default;
   let closed = false;
   let turn: Promise<unknown> = Promise.resolve();
-  const draw = async (pageNumber: number, { maxWidth, quality }: PageImageOptions): Promise<Uint8Array> => {
+  const draw = async (pageNumber: number, { maxWidth, quality, maxScale }: PageImageOptions): Promise<Uint8Array> => {
     if (closed) throw new Error("the PDF was closed");
     if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > count) throw new Error(`no slide ${pageNumber}`);
     if (!(Number.isInteger(quality) && quality >= 1 && quality <= 100)) throw new Error("JPEG quality is 1 to 100");
@@ -76,7 +78,7 @@ export async function openPdfPages(bytes: Uint8Array): Promise<PdfPages> {
     try {
       const { originalWidth, originalHeight } = page.getOriginalSize();
       // White behind the page (not transparent), as pdf.js drew it; raw RGBA out, encoded below.
-      const bitmap = await page.render({ scale: pageScale(originalWidth, originalHeight, maxWidth), render: "bitmap", transparent: false });
+      const bitmap = await page.render({ scale: pageScale(originalWidth, originalHeight, maxWidth, maxScale), render: "bitmap", transparent: false });
       return new Uint8Array(await sharp(bitmap.data, { raw: { width: bitmap.width, height: bitmap.height, channels: 4 } }).removeAlpha().jpeg({ quality }).toBuffer());
     } finally {
       page.close();
@@ -113,7 +115,7 @@ export async function renderThumbnails(bytes: Uint8Array, onPage: (n: number, jp
     for (let n = 1; n <= pdf.count; n++) {
       let jpeg: Uint8Array;
       try {
-        jpeg = await pdf.render(n, { maxWidth: width, quality });
+        jpeg = await pdf.render(n, { maxWidth: width, quality, maxScale: Number.POSITIVE_INFINITY });
       } catch {
         continue;
       }
