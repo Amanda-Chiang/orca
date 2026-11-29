@@ -28,5 +28,6 @@ export default defineConfig({
   // Installed in the image instead of bundled: pdf.js loads its worker by package name and draws
   // pages with @napi-rs/canvas, a native module whose Linux build only an install brings (bundled,
   // every handwritten page failed to draw, 2026-11-07).
-  build: { external: ["pdfjs-dist", "@napi-rs/canvas"] },
+  // PDFium loads its WebAssembly file from its package folder, and sharp is native too (2026-11-29).
+  build: { external: ["pdfjs-dist", "@napi-rs/canvas", "@hyzyla/pdfium", "sharp"] },
 });
