@@ -73,19 +73,23 @@ export async function runPipelineStage(job: StageJob): Promise<void> {
     const loaded = await store.course(task.courseId);
     if (!loaded) throw new Error("The course was deleted");
     if (task.phase === "prepare") {
-      // Slide previews are drawn beside the reading; they never fail it (makeThumbnails logs instead).
-      const previews = makeThumbnails(db, job.ownerId, material.id);
       const render = pageRenderer(db, job.ownerId);
       const warnings: Array<{ n: number; reason: string }> = [];
-      for (const pass of [{ marked: "needs-vision", done: "vision", read: transcribePages }, { marked: "needs-figure", done: "figure", read: describeFigures }] as const) {
-        if (!pages.some((p) => p.source === pass.marked)) continue;
-        const result = await pass.read({ course: loaded.course, material, pages, markers: loaded.markers }, { call, render: (n) => render(material, n), checkpoint: async (read) => { await checkpoint({ pages: read, source: pass.done }); } });
-        warnings.push(...result.kept);
-        if (pass.done === "vision" && !result.read.length && pages.every((p) => p.source === "needs-vision")) throw new Error("None of the scanned pages could be read");
-        const updated = new Map(result.read.map((p) => [p.n, p.text]));
-        pages = pages.map((p) => updated.has(p.n) ? { ...p, text: updated.get(p.n)!, source: pass.done } : p);
+      try {
+        for (const pass of [{ marked: "needs-vision", done: "vision", read: transcribePages }, { marked: "needs-figure", done: "figure", read: describeFigures }] as const) {
+          if (!pages.some((p) => p.source === pass.marked)) continue;
+          const result = await pass.read({ course: loaded.course, material, pages, markers: loaded.markers }, { call, render: (n) => render(material, n), checkpoint: async (read) => { await checkpoint({ pages: read, source: pass.done }); } });
+          warnings.push(...result.kept);
+          if (pass.done === "vision" && !result.read.length && pages.every((p) => p.source === "needs-vision")) throw new Error("None of the scanned pages could be read");
+          const updated = new Map(result.read.map((p) => [p.n, p.text]));
+          pages = pages.map((p) => updated.has(p.n) ? { ...p, text: updated.get(p.n)!, source: pass.done } : p);
+        }
+      } finally {
+        await render.close();
       }
-      await previews;
+      // Slide previews after the reading, never beside it (2026-11-29: both at once doubled the memory a
+      // large scan needs, and the workers ran out); they never fail it (makeThumbnails logs instead).
+      await makeThumbnails(db, job.ownerId, material.id);
       await pipelineRpc(db, "finish", { ...job, checkpoint: { warnings, markers: loaded.markers } });
     } else if (task.phase === "structure") {
       for (let attempt = 0; ; attempt++) {
@@ -148,7 +152,7 @@ export async function runPipelineStage(job: StageJob): Promise<void> {
           const results = await concurrent([...groups.values()], 2, async (group) => {
             const groupPages = new Set(group.flatMap((t) => (pagesFor(t.objective, topics.get(t.objective.topicId), material, pages) ?? []).map((p) => p.n)));
             return writeQuestions({ course: snapshot.course, material, pages: pages.filter((p) => groupPages.has(p.n)), topics, targets: group, bank: snapshot.structure.bank, notes: loaded.notes, flagged: await store.flagged(task.courseId) }, { call, newId: () => crypto.randomUUID(), claimWriting: coordinateWriting(db, writingLease(job, task.runId), desired), renderFigure: (n) => render(material, n) });
-          });
+          }).finally(() => render.close());
           for (const result of results) {
             for (const [topicId, questions] of Object.entries(result.questions)) written[topicId] = [...(written[topicId] ?? []), ...questions];
             dropped.push(...result.dropped);

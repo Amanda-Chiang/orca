@@ -7,14 +7,21 @@
  */
 import { createHash } from "node:crypto";
 import type { Material } from "@/lib/data";
-import { renderSlide } from "@/lib/material/render-slide";
+import { openPdf, type OpenPdf, type SlideOptions } from "@/lib/material/render-slide";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 import { BUCKET } from "./materials";
 
-/** The stored files of one student's materials, each downloaded once and checked against its hash. */
-function storedFiles(db: OrcaSupabase, ownerId: string): (materialId: string) => Promise<Uint8Array | null> {
-  const files = new Map<string, Promise<Uint8Array | null>>();
-  return (materialId) => {
+/** Draws a material's page as a JPEG data URL (null when its file can't be used); `close` frees the open files. */
+export type PageRender = ((material: Material, page: number) => Promise<string | null>) & { close(): Promise<void> };
+
+/**
+ * One student's stored files, each downloaded once, checked against its hash and opened once
+ * (2026-11-29: reopening a large scanned PDF for every page ran the workers out of memory). Pages
+ * of one file are drawn one at a time (`openPdf`).
+ */
+function storedPdfs(db: OrcaSupabase, ownerId: string, options: SlideOptions): PageRender {
+  const files = new Map<string, Promise<OpenPdf | null>>();
+  const open = (materialId: string) => {
     let f = files.get(materialId);
     if (!f) {
       f = (async () => {
@@ -23,27 +30,32 @@ function storedFiles(db: OrcaSupabase, ownerId: string): (materialId: string) =>
         const got = await db.storage.from(BUCKET).download(m.storage_path);
         if (got.error) return null;
         const bytes = new Uint8Array(await got.data.arrayBuffer());
-        return createHash("sha256").update(bytes).digest("hex") === m.content_hash ? bytes : null;
+        if (createHash("sha256").update(bytes).digest("hex") !== m.content_hash) return null;
+        return openPdf(bytes);
       })();
       files.set(materialId, f);
     }
     return f;
   };
+  const render = async (material: Material, page: number) => {
+    const pdf = await open(material.id);
+    return pdf ? pdf.render(page, options) : null;
+  };
+  return Object.assign(render, {
+    async close() {
+      const opened = [...files.values()];
+      files.clear();
+      await Promise.all(opened.map(async (f) => (await f.catch(() => null))?.close()));
+    },
+  });
 }
 
-export function figureRenderer(db: OrcaSupabase, ownerId: string): (material: Material, slide: number) => Promise<string | null> {
-  const file = storedFiles(db, ownerId);
-  return async (material, slide) => {
-    const bytes = await file(material.id);
-    return bytes ? renderSlide(bytes, slide) : null;
-  };
+/** A question's figure: sentences painted over. */
+export function figureRenderer(db: OrcaSupabase, ownerId: string): PageRender {
+  return storedPdfs(db, ownerId, {});
 }
 
 /** A whole page, nothing painted over, wide enough for handwriting (the model reads up to about 1,600 px). */
-export function pageRenderer(db: OrcaSupabase, ownerId: string): (material: Material, page: number) => Promise<string | null> {
-  const file = storedFiles(db, ownerId);
-  return async (material, page) => {
-    const bytes = await file(material.id);
-    return bytes ? renderSlide(bytes, page, { keepText: true, maxWidth: 1600, quality: 85 }) : null;
-  };
+export function pageRenderer(db: OrcaSupabase, ownerId: string): PageRender {
+  return storedPdfs(db, ownerId, { keepText: true, maxWidth: 1600, quality: 85 });
 }
