@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LIMITS } from "../../src/lib/limits.ts";
 import { type ReadPage, UnreadablePdfError, markFigures, readPdf } from "../../src/lib/material/read-pdf.ts";
-import { openPdf, renderSlide, renderThumbnails } from "../../src/lib/material/render-slide.ts";
+import { renderThumbnails } from "../../src/lib/material/render-page.ts";
+import { openPdf, renderSlide } from "../../src/lib/material/render-slide.ts";
 import { isHidden, visibleItems } from "../../src/lib/untrusted/hidden-text.ts";
 import { lines, makeDeck, makePdf } from "../fixtures/pdf.ts";
 

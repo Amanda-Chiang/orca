@@ -6,7 +6,7 @@
  * only if its SHA-256 still matches the hash taken when it was read (as `figures.ts` does).
  */
 import { createHash } from "node:crypto";
-import { renderThumbnails } from "@/lib/material/render-slide";
+import { renderThumbnails } from "@/lib/material/render-page";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 import { BUCKET } from "./materials";
 

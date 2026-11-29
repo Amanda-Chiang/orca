@@ -7,78 +7,97 @@
  */
 import { createHash } from "node:crypto";
 import type { Material } from "@/lib/data";
-import { openPdf, type OpenPdf, type SlideOptions } from "@/lib/material/render-slide";
+import { openPdfPages, type PdfPages } from "@/lib/material/render-page";
+import { openPdf, type OpenPdf } from "@/lib/material/render-slide";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 import { BUCKET } from "./materials";
 
 /** Draws a material's page as a JPEG data URL (null when its file can't be used); `close` frees the open files. */
 export type PageRender = ((material: Material, page: number) => Promise<string | null>) & { close(): Promise<void> };
 
-/** A material's file, opened once and shared by every kind of drawing; `close` frees them all. */
-type StoredPdfs = { draw(material: Material, page: number, options: SlideOptions): Promise<string | null>; close(): Promise<void> };
+/** A whole page for reading handwriting: drawn by PDFium (render-page.ts), nothing painted over, up to about 1,600 px wide (what the model reads). */
+const PAGE = { maxWidth: 1600, quality: 85 };
 
 /**
- * One student's stored files, each downloaded once, checked against its hash and opened once
- * (2026-11-29: reopening a large scanned PDF for every page ran the workers out of memory). Pages
- * of one file are drawn one at a time (`openPdf`). Closing never fails a job: a document that won't
- * close is logged.
+ * One student's stored files, each checked against its hash and opened once per kind of drawing
+ * (2026-11-29: reopening a large PDF for every page ran the workers out of memory): with pdf.js for
+ * figures, with PDFium for whole pages. Pages of one open file are drawn one at a time. Closing never
+ * fails a job: a document that won't close is logged.
  */
-function storedPdfs(db: OrcaSupabase, ownerId: string): StoredPdfs {
-  const files = new Map<string, Promise<OpenPdf | null>>();
-  const open = (materialId: string) => {
-    let f = files.get(materialId);
-    if (!f) {
-      f = (async () => {
-        const { data: m, error } = await db.from("materials").select("storage_path, content_hash").eq("owner_id", ownerId).eq("id", materialId).maybeSingle();
-        if (error || !m?.storage_path || !m.content_hash) return null;
-        const got = await db.storage.from(BUCKET).download(m.storage_path);
-        if (got.error) return null;
-        const bytes = new Uint8Array(await got.data.arrayBuffer());
-        if (createHash("sha256").update(bytes).digest("hex") !== m.content_hash) return null;
-        return openPdf(bytes);
-      })();
-      files.set(materialId, f);
+class StoredPdfs {
+  private readonly figures = new Map<string, Promise<OpenPdf | null>>();
+  private readonly pages = new Map<string, Promise<PdfPages | null>>();
+  private readonly db: OrcaSupabase;
+  private readonly ownerId: string;
+
+  constructor(db: OrcaSupabase, ownerId: string) {
+    this.db = db;
+    this.ownerId = ownerId;
+  }
+
+  /**
+   * The stored file, checked against its hash. Not kept: each renderer holds its own copy once open,
+   * so a second copy here would only cost memory (a job that needs both kinds downloads it twice).
+   */
+  private async file(materialId: string): Promise<Uint8Array | null> {
+    const { data: m, error } = await this.db.from("materials").select("storage_path, content_hash").eq("owner_id", this.ownerId).eq("id", materialId).maybeSingle();
+    if (error || !m?.storage_path || !m.content_hash) return null;
+    const got = await this.db.storage.from(BUCKET).download(m.storage_path);
+    if (got.error) return null;
+    const bytes = new Uint8Array(await got.data.arrayBuffer());
+    return createHash("sha256").update(bytes).digest("hex") === m.content_hash ? bytes : null;
+  }
+
+  /** The same open document for every call on a material. */
+  private opened<T>(cache: Map<string, Promise<T | null>>, materialId: string, open: (bytes: Uint8Array) => Promise<T>): Promise<T | null> {
+    let d = cache.get(materialId);
+    if (!d) {
+      d = this.file(materialId).then((bytes) => (bytes ? open(bytes) : null));
+      cache.set(materialId, d);
     }
-    return f;
-  };
-  return {
-    async draw(material, page, options) {
-      const pdf = await open(material.id);
-      return pdf ? pdf.render(page, options) : null;
-    },
-    async close() {
-      const opened = [...files.entries()];
-      files.clear();
-      await Promise.all(opened.map(async ([id, f]) => {
-        try {
-          await (await f.catch(() => null))?.close();
-        } catch (e) {
-          console.error(`Couldn't close the PDF of material ${id}: ${e instanceof Error ? e.message : String(e)}`);
-        }
-      }));
-    },
-  };
+    return d;
+  }
+
+  async figure(material: Material, page: number): Promise<string | null> {
+    const pdf = await this.opened(this.figures, material.id, openPdf);
+    return pdf ? pdf.render(page) : null;
+  }
+
+  async page(material: Material, page: number): Promise<string | null> {
+    const pdf = await this.opened(this.pages, material.id, openPdfPages);
+    return pdf ? `data:image/jpeg;base64,${Buffer.from(await pdf.render(page, PAGE)).toString("base64")}` : null;
+  }
+
+  async close(): Promise<void> {
+    const opened: Array<[string, Promise<{ close(): Promise<void> } | null>]> = [...this.figures.entries(), ...this.pages.entries()];
+    this.figures.clear();
+    this.pages.clear();
+    await Promise.all(opened.map(async ([id, d]) => {
+      try {
+        await (await d.catch(() => null))?.close();
+      } catch (e) {
+        console.error(`Couldn't close the PDF of material ${id}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }));
+  }
 }
 
-const FIGURE: SlideOptions = {};
-/** A whole page, nothing painted over, wide enough for handwriting (the model reads up to about 1,600 px). */
-const PAGE: SlideOptions = { keepText: true, maxWidth: 1600, quality: 85 };
-
-function renderer(pdfs: StoredPdfs, options: SlideOptions): PageRender {
-  return Object.assign((material: Material, page: number) => pdfs.draw(material, page, options), { close: () => pdfs.close() });
+function renderer(pdfs: StoredPdfs, kind: "figure" | "page"): PageRender {
+  return Object.assign((material: Material, page: number) => (kind === "figure" ? pdfs.figure(material, page) : pdfs.page(material, page)), { close: () => pdfs.close() });
 }
 
-/** A question's figure: sentences painted over. */
+/** A question's figure: sentences painted over (pdf.js). */
 export function figureRenderer(db: OrcaSupabase, ownerId: string): PageRender {
-  return renderer(storedPdfs(db, ownerId), FIGURE);
+  return renderer(new StoredPdfs(db, ownerId), "figure");
 }
 
+/** A whole page, nothing painted over, for reading handwritten or scanned notes (PDFium). */
 export function pageRenderer(db: OrcaSupabase, ownerId: string): PageRender {
-  return renderer(storedPdfs(db, ownerId), PAGE);
+  return renderer(new StoredPdfs(db, ownerId), "page");
 }
 
-/** Both kinds over one open copy of each file (a job that reads pages and draws figures). */
+/** Both kinds over one download of each file (a job that reads pages and draws figures). */
 export function pdfRenderers(db: OrcaSupabase, ownerId: string): { renderFigure: PageRender; renderPage: PageRender; close(): Promise<void> } {
-  const pdfs = storedPdfs(db, ownerId);
-  return { renderFigure: renderer(pdfs, FIGURE), renderPage: renderer(pdfs, PAGE), close: () => pdfs.close() };
+  const pdfs = new StoredPdfs(db, ownerId);
+  return { renderFigure: renderer(pdfs, "figure"), renderPage: renderer(pdfs, "page"), close: () => pdfs.close() };
 }
