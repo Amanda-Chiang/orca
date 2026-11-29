@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { LIMITS } from "../../src/lib/limits.ts";
 import { type ReadPage, UnreadablePdfError, markFigures, readPdf } from "../../src/lib/material/read-pdf.ts";
-import { renderSlide, renderThumbnails } from "../../src/lib/material/render-slide.ts";
+import { renderThumbnails } from "../../src/lib/material/render-page.ts";
+import { openPdf, renderSlide } from "../../src/lib/material/render-slide.ts";
 import { isHidden, visibleItems } from "../../src/lib/untrusted/hidden-text.ts";
 import { lines, makeDeck, makePdf } from "../fixtures/pdf.ts";
 
@@ -109,6 +110,22 @@ test("a slide renders on the server as a JPEG figure", async () => {
   const whole = await renderSlide(bytes, 5, { keepText: true });
   assert.match(whole, /^data:image\/jpeg;base64,/);
   assert.notEqual(whole, await renderSlide(bytes, 5));
+});
+
+test("an opened PDF draws many pages, asked at once, the same as one slide at a time, and refuses after close", async () => {
+  const bytes = makeDeck();
+  const pdf = await openPdf(bytes.slice());
+  // Asked together, as the page readers ask: drawn one after another, each the image renderSlide makes.
+  const pages = [5, 12, 3];
+  const [a, b, c, missing] = await Promise.allSettled([...pages.map((n) => pdf.render(n, { keepText: true, maxWidth: 1600, quality: 85 })), pdf.render(9999)]);
+  const drawn = [a, b, c].map((r) => (r.status === "fulfilled" ? r.value : assert.fail(String(r.status === "rejected" && r.reason))));
+  for (const [i, n] of pages.entries()) assert.equal(drawn[i], await renderSlide(bytes, n, { keepText: true, maxWidth: 1600, quality: 85 }));
+  // A page that can't be drawn doesn't stop the ones after it.
+  assert.equal(missing.status, "rejected");
+  assert.match(await pdf.render(12), /^data:image\/jpeg;base64,/);
+  await pdf.close();
+  await pdf.close();
+  await assert.rejects(pdf.render(5), /closed/);
 });
 
 test("every page of a PDF renders as a small JPEG preview, in order, the document opened once", async () => {
