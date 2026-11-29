@@ -9,7 +9,7 @@ import { coordinatedStore } from "@/lib/server/staged/legacy-writing";
  */
 import { deepReview, type JobOutcome, processMaterial, topUp } from "@/lib/jobs/jobs";
 import type { DeepReviewJob, MaterialJob, TopUpJob } from "@/lib/jobs/start";
-import { figureRenderer, pageRenderer } from "@/lib/server/figures";
+import { pdfRenderers } from "@/lib/server/figures";
 import { supabaseJobStore } from "@/lib/server/job-store";
 import { makeThumbnails } from "@/lib/server/thumbnails";
 import { stepCaller } from "@/lib/server/model";
@@ -54,12 +54,15 @@ export function runMaterialJob(job: MaterialJob): Promise<JobOutcome> {
   return guarded(job.ownerId, job.runId, async (store, db) => {
     const call = stepCaller({ ownerId: job.ownerId, kind: "upload", runId: job.runId }, { guard: "none" });
     if (!call) throw new Error("the server has no model key");
-    // Slide previews are drawn beside the pipeline; they never fail it (makeThumbnails logs instead).
-    const previews = makeThumbnails(db, job.ownerId, job.materialId);
+    // One open copy of the file for both page reading and figures.
+    const pdfs = pdfRenderers(db, job.ownerId);
     try {
-      return await processMaterial({ store, call, newId: () => crypto.randomUUID(), renderFigure: figureRenderer(db, job.ownerId), renderPage: pageRenderer(db, job.ownerId) }, job);
+      return await processMaterial({ store, call, newId: () => crypto.randomUUID(), renderFigure: pdfs.renderFigure, renderPage: pdfs.renderPage }, job);
     } finally {
-      await previews;
+      await pdfs.close();
+      // Slide previews after the pipeline, never beside it (2026-11-29: both at once doubled the memory a
+      // large scan needs); they never fail it (makeThumbnails logs instead).
+      await makeThumbnails(db, job.ownerId, job.materialId);
     }
   });
 }
