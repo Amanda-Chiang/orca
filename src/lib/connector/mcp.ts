@@ -660,12 +660,16 @@ export const TOOLS = [
   {
     name: "course_state",
     description:
-      "The student's courses, or one course in full: its exams and what each covers, its topics, every " +
+      "Call this before answering any problem or concept question on a subject the student studies (a " +
+      "practice problem, a pasted or made-up one, 'explain this', a why), even when no course is named and " +
+      "even when it isn't from their homework or anything uploaded to Orca: it says which of the student's " +
+      "courses the subject belongs to, so the work counts toward their mastery (then flag_check or " +
+      "log_evidence what was touched). " +
+      "Returns the student's courses, or one course in full: its exams and what each covers, its topics, every " +
       "learning objective with Orca's status for it (unseen = not flagged, verified, check-due, learning, " +
       "mixed-up, mastered, fading, retired) and predicted recall, and which objectives are due now. Orca " +
       "only schedules weak points: objectives the student struggled with, missed or asked to be checked " +
-      "on. Call this first, also when the student only pastes a problem or asks for an explanation: it says " +
-      "which course it belongs to, and the student's Notes for Orca to follow (notes). check_answer and record_answer already return each objective's new status, so " +
+      "on. It also carries the student's Notes for Orca to follow (notes). check_answer and record_answer already return each objective's new status, so " +
       "there's no need to call it after every answer; detail summary is a cheap check-in (topics with " +
       "counts, each exam's scope by its size, what's due, exam focus, budget, what's being written), full " +
       "lists every objective with the materials it's taught in, the course's materials and each exam's full scope. While an " +
@@ -1395,11 +1399,41 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
   };
 }
 
+const LISTED_COURSES_MAX = 12;
+
+/**
+ * The tool list with the student's course names in course_state's description. Clients show Claude the
+ * tool descriptions but not always the server's instructions, and with many connectors only a search of
+ * them: a pasted circuits problem matches "Circuit Analysis" where it matches nothing in a generic text.
+ * Names are the student's own words, so each is cut to one line and quoted. If the courses can't be read,
+ * the plain list goes out (course_state still lists them).
+ */
+export async function toolsFor(tools: ConnectorTools, onError?: (e: unknown) => void): Promise<ReadonlyArray<(typeof TOOLS)[number]>> {
+  let names: string[];
+  try {
+    names = (await tools.courses())
+      .map((c) => c.name.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, COURSE_NAME_MAX))
+      .filter((n) => n.length > 0);
+  } catch (e) {
+    onError?.(e);
+    return TOOLS;
+  }
+  if (names.length === 0) return TOOLS;
+  const shown = names.slice(0, LISTED_COURSES_MAX).map((n) => JSON.stringify(n)).join(", ");
+  const more = names.length > LISTED_COURSES_MAX ? ` and ${names.length - LISTED_COURSES_MAX} more` : "";
+  return TOOLS.map((t) =>
+    t.name === "course_state"
+      ? { ...t, description: `This student's courses in Orca: ${shown}${more}. Any problem or question on these subjects is a study session, whatever its source. ${t.description}` }
+      : t,
+  );
+}
+
 /**
  * Answer one JSON-RPC message. `session` names the chat for evidence (`sessionId`): the route passes
- * a stable value per connection where it has one, else the day.
+ * a stable value per connection where it has one, else the day. `onError` hears failures the reply
+ * hides (the course names left out of tools/list).
  */
-export async function handleRpc(raw: unknown, tools: ConnectorTools, session: string): Promise<RpcReply> {
+export async function handleRpc(raw: unknown, tools: ConnectorTools, session: string, onError?: (where: string, e: unknown) => void): Promise<RpcReply> {
   if (!isObject(raw) || raw.jsonrpc !== "2.0" || typeof raw.method !== "string") {
     return failure(null, -32600, "Send one JSON-RPC 2.0 request.", 400);
   }
@@ -1424,7 +1458,7 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
     case "ping":
       return result(req.id, {});
     case "tools/list":
-      return result(req.id, { tools: TOOLS });
+      return result(req.id, { tools: await toolsFor(tools, (e) => onError?.("tools-list-courses", e)) });
     case "tools/call":
       if (isNotification) return { status: 202, body: null };
       return result(req.id, await callTool(params, tools, session));

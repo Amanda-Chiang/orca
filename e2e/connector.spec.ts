@@ -14,7 +14,7 @@ const localDay = (days: number) => new Date(Date.now() + days * 86_400_000).toLo
 let nextId = 1;
 async function rpc(page: Page, url: string, method: string, params?: unknown) {
   const res = await page.request.post(url, { data: { jsonrpc: "2.0", id: nextId++, method, ...(params === undefined ? {} : { params }) } });
-  return { status: res.status(), body: (await res.json().catch(() => null)) as { result?: { content?: Array<{ text: string }>; isError?: boolean; tools?: Array<{ name: string }>; protocolVersion?: string }; error?: { message: string } } | null };
+  return { status: res.status(), body: (await res.json().catch(() => null)) as { result?: { content?: Array<{ text: string }>; isError?: boolean; tools?: Array<{ name: string; description: string }>; protocolVersion?: string }; error?: { message: string } } | null };
 }
 const toolText = (r: Awaited<ReturnType<typeof rpc>>) => JSON.parse(r.body!.result!.content![0].text) as Record<string, unknown>;
 const call = (page: Page, url: string, name: string, args: unknown) => rpc(page, url, "tools/call", { name, arguments: args });
@@ -43,6 +43,8 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   expect(note.status()).toBe(202);
   const tools = await rpc(page, url, "tools/list");
   expect(tools.body!.result!.tools!.map((t) => t.name)).toEqual(["course_state", "next_questions", "set_exam", "set_course", "set_preferences", "questions_for", "check_answer", "record_answer", "flag_check", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
+  // course_state names the student's courses, so Claude finds Orca for a pasted problem without the server's instructions.
+  expect(tools.body!.result!.tools!.find((t) => t.name === "course_state")!.description).toContain('courses in Orca: "Logic Fixture"');
 
   // The courses, then one course: every objective unseen (not flagged), each with its questions counted; weak points first, so none is due.
   const courses = toolText(await call(page, url, "course_state", {}));
