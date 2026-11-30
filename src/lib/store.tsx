@@ -64,7 +64,8 @@ import { warmUpCandidates } from "./mastery/warmup";
 import { assembleQuickReview, durationSeconds, lastSeenOf, sessionCandidates } from "./mastery/session";
 import { askableQuestions } from "./askable";
 import { type CourseAgenda, agendaWeights, courseAgenda, examInWindow, survivingTopic } from "./mastery/agenda";
-import { type ObjectiveAccumulator, dayKeyIn } from "./mastery/objective-state";
+import { type ObjectiveAccumulator, dayKeyIn, stateAt } from "./mastery/objective-state";
+import { masteryPercent } from "./mastery/percent";
 import { isUsable } from "./mastery/snapshots";
 import { courseObjectiveWeights, examScopeWeights } from "./course/weights";
 import { laidOut } from "./course/layout";
@@ -128,6 +129,12 @@ interface OrcaState {
   evidence: EvidenceEvent[];
   /** courseId → objectiveId → the server's snapshot of that objective's fold. No entry: unseen. */
   snapshots: Record<string, Record<string, ObjectiveAccumulator>>;
+  /**
+   * Ids of `evidence` events posted but not yet confirmed by the server. Objective state folds them
+   * onto the snapshots meanwhile (`withPending`), so the screen moves the moment an answer is given;
+   * the server's reply replaces the guess. A reload starts empty.
+   */
+  pendingEvidence: string[];
 }
 
 /** Where the provider is with the signed-in student's data. */
@@ -163,6 +170,7 @@ const initialState: OrcaState = {
   runs: [],
   evidence: [],
   snapshots: {},
+  pendingEvidence: [],
 };
 
 interface OrcaActions {
@@ -280,6 +288,50 @@ async function fetchSnapshots(courseId: string): Promise<Record<string, Objectiv
 }
 
 /** Everything the signed-in student has, with fresh snapshots for every course. */
+/**
+ * After the server's reply: if the browser's guess for the objective (its snapshot extended by this
+ * one event, `withPending`) shows the student something other than the server's snapshot, say so in
+ * the console, with ids only. The reply wins either way; this is how drift between the two folds gets
+ * noticed. Never throws: a failure here must not fail the save.
+ */
+function reportGuessDrift(s: OrcaState, local: EvidenceEvent, out: Recorded) {
+  if (!out.snapshot) return;
+  const { objectiveId, accumulator } = out.snapshot;
+  const courseId = out.event.courseId;
+  try {
+    const course = s.courses.find((c) => c.id === courseId);
+    if (!course) return;
+    const now = new Date();
+    const guess = courseMastery({
+      courseId,
+      topicIds: trailTopics(course).map((t) => t.id),
+      bank: s.questionBank[courseId] ?? {},
+      catalogue: s.objectives[courseId] ?? {},
+      evidence: s.evidence,
+      snapshots: new Map(Object.entries(s.snapshots[courseId] ?? {})),
+      // Earlier events were confirmed before this one was sent (saves run in order); later ones aren't the server's yet.
+      pending: new Set([local.id]),
+      now,
+      dayKey: dayKeyIn(s.timezone),
+    }).objectives.get(objectiveId);
+    const server = stateAt(objectiveId, accumulator, now);
+    if (guess && guess.status === server.status && masteryPercent(guess) === masteryPercent(server)) return;
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        event: "evidence.guess-drift",
+        courseId,
+        objectiveId,
+        eventId: local.id,
+        guessed: guess ? { status: guess.status, percent: masteryPercent(guess) } : null,
+        server: { status: server.status, percent: masteryPercent(server) },
+      }),
+    );
+  } catch (e) {
+    console.warn(JSON.stringify({ level: "warn", event: "evidence.guess-drift", courseId, objectiveId, eventId: local.id, reason: "error", error: e instanceof Error ? e.message.slice(0, 500) : String(e) }));
+  }
+}
+
 async function loadAll(): Promise<Omit<OrcaState, "llm">> {
   const data = must(await browserSupabase().rpc("my_data")) as unknown as MyData;
   const loaded = loadedState(data);
@@ -293,7 +345,7 @@ async function loadAll(): Promise<Omit<OrcaState, "llm">> {
   await Promise.all([...staleCourses].map(async (id) => (snapshots[id] = await fetchSnapshots(id))));
   const { snapshots: _rows, ...rest } = loaded;
   void _rows;
-  return { ...rest, defaultConfig: loaded.defaultConfig ?? DEFAULT_CONFIG, snapshots };
+  return { ...rest, defaultConfig: loaded.defaultConfig ?? DEFAULT_CONFIG, snapshots, pendingEvidence: [] };
 }
 
 async function sessionUser(): Promise<string | null> {
@@ -707,12 +759,17 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       out = await postJson<Recorded>("/api/evidence", body);
     } catch (e) {
       // The same event again (a retried reflection sends the same ids): it's recorded; nothing to do.
-      if (e instanceof DuplicateEventError) return;
+      if (e instanceof DuplicateEventError) {
+        setState((s) => ({ ...s, pendingEvidence: s.pendingEvidence.filter((id) => id !== local.id) }));
+        return;
+      }
       throw e;
     }
+    reportGuessDrift(stateRef.current, local, out);
     setState((s) => ({
       ...s,
       evidence: s.evidence.map((e) => (e.id === local.id ? out.event : e)),
+      pendingEvidence: s.pendingEvidence.filter((id) => id !== local.id),
       snapshots: out.snapshot
         ? { ...s.snapshots, [out.event.courseId]: { ...s.snapshots[out.event.courseId], [out.snapshot.objectiveId]: out.snapshot.accumulator } }
         : s.snapshots,
@@ -722,7 +779,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
   const recordEvidence = useCallback<OrcaActions["recordEvidence"]>(
     (e) => {
       const event: EvidenceEvent = { ...e, kind: "answer", id: crypto.randomUUID(), at: new Date().toISOString() };
-      setState((s) => ({ ...s, evidence: [...s.evidence, event] }));
+      setState((s) => ({ ...s, evidence: [...s.evidence, event], pendingEvidence: [...s.pendingEvidence, event.id] }));
       save(
         () =>
           postEvidence(event, {
@@ -783,7 +840,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       });
       if (!flags.length) return;
       const ids = new Set(flags.map((f) => f.id));
-      setState((s) => ({ ...s, evidence: [...s.evidence, ...flags] }));
+      setState((s) => ({ ...s, evidence: [...s.evidence, ...flags], pendingEvidence: [...s.pendingEvidence, ...ids] }));
       save(
         async () => {
           for (const f of flags) {
@@ -791,7 +848,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           }
         },
         // A flag that couldn't be saved isn't counted.
-        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)) })) },
+        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)), pendingEvidence: s.pendingEvidence.filter((id) => !ids.has(id)) })) },
       );
       requestFlagTopUp(courseId, flags.map((f) => f.objectiveId));
     },
@@ -814,12 +871,12 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       });
       if (!marks.length) return;
       const ids = new Set(marks.map((m) => m.id));
-      setState((s) => ({ ...s, evidence: [...s.evidence, ...marks] }));
+      setState((s) => ({ ...s, evidence: [...s.evidence, ...marks], pendingEvidence: [...s.pendingEvidence, ...ids] }));
       save(
         async () => {
           for (const m of marks) await postEvidence(m, { kind: "mark", id: m.id, courseId, objectiveId: m.objectiveId });
         },
-        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)) })) },
+        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)), pendingEvidence: s.pendingEvidence.filter((id) => !ids.has(id)) })) },
       );
     },
     [save, postEvidence],
@@ -844,11 +901,17 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       // server refuses the ones already recorded instead of recording the confusion twice.
       const confusion: ConfusionEvent[] = events.map((e) => ({ ...e, kind: "confusion", id: confusionEventId(materialId, e.objectiveId), at, materialId, note, flagSource: "homework", page: null }));
       const reflection = { at, note, objectiveIds: events.map((e) => e.objectiveId) };
-      setState((s) => ({
-        ...s,
-        evidence: [...s.evidence, ...confusion],
-        materials: s.materials.map((m) => (m.id === materialId ? { ...m, reflection } : m)),
-      }));
+      setState((s) => {
+        // A retry's events already held (saved before the failure) aren't added again: two copies of one id would be folded twice.
+        const held = new Set(s.evidence.map((e) => e.id));
+        const added = confusion.filter((c) => !held.has(c.id));
+        return {
+          ...s,
+          evidence: [...s.evidence, ...added],
+          pendingEvidence: [...s.pendingEvidence, ...added.map((c) => c.id)],
+          materials: s.materials.map((m) => (m.id === materialId ? { ...m, reflection } : m)),
+        };
+      });
       save(
         async () => {
           for (const c of confusion) {
@@ -1061,27 +1124,28 @@ export function useDayKey(): (iso: string) => string {
 
 /** Derived learner state for every course: objective states (from snapshots), topic progress, island level. */
 export function useMasteryByCourse(): Record<string, CourseMastery> {
-  const { courses, questionBank, objectives, evidence, snapshots } = useOrca();
+  const { courses, questionBank, objectives, evidence, snapshots, pendingEvidence } = useOrca();
   const dayKey = useDayKey();
   const nowMs = useNow();
-  return useMemo(
-    () =>
-      Object.fromEntries(
-        courses.map((c) => [
-          c.id,
-          courseMastery({
-            courseId: c.id,
-            topicIds: trailTopics(c).map((t) => t.id),
-            bank: questionBank[c.id] ?? {},
-            catalogue: objectives[c.id] ?? {},
-            evidence,
-            snapshots: new Map(Object.entries(snapshots[c.id] ?? {})),
-            now: new Date(nowMs),
-            dayKey,
-          }),
-        ]),
-      ),
-    [courses, questionBank, objectives, evidence, snapshots, nowMs, dayKey],
+  return useMemo(() => {
+    const pending = new Set(pendingEvidence);
+    return Object.fromEntries(
+      courses.map((c) => [
+        c.id,
+        courseMastery({
+          courseId: c.id,
+          topicIds: trailTopics(c).map((t) => t.id),
+          bank: questionBank[c.id] ?? {},
+          catalogue: objectives[c.id] ?? {},
+          evidence,
+          snapshots: new Map(Object.entries(snapshots[c.id] ?? {})),
+          pending,
+          now: new Date(nowMs),
+          dayKey,
+        }),
+      ]),
+    );
+  }, [courses, questionBank, objectives, evidence, snapshots, pendingEvidence, nowMs, dayKey],
   );
 }
 

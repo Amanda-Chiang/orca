@@ -141,4 +141,43 @@ test.describe("notes on wrong options", () => {
     await expect(pickNotes).toHaveCount(1);
     await expect(pickNotes).toContainText(notes["0101"]);
   });
+
+  // The 0% → 0% flash (owner, 2026-11-30): the browser folds the answer onto its snapshot, so the card
+  // moves before the server replies, and the server's reply (which wins) says the same.
+  test("a right answer moves the percent before the server replies, and the reply agrees", async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/evidence", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/session/${SLUG}?kind=quick`);
+    await option(page, "1011").click();
+    await page.getByRole("button", { name: "Check" }).click();
+    const line = page.getByText(/^\d+% → \d+% mastered/);
+    await expect(line).toHaveText(/^0% → [1-9]\d*% mastered/);
+    const guessed = (await line.textContent())!.match(/→ (\d+)%/)![1];
+    release();
+    await expect(page.locator("html")).toHaveAttribute("data-saving", "0");
+    await expect(line).toContainText(`→ ${guessed}% mastered`);
+  });
+
+  // The guess is never kept: when the save fails, the reload after it takes the guess away again.
+  test("a right answer that couldn't be saved: the guess goes with the reload", async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/evidence", async (route) => {
+      await held;
+      await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "test: refused" }) });
+    });
+    await page.goto(`/session/${SLUG}?kind=quick`);
+    await option(page, "1011").click();
+    await page.getByRole("button", { name: "Check" }).click();
+    const line = page.getByText(/^\d+% → \d+% mastered/);
+    await expect(line).toHaveText(/^0% → [1-9]\d*% mastered/);
+    release();
+    await expect(page.getByText(/Couldn't save/)).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-saving", "0");
+    await expect(line).toHaveText(/^0% → 0% mastered/);
+  });
 });
