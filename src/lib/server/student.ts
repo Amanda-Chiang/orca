@@ -27,9 +27,12 @@ export interface RouteLog {
 
 const UUID_SEGMENT = /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/gi;
 /** The request's path with every UUID segment as [id] (never used for the token routes). */
+export function routePatternOf(path: string): string {
+  return path.replace(UUID_SEGMENT, "/[id]");
+}
 export function routePattern(request: Request): string {
   try {
-    return new URL(request.url).pathname.replace(UUID_SEGMENT, "/[id]");
+    return routePatternOf(new URL(request.url).pathname);
   } catch {
     return "unknown";
   }
