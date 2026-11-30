@@ -111,12 +111,15 @@ export interface Recorded {
  * step. A fresh snapshot is extended by the event; a missing, stale or old-rules one, or one
  * already past the event's time, is rebuilt from the log. If another writer moves the snapshot
  * between the read and the write, everything is read again and rebuilt from the log, once.
+ * `firstView` is a structure the caller read just before (the evidence route builds the event from
+ * it): it stands in for the first attempt's first read, which saves a round trip. The read after the
+ * snapshot always happens, so the race rule below holds whichever way the first view was read.
  */
-export async function recordEvent(store: SnapshotStore, event: EvidenceEvent): Promise<Recorded> {
+export async function recordEvent(store: SnapshotStore, event: EvidenceEvent, firstView?: CourseView): Promise<Recorded> {
   let target = "";
   let reason: ConflictReason = "concurrent";
   for (const attempt of [1, 2]) {
-    const countsFor = (await store.view()).attribution.countsFor(event);
+    const countsFor = (attempt === 1 && firstView ? firstView : await store.view()).attribution.countsFor(event);
     if (countsFor === null) {
       if (!(await store.record(event, null))) throw new Error(`Event ${event.id} was not recorded`);
       return { objectiveId: null, accumulator: null, version: null, rebuilt: false, retried: attempt > 1 };

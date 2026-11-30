@@ -92,8 +92,8 @@ test("POST /api/evidence accepts an answer with its words, a rubric answer with 
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (/\/auth\/v1\/user$/.test(url)) return Response.json({ id: student, aud: "authenticated", role: "authenticated", email: "s@orca.test", app_metadata: {}, user_metadata: {}, created_at: "2026-11-10T00:00:00Z" });
     reached.push(url);
-    // No such course: the route answers 404 once it has accepted the body.
-    return Response.json([], { status: 200 });
+    // No such course (course_structure answers null): the route answers 404 once it has accepted the body.
+    return Response.json(/\/rpc\/course_structure$/.test(url) ? null : [], { status: 200 });
   }) as typeof fetch;
   try {
     const { POST } = await import("../../src/app/api/evidence/route.ts");
@@ -104,12 +104,30 @@ test("POST /api/evidence accepts an answer with its words, a rubric answer with 
       ["a self-marked answer with what was typed", { ...base, outcome: "correct", grader: "self", response: "the sign bit" }],
       ["a rubric answer with the grader's note", { ...base, outcome: "partial", grader: "rubric", response: "copy the top bit", errorType: "concept", graderNote: { feedback: "Close.", satisfied: ["copies the top bit"], misconception: null } }],
     ];
-    for (const [what, body] of accepted) {
-      const before = reached.length;
-      const res = await POST(new Request("http://orca.test/api/evidence", { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body) }));
-      assert.notEqual(res.status, 400, `${what} passes validation`);
-      assert.ok(reached.length > before, `${what} went on to look up the course`);
+    // The request's log line (src/lib/server/log.ts) names the refusal and never carries what the student wrote.
+    const lines: string[] = [];
+    const warnWas = console.warn;
+    console.warn = (line: string) => void lines.push(line);
+    try {
+      for (const [what, body] of accepted) {
+        const before = reached.length;
+        const res = await POST(new Request("http://orca.test/api/evidence", { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body) }));
+        assert.equal(res.status, 404, `${what} passes validation and finds no course`);
+        assert.ok(reached.length > before, `${what} went on to look up the course`);
+      }
+    } finally {
+      console.warn = warnWas;
     }
+    assert.equal(lines.length, accepted.length, "one log line per request");
+    for (const line of lines) {
+      const entry = JSON.parse(line) as Record<string, unknown>;
+      assert.equal(entry.event, "evidence.record");
+      assert.equal(entry.status, 404);
+      assert.equal(entry.reason, "no-course");
+      assert.equal(entry.studentId, student);
+      assert.equal(typeof entry.ms_structure, "number");
+    }
+    for (const words of ["1011", "the sign bit", "copy the top bit", "Close.", "copies the top bit"]) assert.ok(!lines.some((l) => l.includes(words)), `the log never holds the student's words or the grader's note ("${words}")`);
   } finally {
     globalThis.fetch = fetchWas;
     for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
