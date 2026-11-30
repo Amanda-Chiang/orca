@@ -225,12 +225,15 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   const claudeRow = card.locator('[data-part="connector-link"]').filter({ hasText: "Claude" });
   await expect(claudeRow).toContainText("Last used");
   await claudeRow.locator('[data-part="connector-revoke"]').click();
-  // Disconnect asks first; Keep it backs out, Yes, disconnect disconnects that link only.
-  await claudeRow.locator('[data-part="connector-revoke-cancel"]').click();
-  await expect(card.locator('[data-part="connector-revoke-confirm"]')).toHaveCount(0);
+  // Disconnect asks first, in a pop-up naming the link; Keep it backs out, Yes, disconnect disconnects that link only.
+  const confirm = page.locator('[data-part="connector-revoke-confirm"]');
+  await expect(confirm).toContainText("Disconnect Claude?");
+  await confirm.locator('[data-part="connector-revoke-cancel"]').click();
+  await expect(confirm).toHaveCount(0);
   await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
   await claudeRow.locator('[data-part="connector-revoke"]').click();
-  await claudeRow.locator('[data-part="connector-revoke-yes"]').click();
+  await confirm.locator('[data-part="connector-revoke-yes"]').click();
+  await expect(confirm).toHaveCount(0);
   await expect(card.locator('[data-part="connector-status"]')).toHaveText("1 link");
   await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT work"]);
   expect((await rpc(page, url, "ping")).status).toBe(401);

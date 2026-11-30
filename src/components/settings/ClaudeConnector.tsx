@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { LINK_NAME_MAX, parseLinkName } from "@/lib/connector/link-name";
-import { ConfirmRow, ConnectionTile, SetupDialog } from "./ConnectionTile";
+import { ConnectionTile, SetupDialog } from "./ConnectionTile";
 
 interface Link {
   id: string;
@@ -75,7 +75,7 @@ export function ClaudeConnectorCard() {
   );
 }
 
-/** One link: its name and when it was last used; Rename edits the name in place, Disconnect asks first. */
+/** One link: its name and when it was last used; Rename edits the name in place, Disconnect asks first in a pop-up. */
 function LinkRow({ link, onRenamed, onDisconnected }: { link: Link; onRenamed: (link: Link) => void; onDisconnected: () => void }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(link.name);
@@ -106,7 +106,10 @@ function LinkRow({ link, onRenamed, onDisconnected }: { link: Link; onRenamed: (
     try {
       const res = await fetch(`/api/connector/${link.id}`, { method: "DELETE" });
       // Already gone (another tab disconnected it): drop it here too.
-      if (res.ok || res.status === 404) return onDisconnected();
+      if (res.ok || res.status === 404) {
+        setConfirming(false);
+        return onDisconnected();
+      }
       setProblem("Couldn't disconnect it.");
     } finally {
       setBusy(false);
@@ -150,30 +153,28 @@ function LinkRow({ link, onRenamed, onDisconnected }: { link: Link; onRenamed: (
             <span className="truncate text-[14px] font-bold text-prussian" data-part="connector-link-name">{link.name}</span>
             <span className="text-[12px] font-medium text-wisteria-deep">{link.lastUsedAt ? `Last used ${new Date(link.lastUsedAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "Not used yet"}</span>
           </div>
-          {!confirming && (
-            <>
-              <Button size="xs" variant="ghost" onClick={() => { setDraft(link.name); setEditing(true); }} disabled={busy} data-part="connector-rename">
-                Rename
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => setConfirming(true)} disabled={busy} data-part="connector-revoke">
-                Disconnect
-              </Button>
-            </>
-          )}
+          <Button size="xs" variant="ghost" onClick={() => { setDraft(link.name); setEditing(true); }} disabled={busy} data-part="connector-rename">
+            Rename
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => { setProblem(null); setConfirming(true); }} disabled={busy} data-part="connector-revoke">
+            Disconnect
+          </Button>
         </div>
       )}
-      {confirming && (
-        <ConfirmRow data-part="connector-revoke-confirm">
-          <span className="text-[13px] font-semibold text-prussian">Disconnect {link.name}? It stops working at once.</span>
-          <Button size="xs" variant="danger" onClick={() => void disconnect()} disabled={busy} data-part="connector-revoke-yes">
-            Yes, disconnect
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => setConfirming(false)} disabled={busy} data-part="connector-revoke-cancel">
+      {/* Disconnect asks in a pop-up, so the row and the tile don't grow. */}
+      <SetupDialog open={confirming} title={`Disconnect ${link.name}?`} onClose={() => !busy && setConfirming(false)} data-part="connector-revoke-confirm">
+        <p className="text-[14px] font-medium text-prussian">It stops working at once. The AI using it will need a new link.</p>
+        <div className="flex items-center gap-[10px]">
+          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)} disabled={busy} data-part="connector-revoke-cancel">
             Keep it
           </Button>
-        </ConfirmRow>
-      )}
-      {problem && <span role="alert" className="text-[12px] font-semibold text-bad-text">{problem}</span>}
+          <Button size="sm" variant="danger" onClick={() => void disconnect()} disabled={busy} data-part="connector-revoke-yes">
+            Yes, disconnect
+          </Button>
+        </div>
+        {problem && <span role="alert" className="text-[13px] font-semibold text-bad-text">{problem}</span>}
+      </SetupDialog>
+      {problem && !confirming && <span role="alert" className="text-[12px] font-semibold text-bad-text">{problem}</span>}
     </li>
   );
 }
