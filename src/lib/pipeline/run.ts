@@ -22,7 +22,8 @@ import { QUESTIONS_PER_OBJECTIVE, promptKey } from "./questions.ts";
 import { mathProblem } from "../math-text.ts";
 import { courseObjectiveWeights } from "../course/weights.ts";
 import { WARM_UP_WRITES } from "../mastery/warmup.ts";
-import { DEEP_TEXT, type GeneratedQuestion, type MapOutput, type ObjectivesOutput, type StepInput, type StepName, type StepOutput } from "./schemas.ts";
+import { DEEP_TEXT, type GeneratedQuestion, OPTION_NOTE, type MapOutput, type ObjectivesOutput, type StepInput, type StepName, type StepOutput } from "./schemas.ts";
+import { logLine } from "../server/log.ts";
 
 export type CallStep = <S extends StepName>(step: S, input: StepInput<S>) => Promise<StepOutput<S>>;
 
@@ -176,6 +177,31 @@ export function structuralProblem(q: GeneratedQuestion, inferred: boolean): stri
   if (!inferred && !q.anchor) return "no source anchor";
   return null;
 }
+
+/**
+ * A choice question's notes for wrong picks (optionNotes, owner 2026-11-29), when it has them: one
+ * per option in the options' order, empty for the right one, written for every wrong one, each at most
+ * OPTION_NOTE characters. Null, an empty list and any short answer's are fine (no notes: the question
+ * shows only its explanation). A problem costs the notes, not the question (the explanation still teaches).
+ */
+export function optionNotesProblem(q: Pick<GeneratedQuestion, "kind" | "options" | "answer" | "optionNotes">): string | null {
+  if (q.kind === "Short answer" || !q.optionNotes?.length) return null;
+  const long = q.optionNotes.findIndex((n) => n.length > OPTION_NOTE);
+  if (long >= 0) return `option notes: option ${long + 1}'s note is over ${OPTION_NOTE} characters`;
+  if (q.optionNotes.length !== q.options.length) return `option notes: ${q.optionNotes.length} for ${q.options.length} options`;
+  if (q.optionNotes[q.answer]?.trim()) return "option notes: the right option has a note";
+  const missing = q.optionNotes.findIndex((n, i) => i !== q.answer && !n.trim());
+  if (missing >= 0) return `option notes: option ${missing + 1} (a wrong one) has no note`;
+  return null;
+}
+
+/** The validators' field names for a choice question's notes on its wrong options. */
+export const optionNoteFields = (q: Pick<GeneratedQuestion, "kind" | "answer" | "optionNotes">): Record<string, string> =>
+  q.kind === "Short answer" || !q.optionNotes?.length ? {} : Object.fromEntries(q.optionNotes.flatMap((n, i) => (i === q.answer ? [] : [[`option note ${i + 1}`, n]])));
+
+/** The stored notes, from the validated fields: aligned with the options, "" for the right one. */
+export const keptOptionNotes = (q: Pick<GeneratedQuestion, "kind" | "answer" | "optionNotes">, values: Record<string, string>): string[] | undefined =>
+  q.kind === "Short answer" || !q.optionNotes?.length ? undefined : q.optionNotes.map((_, i) => (i === q.answer ? "" : values[`option note ${i + 1}`]));
 
 /** Dropped-list reasons that begin like this were refused by the output validators (decision 13). */
 export const REFUSED_PREFIX = "refused: ";
@@ -712,7 +738,7 @@ export async function writeQuestions(
           const wanted = new Map(xs.map((x) => [x.o.id, x]));
           const kept: Array<{ topicId: string; q: QuizQuestion; figureSlide: number | null }> = [];
           const count = new Map<string, number>();
-          for (const g of out.questions) {
+          for (let g of out.questions) {
             const target = wanted.get(g.objectiveId);
             if (!target) {
               dropped.push({ prompt: shown(g.prompt, 1200), reason: "written for an objective it wasn't asked about" });
@@ -725,6 +751,13 @@ export async function writeQuestions(
               dropped.push({ prompt: shown(g.prompt, 1200), reason: problem });
               continue;
             }
+            // Malformed notes are dropped on their own and the question stays (the explanation still teaches).
+            // Not the run's dropped list: the upload card shows that to the student as "left out".
+            const notesProblem = optionNotesProblem(g);
+            if (notesProblem) {
+              logLine("warn", "pipeline.option-notes-dropped", { materialId: input.material.id, objectiveId: g.objectiveId, deep: Boolean(input.deep), reason: notesProblem });
+              g = { ...g, optionNotes: null };
+            }
             // Decision 13: every string the model wrote is sanitised and refused for a URL the material
             // doesn't have, HTML, a link or instruction-like text; an anchor must name slides that exist.
             const texts = validateFields(
@@ -732,6 +765,7 @@ export async function writeQuestions(
                 prompt: g.prompt,
                 explanation: g.explanation,
                 ...Object.fromEntries(g.options.map((o, i) => [`option ${i + 1}`, o])),
+                ...optionNoteFields(g),
                 ...Object.fromEntries((g.exact ?? []).map((e, i) => [`exact answer ${i + 1}`, e])),
                 ...Object.fromEntries((g.rubric?.requiredIdeas ?? []).map((e, i) => [`required idea ${i + 1}`, e])),
                 ...Object.fromEntries((g.rubric?.acceptableAlternatives ?? []).map((e, i) => [`alternative ${i + 1}`, e])),
@@ -765,6 +799,7 @@ export async function writeQuestions(
             count.set(g.objectiveId, (count.get(g.objectiveId) ?? 0) + 1);
             const short = g.kind === "Short answer";
             const v = texts.values;
+            const optionNotes = keptOptionNotes(g, v);
             kept.push({
               topicId,
               figureSlide: g.figureSlide,
@@ -789,6 +824,7 @@ export async function writeQuestions(
                       }
                     : undefined,
                 explanation: v.explanation,
+                ...(optionNotes ? { optionNotes } : {}),
                 // Questions for inferred objectives must not present themselves as course-specific.
                 anchor: inferred ? undefined : g.anchor ? { locator: g.anchor.locator, excerpt: v["anchor excerpt"] } : undefined,
               },

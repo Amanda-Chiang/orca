@@ -119,6 +119,7 @@ function answer(step: string, prompt: string): unknown {
             exact: [String(k)],
             rubric: null,
             explanation: "The fake API's answer.",
+            optionNotes: null,
             anchor: o.inferred ? null : { locator: "slide 2", excerpt: "x + xy = x" },
             figureSlide: null,
           });

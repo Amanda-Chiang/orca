@@ -447,6 +447,8 @@ export interface AnswerKey {
   /** How a prose answer is judged. */
   rubric?: Rubric;
   explanation: string;
+  /** A choice question's note for each wrong option (the belief behind it and what corrects it), when it has them. */
+  optionNotes?: Array<{ option: string; note: string }>;
 }
 
 /** An answer Orca graded and recorded (full credit, with Orca's own grader). */
@@ -507,6 +509,8 @@ export interface AddQuestion {
   /** Short answer graded in prose. */
   rubric?: Rubric;
   explanation: string;
+  /** A choice question: one note per option, same order, "" for the right one; for a wrong one, the belief behind it and what corrects it. */
+  optionNotes?: string[];
   /** Where in the material it comes from; materialId (a live material) becomes the question's. */
   anchor?: { locator: string; excerpt: string; materialId?: string };
 }
@@ -640,6 +644,8 @@ type ScopeKind = (typeof SCOPE_KINDS)[number];
 const QUESTION_KINDS = ["Multiple choice", "True or false", "Short answer"] as const;
 /** The same bounds as a generated question (src/lib/pipeline/schemas.ts). */
 const SHORT_CHARS = 240;
+/** A wrong option's note (OPTION_NOTE in src/lib/pipeline/schemas.ts). */
+const OPTION_NOTE_CHARS = 400;
 const TEXT_CHARS = 1200;
 /** A problem as the student saw it (evidence_events.problem). */
 const PROBLEM_CHARS = 4000;
@@ -1036,6 +1042,7 @@ export const TOOLS = [
                 additionalProperties: false,
               },
               explanation: { type: "string", maxLength: TEXT_CHARS },
+              optionNotes: { type: "array", items: { type: "string", maxLength: OPTION_NOTE_CHARS }, maxItems: 4, description: "Choice questions: one note per option, in the same order: \"\" for the right one; for each wrong one, to a student who picked it, the belief behind it and the fact that corrects it. Omit for short answer." },
               anchor: {
                 type: "object",
                 description: "Where in the material it comes from (from material_for).",
@@ -1348,6 +1355,7 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
   if (raw.options !== undefined && !isStringList(raw.options, 4, SHORT_CHARS, 4)) return { error: `${at}.options is up to 4 choices of at most ${SHORT_CHARS} characters.` };
   if (raw.answer !== undefined && (typeof raw.answer !== "number" || !Number.isInteger(raw.answer) || raw.answer < 0 || raw.answer > 3)) return { error: `${at}.answer is the index of the right option, 0 to 3.` };
   if (raw.exact !== undefined && !isStringList(raw.exact, 12, 120, 12)) return { error: `${at}.exact is up to 12 accepted spellings of at most 120 characters.` };
+  if (raw.optionNotes !== undefined && !isStringList(raw.optionNotes, 4, OPTION_NOTE_CHARS, 4)) return { error: `${at}.optionNotes is one note per option (up to 4), each at most ${OPTION_NOTE_CHARS} characters.` };
   let rubric: Rubric | undefined;
   if (raw.rubric !== undefined) {
     const r = raw.rubric;
@@ -1381,6 +1389,7 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
       ...(raw.exact !== undefined ? { exact: raw.exact } : {}),
       ...(rubric !== undefined ? { rubric } : {}),
       explanation: raw.explanation,
+      ...(raw.optionNotes !== undefined ? { optionNotes: raw.optionNotes } : {}),
       ...(anchor !== undefined ? { anchor } : {}),
     },
   };

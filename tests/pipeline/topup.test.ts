@@ -87,6 +87,7 @@ const generated = (objectiveId: string, prompt: string, exact: string): Generate
   exact: [exact],
   rubric: null,
   explanation: "Because.",
+  optionNotes: null,
   anchor: { locator: "slide 2", excerpt: "invert and add one" },
   figureSlide: null,
 });
@@ -225,7 +226,7 @@ test("unanswered dive questions are picked one per objective in priority order, 
 
 test("a dive question may be a long multi-step problem: a 1,500-character prompt and a 2,500-character solution parse", async () => {
   const { DeepOutput } = await import("../../src/lib/pipeline/schemas.ts");
-  const question = { objectiveId: "a", kind: "Short answer", tier: "application", prompt: "x".repeat(1500), options: [], answer: -1, exact: ["1"], rubric: null, explanation: "y".repeat(2500), anchor: null, figureSlide: null };
+  const question = { objectiveId: "a", kind: "Short answer", tier: "application", prompt: "x".repeat(1500), options: [], answer: -1, exact: ["1"], rubric: null, explanation: "y".repeat(2500), optionNotes: null, anchor: null, figureSlide: null };
   assert.equal(DeepOutput.safeParse({ questions: [question] }).success, true);
   assert.equal(DeepOutput.safeParse({ questions: [{ ...question, prompt: "x".repeat(4001) }] }).success, false);
 });

@@ -185,6 +185,20 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const hintedEvent = await rows<{ help: string | null; grader: string }>(`evidence_events?owner_id=eq.${A.id}&question_id=eq.${ownId}&select=help,grader`);
   check("stored with help: hint (half credit) and grader claude", hintedEvent[0]?.help === "hint" && hintedEvent[0]?.grader === "claude", hintedEvent);
 
+  // A choice question with a note per wrong option: a miss answers the student's own pick (owner, 2026-11-29).
+  const notes = ["You kept the ab term: absorption removes it.", "", "a + b is a different function: try a = 0, b = 1.", "ab alone drops the cases where a is 1 and b is 0."];
+  const noted = await tool(link, "add_questions", {
+    courseId,
+    questions: [{ objectiveId: absorption.id, kind: "Multiple choice", prompt: "What is a + ab?", options: ["a + ab", "a", "a + b", "ab"], answer: 1, explanation: "Absorption: a covers ab, since ab is 1 only when a is.", optionNotes: notes, anchor: { locator: "page 1", excerpt: "x + xy = x", materialId } }],
+  });
+  const notedId: string | undefined = noted.value.added?.[0]?.id;
+  check("add_questions stores a choice question with its notes on wrong options", !noted.isError && Boolean(notedId) && (noted.value.refused ?? []).length === 0, noted.value);
+  const misaligned = await tool(link, "add_questions", { courseId, questions: [{ objectiveId: absorption.id, kind: "Multiple choice", prompt: "Which is a + ab, again?", options: ["a + ab", "a", "a + b", "ab"], answer: 1, explanation: "Absorption.", optionNotes: notes.slice(0, 2), anchor: { locator: "page 1", excerpt: "x + xy = x", materialId } }] });
+  check("notes that don't line up with the options are refused with the reason", (misaligned.value.refused ?? [])[0]?.reason?.includes("option notes: 2 for 4 options"), misaligned.value);
+  const wrongPick = await tool(link, "check_answer", { courseId, questionId: notedId, response: "C" });
+  check("a wrong pick's feedback ends with that option's note", !wrongPick.isError && wrongPick.value.outcome === "incorrect" && String(wrongPick.value.feedback).endsWith(notes[2]), wrongPick.value);
+  check("the key lists the note of every wrong option, by its text, and none for the right one", JSON.stringify(wrongPick.value.optionNotes) === JSON.stringify([{ option: "a + ab", note: notes[0] }, { option: "a + b", note: notes[2] }, { option: "ab", note: notes[3] }]), wrongPick.value.optionNotes);
+
   // The student says they're lost on K-maps: a struggled flag puts that objective in rotation too.
   const kmap = byName["Group ones on a K-map"];
   const flagged = await tool(link, "flag_check", { courseId, objectiveIds: [kmap.id], said: "I'm lost on grouping", strength: "struggled" });
