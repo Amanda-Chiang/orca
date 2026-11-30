@@ -2,7 +2,8 @@
  * The log's event registry (2026-11-30, spec docs/superpowers/specs/2026-11-30-admin-logs-design.md):
  * every event the app stores, the type of its `data`, and which are milestones (stored on success).
  * Pure: loads under plain Node. `data` holds ids, codes, counts and flags only, never text the student
- * wrote. A refused or failed request on any event carries `{ fields?: string[] }` instead.
+ * wrote. A refused or failed request on a milestone event carries `{ fields?: string[] }` instead of its data;
+ * failure events (upload.fail, model.fail, ...) keep theirs.
  */
 import type { StepName } from "../pipeline/schemas.ts";
 

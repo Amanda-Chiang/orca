@@ -45,3 +45,11 @@ test("errorFields is the flat stdout form, uncut", () => {
   assert.equal(typeof f.stack, "string");
   assert.deepEqual(errorFields("plain"), { error: "plain", errorName: "string" });
 });
+
+test("unprintable values never throw", () => {
+  const d1 = errorDetail(Object.create(null));
+  assert.equal(d1.message, "[unprintable]");
+  const d2 = errorDetail({ toString() { throw new Error("no"); } });
+  assert.equal(d2.message, "[unprintable]");
+  assert.equal(errorDetail({ get message(): string { throw new Error("no"); } }).name, "unknown");
+});

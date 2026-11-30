@@ -16,6 +16,15 @@ const MAX_DEPTH = 5;
 const str = (v: unknown): string | null => (typeof v === "string" ? v : v === null || v === undefined ? null : String(v));
 
 export function errorDetail(e: unknown, depth = 0): LogError {
+  try {
+    return detail(e, depth);
+  } catch {
+    // A getter or toString that throws, or an object with no prototype: still never throws.
+    return { name: "unknown", message: "[unprintable]", stack: null, code: null, details: null, hint: null, cause: null };
+  }
+}
+
+function detail(e: unknown, depth: number): LogError {
   if (e instanceof Error) {
     const raw = e as Error & { code?: unknown; details?: unknown; hint?: unknown; cause?: unknown };
     let cause: LogError | LogError[] | null = null;

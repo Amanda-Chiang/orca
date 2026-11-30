@@ -62,3 +62,23 @@ test("the flood guard admits 20 a minute per key, counts the rest, and forgets o
   assert.deepEqual(next, { store: true, suppressed: 2 }, "the next stored row carries the skipped count");
   assert.equal(g.size() <= 3, true, "old minute windows are evicted");
 });
+
+test("failure events keep their typed data; only a refused milestone drops it", () => {
+  const fail = buildRow({ ...base, level: "error", event: "upload.fail", data: { protocol: "staged", phase: "prepare", step: null, attempt: 2 } }, newId);
+  assert.deepEqual(fail.metadata.data, { protocol: "staged", phase: "prepare", step: null, attempt: 2 });
+  const denied = buildRow({ ...base, level: "warn", event: "admin.denied", status: 404, data: { signedIn: true } }, newId);
+  assert.deepEqual(denied.metadata.data, { signedIn: true });
+  const noData = buildRow({ ...base, level: "warn", event: "evidence.record", status: 400, flat: { fields: ["a"] } }, newId);
+  assert.deepEqual(noData.metadata.data, { fields: ["a"] });
+});
+
+test("a flooded key's window is evicted after 10 quiet minutes", () => {
+  const g = new FloodGuard(1);
+  const row = (user: string) => buildRow({ ...base, level: "warn", event: "heartbeat.beat", status: 401, reason: "x", flat: { studentId: user } }, newId);
+  const t0 = Date.parse(base.at);
+  g.admit(row(U), t0);
+  g.admit(row(U), t0);
+  assert.equal(g.size(), 1);
+  g.admit(row(C), t0 + 11 * 60_000);
+  assert.equal(g.size(), 1, "only the new key remains");
+});

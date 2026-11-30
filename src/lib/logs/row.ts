@@ -102,7 +102,7 @@ export function buildRow(input: LogInput, newId: () => string): AppLogRow {
       request: input.route ? { route: input.route, method: input.method ?? null, ms: input.ms ?? null, steps } : null,
       error: input.error === undefined ? null : errorDetail(input.error),
       ids,
-      data: isRefusal ? (fields ? { fields } : {}) : (input.data ?? {}),
+      data: isRefusal && MILESTONES.has(input.event as EventName) ? (fields ? { fields } : {}) : (input.data ?? (fields ? { fields } : {})),
       meta: { release: input.release, suppressed: 0 },
     },
   };
@@ -111,7 +111,7 @@ export function buildRow(input: LogInput, newId: () => string): AppLogRow {
 /**
  * At most `perMinute` stored rows a minute per key, in this instance: (event, reason, user), or
  * (event, reason, route) without a user. Rows over the cap still go to stdout; the next admitted row
- * for the key carries how many were skipped. Windows older than the current minute are evicted.
+ * for the key carries how many were skipped. Windows older than the current minute are evicted, those with skipped rows after 10 minutes (their count is lost).
  */
 export class FloodGuard {
   private readonly perMinute: number;
@@ -121,7 +121,7 @@ export class FloodGuard {
   }
   admit(row: AppLogRow, nowMs: number): { store: boolean; suppressed: number } {
     const minute = Math.floor(nowMs / 60_000);
-    for (const [k, w] of this.windows) if (w.minute < minute && w.skipped === 0) this.windows.delete(k);
+    for (const [k, w] of this.windows) if (w.minute < minute && (w.skipped === 0 || w.minute < minute - 10)) this.windows.delete(k);
     const key = `${row.event}|${row.reason ?? ""}|${row.user_id ?? row.metadata.ids.userId ?? `route:${row.metadata.request?.route ?? ""}`}`;
     const w = this.windows.get(key);
     if (!w || w.minute < minute) {
