@@ -11,6 +11,7 @@ import type { CourseMastery } from "@/lib/mastery/course-mastery";
 import { objectiveHistory, type HistoryEntry } from "@/lib/mastery/history";
 import { masteryPercent } from "@/lib/mastery/percent";
 import type { EvidenceEvent, EvidenceSource, FlagSource, ObjectiveInfo, Outcome } from "@/lib/mastery/types";
+import { pickOption } from "@/lib/grading";
 import { ERROR_LABEL } from "@/lib/quiz/after-miss";
 import { overlayFade, popIn } from "@/lib/motion";
 import { cn } from "@/lib/cn";
@@ -157,6 +158,10 @@ function HistoryRow({ entry, questions }: { entry: HistoryEntry; questions: Read
     );
   }
   const q = e.kind === "answer" ? questions.get(e.questionId) : undefined;
+  // A wrong choice's note (optionNotes) says why it was wrong. The app stores the option's text; the
+  // connector stores the student's words ("B", "2", the text), read as check_answer read them.
+  const picked = q && q.kind !== "Short answer" && e.kind === "answer" && e.response ? (e.source === "connector" ? pickOption(e.response, q.options) : q.options.indexOf(e.response)) : null;
+  const pickNote = q && picked !== null && picked >= 0 && picked !== q.answer ? q.optionNotes?.[picked] || null : null;
   const prompt = e.kind === "work" ? e.problem : q?.prompt ?? null;
   const result = RESULT[e.outcome];
   const from = e.kind === "work" ? "Your AI's problem" : e.source === "connector" ? (q?.source === "claude" ? "Your AI's question" : "With your AI") : SOURCE_LABEL[e.source];
@@ -224,6 +229,14 @@ function HistoryRow({ entry, questions }: { entry: HistoryEntry; questions: Read
             </p>
           )}
           {e.kind === "work" && <p className="text-[13px] text-wisteria-deep">{e.basis === "claude" ? "Judged by your AI" : e.basis === "official-solution" ? "Checked against the official solution" : "Checked against a known answer"}</p>}
+          {pickNote && (
+            <div data-part="history-pick-note">
+              <Label>About your pick</Label>
+              <p className="whitespace-pre-wrap">
+                <MathText text={pickNote} />
+              </p>
+            </div>
+          )}
           {q?.explanation && (
             <div>
               <Label>Why</Label>

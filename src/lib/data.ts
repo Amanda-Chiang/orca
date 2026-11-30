@@ -486,6 +486,12 @@ export interface QuizQuestion {
   /** Short answer without an exact form: graded by a model against this rubric. */
   rubric?: AnswerRubric;
   explanation: string;
+  /**
+   * Choice questions: a note per option, aligned with `options` ("" for the right one): to a student
+   * who picked that wrong option, the belief behind it and what corrects it (owner, 2026-11-29).
+   * Absent on older questions and short answers; they show only the explanation.
+   */
+  optionNotes?: string[];
   /** Where in the course material this question is grounded. */
   anchor?: { locator: string; excerpt: string };
   /** A figure the student needs to see (cropped slide or redrawn diagram). */

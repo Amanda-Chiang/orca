@@ -4,7 +4,7 @@
 -- `set constraints ... immediate` runs it now so each case can be tested inside this transaction.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(14);
 
 \set A aaaaaaaa-0000-4000-8000-000000000001
 \set course c0000000-0000-4000-8000-00000000000a
@@ -43,6 +43,18 @@ $$;
 select lives_ok(format($$select pg_temp.add_unanchored(%L, null)$$, :'obj'), 'a material objective''s question marked unanchored needs no anchor');
 select throws_ok(format($$select pg_temp.add_unanchored(%L, '{"locator": "slide 3", "excerpt": "x"}')$$, :'obj'), '23514', null, 'a question marked unanchored must not carry an anchor');
 select throws_ok(format($$update public.questions set unanchored = false where objective_id = %L and anchor is null$$, :'obj'), '23514', null, 'clearing the mark later without an anchor is refused');
+
+-- A choice question's notes on wrong options (migration 20261129090000): null or one per option, never on a short answer.
+create function pg_temp.add_noted(kind text, options text[], answer int, notes text[]) returns void language sql as $$
+  insert into public.questions (id, owner_id, course_id, topic_id, sort_order, objective_id, kind, topic_name, prompt, options, answer, explanation, anchor, option_notes)
+  values (gen_random_uuid(), 'aaaaaaaa-0000-4000-8000-000000000001', 'c0000000-0000-4000-8000-00000000000a',
+          'f0000000-0000-4000-8000-00000000000a', 0, '10000000-0000-4000-8000-00000000000b', kind, 'Boolean algebra', 'p', options, answer, 'e', null, notes);
+$$;
+select lives_ok($$select pg_temp.add_noted('Multiple choice', '{a,b,c,d}', 1, null)$$, 'a choice question without notes is accepted');
+select lives_ok($$select pg_temp.add_noted('Multiple choice', '{a,b,c,d}', 1, '{"A is the dual.","","C is off by one.","D reads it unsigned."}')$$, 'a note per option is accepted');
+select throws_ok($$select pg_temp.add_noted('Multiple choice', '{a,b,c,d}', 1, '{"A is the dual.",""}')$$, '23514', null, 'notes that don''t line up with the options are refused');
+select throws_ok($$select pg_temp.add_noted('Short answer', '{}', -1, '{}')$$, '23514', null, 'a short answer carries no notes');
+select throws_ok($$update public.questions set options = '{a,b,c}' where option_notes is not null$$, '23514', null, 'changing the options later without the notes is refused');
 
 select * from finish();
 rollback;
