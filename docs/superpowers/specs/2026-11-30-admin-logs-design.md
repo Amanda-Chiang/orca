@@ -58,6 +58,7 @@ upload, why, and how long it took. It is not a click tracker: routine reads and 
 | `user_id` | uuid | yes | the student; null when signed out, for cron, or for a password-reset request |
 | `course_id` | uuid | yes | |
 | `run_id` | uuid | yes | the pipeline run (upload, top-up, dive) |
+| `provider` | text | yes | the outside service the row involves: `canvas` / `notion` / `google` / `connector` / `calendar-feed` for `integration.*`, `openai` / `anthropic` for model and grading rows (check constraint; not indexed) |
 | `status` | int | yes | HTTP status; null for jobs and cron |
 | `reason` | text | yes | stable reason code for every refusal or failure |
 | `request_id` | uuid | yes | from `x-request-id` (below); null for jobs and cron |
@@ -71,6 +72,8 @@ upload, why, and how long it took. It is not a click tracker: routine reads and 
   deleted account or course still shows (marked deleted).
 - RLS on, no policies, no grants to `anon` or `authenticated`: service role only, like
   `security_events`.
+- `provider` is a column, not a `data` field, so it isn't repeated per event and the tab can filter
+  and show it directly.
 - Index: `(user_id, at desc)`, which serves a user's rows. The all-users list and the tiles scan the
   table; that's the accepted cost of a single index at this size.
 - Migration numbered after the newest one in `supabase/migrations/` (today `20261129090000`);
@@ -127,13 +130,22 @@ handler is missed:
 
 - `forStudent` opens it before signing the student in: its own 401 (signed-out heartbeats
   included: one per open tab every 5 minutes once a session expires), 503 and the `PipelineDeferred`
-  429 (a `warn` with reason `deferred-<reason>`, not a 500) are logged.
+  429 (a `warn` with reason `deferred-<reason>`, not a 500) are logged. Its signature becomes
+  `forStudent(request, { event, route }, handle)`; `handle` receives the line as a third argument.
+  A route converted later passes neither and gets `event: "api.unnamed"` and its pathname with
+  UUID segments replaced by `[id]` (safe: the token routes, `mcp` and the calendar feed, don't use
+  `forStudent`). The handler can rename the line with `log.event(name)` when the milestone depends
+  on the body (`POST /api/runs/pause` ends as `upload.pause` or `upload.resume`). `forAdmin` takes
+  the same options.
 - `forAdmin` and `requireAdmin` log `admin.denied` (`warn`, `user_id` when signed in).
 - The MCP route opens one line per JSON-RPC message; `handleRpc` reports each tool failure through
   an injected hook as `connector.tool-fail`.
 - Server actions (`src/app/auth/actions.ts`) log their own events. Errors thrown in server
   components, actions and route handlers that no line caught are logged from
-  `instrumentation.ts` `onRequestError` (`source: "server"`).
+  `instrumentation.ts` `onRequestError` (`source: "server"`). A wrapper that logs a throw before
+  rethrowing it marks the error as logged (a `WeakSet` in `log.ts`; primitives thrown can't be
+  marked and may be stored twice), and `onRequestError` skips marked errors, so one failure is one
+  row.
 - Successful admin reads stay in `security_events` only, or browsing the Logs tab would fill it.
 
 **Rule 2: successes are stored only when the event is a milestone.** A refusal or failure on a route
@@ -170,26 +182,31 @@ own writes: a student can only misreport their own account.
 | `relink.fail` | | `{}` |
 | `run.dead` | materialId? | `{ job, minutesRunning }` |
 | `cron.runs` | | `{ killed, resumed }` |
-| `model.fail` | | `{ provider, model, step: StepName \| "grade", attempt }` (reason: `timeout` / `rate-limit` / `spend-limit` / `bad-output`) |
+| `model.fail` | | `{ model, step: StepName \| "grade", attempt }` (reason: `timeout` / `rate-limit` / `spend-limit` / `bad-output`) |
 | `model.budget-refused` | | `{ scope: "student" \| "service", step: StepName \| "grade" }` |
 | `session.finish` | sessionId | `{ mode, correct, total, seconds }` **(browser)** (`mode` as stored in `session_results.mode`) |
-| `grade.fail` | questionId, objectiveId | `{ provider, model }` |
+| `grade.fail` | questionId, objectiveId | `{ model }` |
 | `grade.lockout` | | `{ flaggedAnswers }` (once, when the student first crosses `REPEAT_OFFENDER`, not on every grade call) |
 | `cram.enter` | examId | `{ via: "app" \| "connector", days, hoursTotal, materials }` (`app` is **(browser)**) |
 | `cram.stop` | examId | `{ via: "app" \| "connector", daysIn }` (`app` is **(browser)**) |
 | `exam.set` | examId | `{ via: "app" \| "connector", cramming, removed }` (`app` is **(browser)**) |
-| `connector.connect`, `connector.disconnect` | | `{}` |
 | `connector.tool-fail` | | `{ tool, outcome: "refused" \| "threw" }` (`tool` is one of the connector's real tool names, else `"unknown"`: the name comes from the caller) |
-| `canvas.connect`, `canvas.disconnect` | | `{}` |
-| `canvas.import` | | `{ canvasCourseId, filesPulled, filesRemaining, exams, entries }` |
-| `notion.connect` | | `{}` |
-| `notion.import` | | `{ pages }` |
-| `google.connect`, `google.disconnect`, `google.refresh-fail` | | `{ feature: "calendar" \| "drive" }` |
+| `integration.connect` | | `{ feature: "calendar" \| "drive" \| null }` (a calendar feed link created counts) |
+| `integration.connect-failed` | | `{ feature }` (reason: `invalid-token` / `unreachable` / `denied`; e.g. a Canvas token refused by `/users/self`, a Notion secret refused) |
+| `integration.disconnect` | | `{ feature }` (a calendar feed link revoked counts) |
+| `integration.token-replaced` | | `{}` (a new connector token or calendar feed link minted over the old one) |
+| `integration.auth-lost` | | `{ feature }` (a stored credential stopped working: Canvas or Notion answering 401 during an import, a Google refresh token revoked) |
+| `integration.import` | | `{ items, remaining, canvasCourseId?, exams?, entries? }` (Canvas files or Notion pages) |
+| `integration.session` | | `{ client }` (the connector's MCP `initialize`: the client's name, e.g. Claude or ChatGPT; once per chat) |
 | `calendar-feed.fail` | | `{}` |
 | `admin.denied` | | `{ signedIn }` |
 | `client.crash` | | `{ digest? }` |
 | `client.save-fail` | | `{ operation, status, failedRequestId: string \| null }` (null for a save made straight to Supabase, which has no `x-request-id`) |
 | `client.load-fail` | | `{ what, status }` |
+
+`feature` is only set for Google. Every `integration.*`, `model.*` and `grade.fail` row sets the
+`provider` column. `connector.tool-fail` and `calendar-feed.fail` stay separate: they're about using a
+connection, not the connection itself (both set `provider`).
 
 The six `console.error` paths and every `catch` that swallows an error become `error` rows. Exact
 enum values (`mode`, `operation`, `what`) are taken from the code when the plan is written.
@@ -212,11 +229,13 @@ enum values (`mode`, `operation`, `what`) are taken from the code when the plan 
 - **`request_id`:** minted in `src/proxy.ts`, which runs on `/api` routes, passed on as a request
   header so every handler, wrapper and server action shares it, and returned as `x-request-id`.
   Jobs carry no `request_id`: `run_id` joins a request to the job it started.
-- **`release`:** `ORCA_RELEASE`, the commit sha. The Deploy workflow computes one sha (the
-  `origin/main` commit it deploys) in its `diff` step and passes it to both deploys: `vercel deploy
-  --env ORCA_RELEASE=<sha>` and, for Trigger.dev, the `syncEnvVars` build extension in
-  `trigger.config.ts`. A manual dispatch that redeploys only Vercel sends the same computed sha.
-  Unset, `release` is null and shows as "unknown", never a guess.
+- **`release`:** the commit sha, compiled in rather than read from an env var, so no new
+  dependency is needed (Trigger.dev's `syncEnvVars` would need `@trigger.dev/build`). A committed
+  `src/lib/release.ts` exports `RELEASE: string | null = null`. The Deploy workflow computes one sha
+  (the `origin/main` commit it deploys) in its first step, before the `diff` step's early exit, so a
+  manual dispatch that redeploys only Vercel has it too, and rewrites that file in its working tree
+  (never committed) before both `vercel deploy` and the Trigger.dev deploy, so both builds carry the
+  same sha. Locally and in CI it stays null and shows as "unknown", never a guess.
 - **Flood guard:** in each server instance, at most 20 stored rows a minute per key. The key is
   `(event, reason, user_id)`, or `(event, reason, request.route)` when there is no user, so
   signed-out callers and bots don't share one bucket. Old minute windows are evicted. Rows over the
@@ -250,15 +269,19 @@ enum values (`mode`, `operation`, `what`) are taken from the code when the plan 
 ## Browser errors and milestones
 
 - `POST /api/client-log`, signed-in students only (rate limits are per user; a crash on the sign-in
-  page goes unrecorded), zod-validated, rate limit `clientLog` (a count per hour, no size limit on
-  the text), accepting only the `client.*` events and the **(browser)** milestones. `user_id` comes
-  from the session; missing optional fields are stored as `null`, a wrong type is a 400.
+  page goes unrecorded), zod-validated, accepting only the `client.*` events and the **(browser)**
+  milestones. Two rate limits, counts per hour with no size limit on the text: `clientError` for
+  `client.*` and `clientMilestone` for the milestones, so a crash loop can't use up the budget and
+  drop `session.finish` or `exam.set`. `user_id` comes from the session; missing optional fields
+  are stored as `null`, a wrong type is a 400.
 - Crash and failure body: the event, the route pattern, the error's class, whole message and stack,
   and for a failed save the store operation, the HTTP status and the failed request's
   `x-request-id` (null for a save made straight to Supabase).
 - Sources: new error boundaries `src/app/error.tsx` and `src/app/global-error.tsx` (which renders its
   own `<html>` and `<body>`), and the store's save and load failure paths (`src/lib/store.tsx`).
-- Reports are fire and forget: a failed report is dropped, never retried, never shown.
+- Reports are fire and forget: a plain `fetch` with `keepalive`, outside the store's save queue (so
+  they never hold `<html data-saving>`, which e2e's `page.goto` waits on); a failed report is
+  dropped, never retried, never shown.
 
 ## The Logs tab
 
@@ -275,10 +298,11 @@ page (`requireAdmin`, `forAdmin`: 404 to anyone else).
     join date; picking one sets `?user=<id>`. Filtering is always by id, and emails are never written
     to `app_logs`. Rows with no user appear only when no user is picked. An unknown or malformed
     `?user=` shows an empty list with "No such user", not every row.
-  - Event area (upload, job, model, auth, connector, client, …), reason code, and time
+  - Event area (upload, job, model, auth, integration, connector, client, …), provider, reason
+    code, and time
     (24 h · 7 d · 30 d · all). An unknown filter value is ignored and shown as such.
 - **Table:** newest first, 100 rows a page with Older / Newer (keyset on `at`, `log_id`). Columns:
-  time, level badge, event, user (links to `/admin/users/[id]`; "deleted" or "—" when there is
+  time, level badge, event, provider, user (links to `/admin/users/[id]`; "deleted" or "—" when there is
   none), course, status / reason, ms (blank when null).
 - **A row expands** to the full error message, stack trace and metadata (`ids` as links), collapsed
   to their first line until opened, and the `request_id` with a note to search it in the Vercel or
