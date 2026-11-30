@@ -174,8 +174,32 @@ export function structuralProblem(q: GeneratedQuestion, inferred: boolean): stri
   // Exact matching can't tell "a+c" from "c+a" (owner, 2026-11-08): an expression needs a rubric or choices.
   if (q.kind === "Short answer" && q.exact?.some(isExpressionAnswer)) return "an algebraic or Boolean expression as an exact answer (give a rubric or make it multiple choice)";
   if (!inferred && !q.anchor) return "no source anchor";
+  const notes = optionNotesProblem(q);
+  if (notes) return notes;
   return null;
 }
+
+/**
+ * A choice question's notes for wrong picks (optionNotes, owner 2026-11-30), when it has them: one
+ * per option in the options' order, empty for the right one, written for every wrong one. Null (or
+ * any short answer's, which are ignored) is fine: the question then shows only its explanation.
+ */
+export function optionNotesProblem(q: Pick<GeneratedQuestion, "kind" | "options" | "answer" | "optionNotes">): string | null {
+  if (q.kind === "Short answer" || !q.optionNotes) return null;
+  if (q.optionNotes.length !== q.options.length) return `option notes: ${q.optionNotes.length} for ${q.options.length} options`;
+  if (q.optionNotes[q.answer]?.trim()) return "option notes: the right option has a note";
+  const missing = q.optionNotes.findIndex((n, i) => i !== q.answer && !n.trim());
+  if (missing >= 0) return `option notes: option ${missing + 1} (a wrong one) has no note`;
+  return null;
+}
+
+/** The validators' field names for a choice question's notes on its wrong options. */
+export const optionNoteFields = (q: Pick<GeneratedQuestion, "kind" | "answer" | "optionNotes">): Record<string, string> =>
+  q.kind === "Short answer" || !q.optionNotes ? {} : Object.fromEntries(q.optionNotes.flatMap((n, i) => (i === q.answer ? [] : [[`option note ${i + 1}`, n]])));
+
+/** The stored notes, from the validated fields: aligned with the options, "" for the right one. */
+export const keptOptionNotes = (q: Pick<GeneratedQuestion, "kind" | "answer" | "optionNotes">, values: Record<string, string>): string[] | undefined =>
+  q.kind === "Short answer" || !q.optionNotes ? undefined : q.optionNotes.map((_, i) => (i === q.answer ? "" : values[`option note ${i + 1}`]));
 
 /** Dropped-list reasons that begin like this were refused by the output validators (decision 13). */
 export const REFUSED_PREFIX = "refused: ";
@@ -732,6 +756,7 @@ export async function writeQuestions(
                 prompt: g.prompt,
                 explanation: g.explanation,
                 ...Object.fromEntries(g.options.map((o, i) => [`option ${i + 1}`, o])),
+                ...optionNoteFields(g),
                 ...Object.fromEntries((g.exact ?? []).map((e, i) => [`exact answer ${i + 1}`, e])),
                 ...Object.fromEntries((g.rubric?.requiredIdeas ?? []).map((e, i) => [`required idea ${i + 1}`, e])),
                 ...Object.fromEntries((g.rubric?.acceptableAlternatives ?? []).map((e, i) => [`alternative ${i + 1}`, e])),
@@ -765,6 +790,7 @@ export async function writeQuestions(
             count.set(g.objectiveId, (count.get(g.objectiveId) ?? 0) + 1);
             const short = g.kind === "Short answer";
             const v = texts.values;
+            const optionNotes = keptOptionNotes(g, v);
             kept.push({
               topicId,
               figureSlide: g.figureSlide,
@@ -789,6 +815,7 @@ export async function writeQuestions(
                       }
                     : undefined,
                 explanation: v.explanation,
+                ...(optionNotes ? { optionNotes } : {}),
                 // Questions for inferred objectives must not present themselves as course-specific.
                 anchor: inferred ? undefined : g.anchor ? { locator: g.anchor.locator, excerpt: v["anchor excerpt"] } : undefined,
               },

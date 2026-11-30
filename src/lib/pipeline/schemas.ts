@@ -7,6 +7,8 @@ import { z } from "zod";
 
 /** Every string the model returns has a length limit (decision 13); longer ones fail the schema. */
 const SHORT = 240;
+/** A wrong option's note (optionNotes): one or two sentences. Also the limit the validators and the database hold it to. */
+export const OPTION_NOTE = 400;
 const TEXT = 1200;
 
 const Anchor = z.object({
@@ -110,6 +112,11 @@ export const GeneratedQuestion = z.object({
   exact: z.array(z.string().max(120)).max(12).nullable().describe("Short answer with one exact form: every accepted spelling. Else null"),
   rubric: Rubric.nullable().describe("Short answer graded in prose: the rubric. Else null"),
   explanation: z.string().min(1).max(TEXT),
+  optionNotes: z
+    .array(z.string().max(OPTION_NOTE))
+    .max(4)
+    .nullable()
+    .describe("MC/TF: one per option, same order: for a wrong option, to a student who picked it, the belief behind it and the fact that corrects it; empty string for the right option. Short answer: null"),
   anchor: Anchor.nullable().describe("Where in the material it comes from; null only for an inferred objective"),
   figureSlide: z.number().int().min(1).nullable().describe("Slide whose diagram or table the student must see; else null"),
 });
@@ -129,6 +136,7 @@ export const DeepQuestion = GeneratedQuestion.extend({
   kind: z.literal("Short answer"),
   tier: z.enum(["mechanism", "application", "connection", "transfer"]),
   options: z.array(z.string()).max(0).describe("Always empty"),
+  optionNotes: z.array(z.string()).max(0).nullable().describe("Always null"),
   answer: z.literal(-1),
   prompt: z.string().min(1).max(DEEP_TEXT).describe("Readable plain text: short paragraphs, line-separated givens, and numbered line-separated steps when appropriate; use \\n for line breaks, never Markdown or HTML"),
 });

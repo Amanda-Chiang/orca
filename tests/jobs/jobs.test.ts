@@ -108,6 +108,7 @@ function honestModel(per = 2, failOn?: string): { call: CallStep; steps: string[
             exact: [String(i + 1)],
             rubric: null,
             explanation: "Because.",
+            optionNotes: null,
             anchor,
             figureSlide: null,
           })),

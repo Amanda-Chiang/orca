@@ -94,7 +94,10 @@ const MODE_ORDER: Record<CourseMode, number> = { normal: 0, "exam-week": 1, "day
 
 /** The key Claude teaches from once an answer is checked. */
 function keyOf(q: QuizQuestion): AnswerKey {
-  if (q.kind !== "Short answer") return { answer: q.options[q.answer] ?? "", explanation: q.explanation };
+  if (q.kind !== "Short answer") {
+    const notes = (q.optionNotes ?? []).flatMap((note, i) => (i !== q.answer && note ? [{ option: q.options[i], note }] : []));
+    return { answer: q.options[q.answer] ?? "", explanation: q.explanation, ...(notes.length ? { optionNotes: notes } : {}) };
+  }
   if (q.exact?.length) return { answer: q.exact[0], exact: q.exact, explanation: q.explanation };
   if (q.rubric) return { answer: q.rubric.requiredIdeas.join("; "), rubric: q.rubric, explanation: q.explanation };
   return { answer: "", explanation: q.explanation };
@@ -561,7 +564,9 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
         const picked = gaveUp ? null : pickOption(words, q.options);
         if (picked === null && !gaveUp) return { error: `Pass the option the student chose: its number as shown (1 to ${q.options.length}), its letter, or its text; or "I don't know".` };
         outcome = picked === q.answer ? "correct" : "incorrect";
-        feedback = outcome === "correct" ? "Right." : gaveUp ? `The answer is ${q.options[q.answer]}.` : `Not quite. The answer is ${q.options[q.answer]}.`;
+        // A wrong pick's own note (optionNotes, owner 2026-11-30) answers the student's mistake, not the writer's guess at it.
+        const note = picked !== null && picked !== q.answer ? q.optionNotes?.[picked] : undefined;
+        feedback = outcome === "correct" ? "Right." : gaveUp ? `The answer is ${q.options[q.answer]}.` : `Not quite. The answer is ${q.options[q.answer]}.${note ? ` ${note}` : ""}`;
         grader = "choice";
       } else if (q.exact?.length) {
         const r = gradeExact(words, q.exact);

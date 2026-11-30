@@ -665,6 +665,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
                   outcome={outcomeShown}
                   grade={grade}
                   objectiveName={objective?.name ?? q.topic}
+                  wrongPicks={[selected, retryPick].filter((i): i is number => i !== null && i !== q.answer)}
                   before={before}
                   after={masteryPercent(objectiveState)}
                   reviewLine={reviewPhrase(objectiveState, new Date(nowMs), dayKey)}
