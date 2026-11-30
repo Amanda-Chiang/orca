@@ -142,6 +142,8 @@ const ids = {
   o2: randomUUID(),
   q: [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()],
   mechanism: randomUUID(),
+  /** A's second course: its material is no upload of the first's, and it's deleted mid-run. */
+  other: { course: randomUUID(), material: randomUUID(), topic: randomUUID(), objective: randomUUID(), question: randomUUID() },
 };
 
 interface StateBody {
@@ -239,13 +241,58 @@ async function main() {
     const bad = await api("/api/evidence", { method: "POST", token: A.token, body: { kind: "answer", id: "x", courseId: ids.course } });
     check("a malformed event is refused", bad.status === 400, bad);
 
+    /* ── Refused: what isn't in the course (one course_structure read answers all of these) ── */
+    const o = ids.other;
+    const otherCourse = await db("/rest/v1/courses", { method: "POST", token: A.token, body: { id: o.course, slug: "fcs", name: "Fundamentals of Computer Systems", short: "FCS", variant: "ald", pos_x: 1, pos_y: 1, review_config: {} } });
+    const otherMaterial = await db("/rest/v1/materials", { method: "POST", token: A.token, body: { id: o.material, course_id: o.course, filename: "L02.pdf", type: "Lecture" } });
+    const otherSaved = await db("/rest/v1/rpc/save_structure", {
+      method: "POST",
+      token: A.token,
+      body: {
+        course: o.course,
+        rows: {
+          topics: [{ id: o.topic, sort_order: 0, name: "Caches", review: "confirmed", pos_x: 0, pos_y: 0 }],
+          objectives: [{ id: o.objective, topic_id: o.topic, name: "Map an address", description: "d", origin: "material", review: "confirmed", material_id: o.material }],
+          questions: [{ ...question(o.question, o.objective, 0), topic_id: o.topic, topic_name: "Caches", material_id: o.material }],
+        },
+      },
+    });
+    if (otherCourse.status !== 201 || otherMaterial.status !== 201 || ![200, 204].includes(otherSaved.status)) {
+      throw new Error(`A couldn't build the second course: ${JSON.stringify({ otherCourse, otherMaterial, otherSaved })}`);
+    }
+    const flag = (objectiveId: string, over: Record<string, unknown> = {}) =>
+      api("/api/evidence", { method: "POST", token: A.token, body: { kind: "confusion", id: randomUUID(), courseId: ids.course, objectiveId, materialId: ids.material, note: "Lost here.", ...over } });
+    const mark = (courseId: string, objectiveId: string) => api("/api/evidence", { method: "POST", token: A.token, body: { kind: "mark", id: randomUUID(), courseId, objectiveId } });
+    const unknownQuestion = await answer(A.token, randomUUID(), "correct");
+    check("an answer to a question that isn't in the course is refused", unknownQuestion.status === 404 && (unknownQuestion.body as { error: string }).error === "No such question in this course.", unknownQuestion);
+    const otherQuestion = await answer(A.token, o.question, "correct");
+    check("an answer to A's question from another course is refused", otherQuestion.status === 404 && (otherQuestion.body as { error: string }).error === "No such question in this course.", otherQuestion);
+    const unknownMark = await mark(ids.course, o.objective);
+    check("a mark on an objective that isn't in the course is refused", unknownMark.status === 404 && (unknownMark.body as { error: string }).error === "No such objective in this course.", unknownMark);
+    const unknownFlag = await flag(randomUUID());
+    check("a flag on an objective that isn't in the course is refused", unknownFlag.status === 404 && (unknownFlag.body as { error: string }).error === "No such objective in this course.", unknownFlag);
+    const otherUpload = await flag(ids.o1, { materialId: o.material });
+    check("a flag naming another course's upload is refused", otherUpload.status === 404 && (otherUpload.body as { error: string }).error === "No such upload in this course.", otherUpload);
+    const unknownUpload = await flag(ids.o1, { materialId: randomUUID() });
+    check("a flag naming an upload that doesn't exist is refused", unknownUpload.status === 404 && (unknownUpload.body as { error: string }).error === "No such upload in this course.", unknownUpload);
+    const beforeDelete = await mark(o.course, o.objective);
+    check("(setup) a mark in the second course is recorded while it's live", beforeDelete.status === 201, beforeDelete);
+    const deleted = await api(`/api/courses/${o.course}`, { method: "DELETE", token: A.token });
+    check("(setup) A deletes the second course", deleted.status === 200 || deleted.status === 204, deleted);
+    const afterDelete = await answer(A.token, o.question, "correct", { courseId: o.course });
+    check("an answer in a deleted course is refused", afterDelete.status === 404 && (afterDelete.body as { error: string }).error === "No such course.", afterDelete);
+    const markDeleted = await mark(o.course, o.objective);
+    check("a mark in a deleted course is refused", markDeleted.status === 404, markDeleted);
+    const refusedLog = await db(`/rest/v1/evidence_events?course_id=eq.${ids.course}&select=id`, { token: A.token });
+    check("nothing refused reached A's log", Array.isArray(refusedLog.body) && refusedLog.body.length === 0, refusedLog);
+
     /* ── A answers ── */
     const sentAt = "2001-01-01T00:00:00.000Z";
     const first = await answer(A.token, ids.q[0], "correct", { at: sentAt, tier: "mechanism", objectiveId: ids.o2, topicId: randomUUID() });
-    const firstBody = first.body as { event: { at: string; tier: string | null; objectiveId: string }; countsFor: string; snapshot: { version: number } };
+    const firstBody = first.body as { event: { at: string; tier: string | null; objectiveId: string; topicId: string }; countsFor: string; snapshot: { version: number } };
     check("A's answer is recorded", first.status === 201, first);
     check("the server stamps the time, not the browser", first.status === 201 && firstBody.event.at !== sentAt && Math.abs(Date.parse(firstBody.event.at) - Date.now()) < 60_000, firstBody?.event);
-    check("tier and objective come from the question, not the request", first.status === 201 && firstBody.event.tier === "retrieval" && firstBody.event.objectiveId === ids.o1, firstBody?.event);
+    check("tier, objective and topic come from the question, not the request", first.status === 201 && firstBody.event.tier === "retrieval" && firstBody.event.objectiveId === ids.o1 && firstBody.event.topicId === ids.topic, firstBody?.event);
     check("the first answer creates the snapshot at version 1", firstBody?.snapshot?.version === 1 && firstBody.countsFor === ids.o1, firstBody);
     for (const [q, outcome] of [[ids.q[1], "incorrect"], [ids.q[3], "correct"], [ids.q[4], "partial"]] as const) {
       const r = await answer(A.token, q, outcome);
