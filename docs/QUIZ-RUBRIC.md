@@ -91,7 +91,7 @@ from these rules (`src/lib/pipeline/prompts.ts`). No model checks generated ques
 10. The explanation teaches: name the rule, definition or step that connects what the question
     gives to the answer, then apply it ("CPI is the reciprocal of IPC, so doubling IPC halves CPI").
     Never only assert the result or only say what the answer isn't. Two or three sentences.
-11. Every wrong choice gets its own note (`optionNotes`, owner 2026-11-30): to a student who picked
+11. Every wrong choice gets its own note (`optionNotes`, owner 2026-11-29): to a student who picked
     it, the belief that leads there and the fact that corrects it. After a miss the student sees the
     note for the option they picked above the solution, so the feedback answers *their* mistake, not
     the one the writer guessed was most tempting.

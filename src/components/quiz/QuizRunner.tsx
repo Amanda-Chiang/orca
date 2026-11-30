@@ -393,6 +393,8 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
    */
   const dontKnow = useCallback(() => {
     if (!item || checked || grading) return;
+    // An option tapped before "Don't know" wasn't the answer given: it gets no "Your answer" tag and no note.
+    setSelected(null);
     settle({ outcome: "incorrect", feedback: "You said you didn't know this one." }, "self");
   }, [item, checked, grading, settle]);
 
@@ -665,7 +667,8 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
                   outcome={outcomeShown}
                   grade={grade}
                   objectiveName={objective?.name ?? q.topic}
-                  wrongPicks={[selected, retryPick].filter((i): i is number => i !== null && i !== q.answer)}
+                  // Only picks the student submitted: a second-try tap left by "Show solution" was never checked.
+                  wrongPicks={[selected, retryGrade !== null ? retryPick : null].filter((i): i is number => i !== null && i !== q.answer)}
                   before={before}
                   after={masteryPercent(objectiveState)}
                   reviewLine={reviewPhrase(objectiveState, new Date(nowMs), dayKey)}

@@ -279,3 +279,22 @@ export function parseGradeLoose(text: string) {
   if (start < 0 || end < 0) throw new Error("The grader did not return JSON.");
   return GradeSchema.parse(JSON.parse(cleaned.slice(start, end + 1)));
 }
+
+/** Which option the student chose: its number as shown (1-based), its letter (A, B, …), or its text; null when none fits. */
+export function pickOption(response: string, options: readonly string[]): number | null {
+  const t = response.trim().replace(/[.)]+$/, "").trim();
+  if (/^\d{1,2}$/.test(t)) {
+    const n = Number(t);
+    return n >= 1 && n <= options.length ? n - 1 : null;
+  }
+  if (/^[A-Za-z]$/.test(t)) {
+    const i = t.toUpperCase().charCodeAt(0) - 65;
+    if (i >= 0 && i < options.length) return i;
+  }
+  const want = normaliseExact(t);
+  const exact = options.findIndex((o) => normaliseExact(o) === want);
+  if (exact >= 0) return exact;
+  // The option's text inside a longer answer ("I'd say XOR"), when only one option fits.
+  const within = options.map((o, i) => (normaliseExact(o).length >= 2 && want.includes(normaliseExact(o)) ? i : -1)).filter((i) => i >= 0);
+  return within.length === 1 ? within[0] : null;
+}

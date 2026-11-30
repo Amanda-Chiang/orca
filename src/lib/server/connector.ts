@@ -30,7 +30,7 @@ import { dayStartIn } from "@/lib/jobs/budget";
 import { startFlagTopUpJob } from "@/lib/server/jobs/start";
 import { rateLimit } from "@/lib/server/rate-limit";
 import type { QuizQuestion } from "@/lib/data";
-import { cleanAnswer, gradeExact, graderNoteOf, isDontKnow, normaliseExact } from "@/lib/grading";
+import { cleanAnswer, gradeExact, graderNoteOf, isDontKnow, pickOption } from "@/lib/grading";
 import { gradeAnswer } from "@/lib/server/grade";
 import { dayKeyIn, stateAt } from "@/lib/mastery/objective-state";
 import { NewerRulesError, VersionConflictError, readCourseState, recordEvent } from "@/lib/mastery/snapshots";
@@ -103,24 +103,6 @@ function keyOf(q: QuizQuestion): AnswerKey {
   return { answer: "", explanation: q.explanation };
 }
 
-/** Which option the student chose: its number as shown (1-based), its letter (A, B, …), or its text; null when none fits. */
-export function pickOption(response: string, options: readonly string[]): number | null {
-  const t = response.trim().replace(/[.)]+$/, "").trim();
-  if (/^\d{1,2}$/.test(t)) {
-    const n = Number(t);
-    return n >= 1 && n <= options.length ? n - 1 : null;
-  }
-  if (/^[A-Za-z]$/.test(t)) {
-    const i = t.toUpperCase().charCodeAt(0) - 65;
-    if (i >= 0 && i < options.length) return i;
-  }
-  const want = normaliseExact(t);
-  const exact = options.findIndex((o) => normaliseExact(o) === want);
-  if (exact >= 0) return exact;
-  // The option's text inside a longer answer ("I'd say XOR"), when only one option fits.
-  const within = options.map((o, i) => (normaliseExact(o).length >= 2 && want.includes(normaliseExact(o)) ? i : -1)).filter((i) => i >= 0);
-  return within.length === 1 ? within[0] : null;
-}
 
 /**
  * Orca's own result for the student's words against a stored key it can check itself: a choice
@@ -564,7 +546,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
         const picked = gaveUp ? null : pickOption(words, q.options);
         if (picked === null && !gaveUp) return { error: `Pass the option the student chose: its number as shown (1 to ${q.options.length}), its letter, or its text; or "I don't know".` };
         outcome = picked === q.answer ? "correct" : "incorrect";
-        // A wrong pick's own note (optionNotes, owner 2026-11-30) answers the student's mistake, not the writer's guess at it.
+        // A wrong pick's own note (optionNotes, owner 2026-11-29) answers the student's mistake, not the writer's guess at it.
         const note = picked !== null && picked !== q.answer ? q.optionNotes?.[picked] : undefined;
         feedback = outcome === "correct" ? "Right." : gaveUp ? `The answer is ${q.options[q.answer]}.` : `Not quite. The answer is ${q.options[q.answer]}.${note ? ` ${note}` : ""}`;
         grader = "choice";

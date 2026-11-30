@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
+import type { QuizQuestion } from "../src/lib/data";
 import type { AnswerEvent } from "../src/lib/mastery/types";
-import { type Student, expect, test, F, pastMiss, seedFixtureCourse, stored } from "./fixture";
+import { type Student, expect, test, F, FIXTURE_STATE, daysAgo, ids, pastMiss, seedFixtureCourse, seedState, stored, struggled } from "./fixture";
+
+const SLUG = FIXTURE_STATE.courses[0].slug;
 
 /** The evidence the app saved (through POST /api/evidence), read back from the database. */
 async function storedEvidence(page: Page, student: Student) {
@@ -92,5 +95,50 @@ test.describe("a course with uploaded questions", () => {
       const label = page.locator('[data-part="label"]').filter({ hasText: name });
       await expect(label).toContainText(/\d+ of \d+ mastered/);
     }
+  });
+});
+
+/**
+ * A miss on a choice question answers the student's own pick (optionNotes, owner 2026-11-29): the
+ * solution leads with the note for each wrong option they submitted, first try first, whatever order
+ * the options were shuffled into. A second-try tap left behind by "Show solution" was never checked
+ * and gets no note.
+ */
+test.describe("notes on wrong options", () => {
+  const id = ids("mc");
+  const notes = { "0101": "0101 is +5: the sign still needs flipping.", "0110": "0110 is +6: inverting alone is one's complement, so add one.", "1111": "1111 is −1: invert 0101, then add one." };
+  const mc: QuizQuestion = {
+    id: id.mc, kind: "Multiple choice", tier: "retrieval", topic: "Two's Complement", prompt: "Which 4-bit pattern is −5?",
+    options: ["0101", "1011", "0110", "1111"], answer: 1, optionNotes: [notes["0101"], "", notes["0110"], notes["1111"]],
+    explanation: "Two's complement negates by inverting every bit and adding one: 0101 → 1010 → 1011.", anchor: { locator: "slide 7", excerpt: "fixture" }, objectiveId: F.convert,
+  };
+  const bank = FIXTURE_STATE.questionBank[F.course];
+  // The flagged objective's only question is the choice one, so the quick review asks it.
+  test.beforeEach(({ student }) => seedState(student, { ...FIXTURE_STATE, evidence: [struggled(F.course, F.twosComplement, F.convert, daysAgo(1))], questionBank: { [F.course]: { ...bank, [F.twosComplement]: [...bank[F.twosComplement].filter((q) => q.objectiveId !== F.convert), mc] } } }));
+  const option = (page: Page, text: string) => page.locator("button", { hasText: text });
+
+  test("two wrong tries: both notes, first try first", async ({ page }) => {
+    await page.goto(`/session/${SLUG}?kind=quick`);
+    await option(page, "0110").click();
+    await page.getByRole("button", { name: "Check" }).click();
+    await option(page, "1111").click();
+    await page.locator("[data-part=retry-check]").click();
+    await page.locator("[data-part=spot-skip]").click();
+    const pickNotes = page.locator("[data-part=feedback-pick-note]");
+    await expect(pickNotes).toHaveCount(2);
+    await expect(pickNotes.nth(0)).toContainText("0110");
+    await expect(pickNotes.nth(0)).toContainText(notes["0110"]);
+    await expect(pickNotes.nth(1)).toContainText(notes["1111"]);
+  });
+
+  test("a second-try tap left unchecked by Show solution gets no note", async ({ page }) => {
+    await page.goto(`/session/${SLUG}?kind=quick`);
+    await option(page, "0101").click();
+    await page.getByRole("button", { name: "Check" }).click();
+    await option(page, "1111").click();
+    await pastMiss(page);
+    const pickNotes = page.locator("[data-part=feedback-pick-note]");
+    await expect(pickNotes).toHaveCount(1);
+    await expect(pickNotes).toContainText(notes["0101"]);
   });
 });

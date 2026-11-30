@@ -113,7 +113,9 @@ export const GeneratedQuestion = z.object({
   rubric: Rubric.nullable().describe("Short answer graded in prose: the rubric. Else null"),
   explanation: z.string().min(1).max(TEXT),
   optionNotes: z
-    .array(z.string().max(OPTION_NOTE))
+    // No zod .max on each note: one long note would fail the whole reply's parse. The length is said
+    // to the model in the description and checked per question (optionNotesProblem), which drops only the notes.
+    .array(z.string().describe(`Keep it under ${OPTION_NOTE} characters.`))
     .max(4)
     .nullable()
     .describe("MC/TF: one per option, same order: for a wrong option, to a student who picked it, the belief behind it and the fact that corrects it; empty string for the right option. Short answer: null"),

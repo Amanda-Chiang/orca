@@ -488,7 +488,7 @@ export interface QuizQuestion {
   explanation: string;
   /**
    * Choice questions: a note per option, aligned with `options` ("" for the right one): to a student
-   * who picked that wrong option, the belief behind it and what corrects it (owner, 2026-11-30).
+   * who picked that wrong option, the belief behind it and what corrects it (owner, 2026-11-29).
    * Absent on older questions and short answers; they show only the explanation.
    */
   optionNotes?: string[];

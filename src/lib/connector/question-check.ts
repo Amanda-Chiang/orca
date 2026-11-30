@@ -16,7 +16,7 @@
 import type { AddQuestion } from "./mcp.ts";
 import type { QuizQuestion } from "../data.ts";
 import { locatorPages } from "../course/study.ts";
-import { keptOptionNotes, optionNoteFields, structuralProblem } from "../pipeline/run.ts";
+import { keptOptionNotes, optionNoteFields, optionNotesProblem, structuralProblem } from "../pipeline/run.ts";
 import { GeneratedQuestion } from "../pipeline/schemas.ts";
 import { mathProblem } from "../math-text.ts";
 import { validateFields } from "../untrusted/validate.ts";
@@ -64,6 +64,9 @@ export function checkQuestion(q: AddQuestion, facts: AnchorFacts | null, unancho
   const g = { ...shaped.data, tier: "retrieval" as const, figureSlide: null };
   const structural = structuralProblem(g, unanchored);
   if (structural) return { ok: false, reason: structural };
+  // Claude's notes are refused with the reason (it can resend them; the pipeline instead keeps the question without them). An empty list is none.
+  const notes = optionNotesProblem(g);
+  if (notes) return { ok: false, reason: notes };
 
   const texts = validateFields(
     {
