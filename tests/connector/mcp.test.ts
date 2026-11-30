@@ -791,3 +791,24 @@ test("set_preferences changes only the fields sent; course_state shows them and 
   }
   assert.match(INSTRUCTIONS, /Notes for Orca/, "the instructions say to follow them");
 });
+
+test("tools/list names the student's courses in course_state, so a pasted problem finds its course", async () => {
+  const { tools } = fakeTools();
+  tools.courses = async () => [
+    { id: "c0000000-0000-4000-8000-000000000001", name: "Circuit Analysis" },
+    { id: "c0000000-0000-4000-8000-000000000002", name: 'Data\nStructures "2"' },
+  ];
+  const list = await handleRpc(rpc("tools/list"), tools, "s");
+  const listed = (list.body as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
+  const state = listed.find((t) => t.name === "course_state")!;
+  assert.match(state.description, /^This student's courses in Orca: "Circuit Analysis", "Data Structures \\"2\\""\./);
+  assert.match(state.description, /pasted problem/);
+  assert.equal(listed.find((t) => t.name === "next_questions")!.description, TOOLS.find((t) => t.name === "next_questions")!.description);
+  assert.ok(!TOOLS[0].description.includes("Circuit Analysis"), "the shared list isn't changed");
+
+  const seen: string[] = [];
+  tools.courses = async () => { throw new Error("db down"); };
+  const fallback = await handleRpc(rpc("tools/list"), tools, "s", (where) => seen.push(where));
+  assert.deepEqual((fallback.body as { result: { tools: unknown } }).result.tools, TOOLS, "the plain list when the courses can't be read");
+  assert.deepEqual(seen, ["tools-list-courses"]);
+});

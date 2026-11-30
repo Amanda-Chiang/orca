@@ -1,6 +1,7 @@
 import { dayKeyIn } from "@/lib/mastery/objective-state";
 import { handleRpc } from "@/lib/connector/mcp";
 import { connectorTools, studentForToken } from "@/lib/server/connector";
+import { errorFields, logLine } from "@/lib/server/log";
 import { rateLimit } from "@/lib/server/rate-limit";
 import { NO_STORE } from "@/lib/server/student";
 import { SupabaseNotConfiguredError } from "@/lib/supabase/env";
@@ -46,9 +47,13 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
   const { data: profile, error: profileError } = await db.from("profiles").select("timezone").eq("owner_id", student.id).maybeSingle();
   if (profileError) throw new Error(`Couldn't read the student's timezone: ${profileError.message}`);
   const session = `connector:${dayKeyIn(profile?.timezone ?? "UTC")(new Date().toISOString())}`;
-  const reply = await handleRpc(raw, connectorTools(db, student.id), session);
+  const reply = await handleRpc(raw, connectorTools(db, student.id), session, (reason, e) =>
+    logLine("error", "connector.rpc", { studentId: student.id, method: isRecord(raw) && typeof raw.method === "string" ? raw.method : null, reason, ...errorFields(e) }),
+  );
   return json(reply.status, reply.body);
 }
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
 
 export function GET() {
   return json(405, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Orca's connector answers POST only." } });
