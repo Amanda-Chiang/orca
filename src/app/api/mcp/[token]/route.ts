@@ -1,13 +1,15 @@
 import { dayKeyIn } from "@/lib/mastery/objective-state";
 import { handleRpc } from "@/lib/connector/mcp";
-import { connectorTools, studentForToken } from "@/lib/server/connector";
+import { connectorTools } from "@/lib/server/connector";
+import { studentForToken } from "@/lib/server/connector/links";
+import { errorFields, requestLog } from "@/lib/server/log";
 import { rateLimit } from "@/lib/server/rate-limit";
 import { NO_STORE } from "@/lib/server/student";
 import { SupabaseNotConfiguredError } from "@/lib/supabase/env";
 import { adminClient } from "@/lib/supabase/server";
 
 /**
- * The Claude connector's MCP endpoint. The student's secret token is the path (minted in Settings;
+ * The AI connector's MCP endpoint. The student's secret token is the path (minted in Settings;
  * Claude's custom connectors take a URL and nothing else), so this route never uses the session
  * cookie. POST carries one JSON-RPC message (`src/lib/connector/mcp.ts`); GET (a client asking to
  * open a server-to-client stream) is refused: nothing here streams; DELETE (end of session) is a no-op.
@@ -21,33 +23,52 @@ const json = (status: number, body: unknown) => new Response(body === null ? nul
 
 export async function POST(request: Request, context: RouteContext<"/api/mcp/[token]">) {
   const { token } = await context.params;
-  let db;
-  let student;
+  // One line per call (src/lib/server/log.ts): the student and link, the method and tool; never the token.
+  const log = requestLog("connector.call");
+  const refuse = (status: number, reason: string, message: string, code = -32000, headers: Record<string, string> = {}) => {
+    log.set({ reason });
+    log.end(status);
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code, message } }), { status, headers: { ...HEADERS, ...headers } });
+  };
   try {
-    db = adminClient();
-    student = await studentForToken(db, token);
+    let db;
+    let student;
+    try {
+      db = adminClient();
+      student = await log.step("token", () => studentForToken(db!, token));
+    } catch (e) {
+      if (e instanceof SupabaseNotConfiguredError) return refuse(503, "not-configured", e.message);
+      throw e;
+    }
+    if (!student) return refuse(401, "bad-token", "This connector link isn't valid. Make a new one in Orca's Settings.", -32001);
+    log.set({ studentId: student.id, linkId: student.linkId });
+    // The link is the only credential, so a leaked one is bounded per student (2026-11-08).
+    const rate = await log.step("rate", () => rateLimit(db, student.id, "connector"));
+    if (!rate.ok) return refuse(429, "rate-limited", rate.message, -32000, { "retry-after": String(rate.retryAfterSeconds) });
+
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return refuse(400, "bad-json", "Send JSON.", -32700);
+    }
+    const method = raw && typeof raw === "object" && "method" in raw && typeof raw.method === "string" ? raw.method.slice(0, 64) : null;
+    const params = raw && typeof raw === "object" && "params" in raw ? (raw.params as { name?: unknown } | null) : null;
+    log.set({ method, ...(method === "tools/call" && typeof params?.name === "string" ? { tool: params.name.slice(0, 64) } : {}) });
+    // Evidence from the chat is filed under the student's day (their timezone, as the app's sessions
+    // are): a review check missed in one chat can be passed in a later one.
+    const { data: profile, error: profileError } = await log.step("profile", async () => await db.from("profiles").select("timezone").eq("owner_id", student.id).maybeSingle());
+    if (profileError) throw new Error(`Couldn't read the student's timezone: ${profileError.message}`);
+    const session = `connector:${dayKeyIn(profile?.timezone ?? "UTC")(new Date().toISOString())}`;
+    const reply = await log.step("rpc", () => handleRpc(raw, connectorTools(db, student.id), session));
+    if (reply.status >= 400) log.set({ reason: "bad-rpc" });
+    log.end(reply.status);
+    return json(reply.status, reply.body);
   } catch (e) {
-    if (e instanceof SupabaseNotConfiguredError) return json(503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: e.message } });
+    log.set({ reason: "error", ...errorFields(e) });
+    log.end(500);
     throw e;
   }
-  if (!student) return json(401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This connector link isn't valid. Make a new one in Orca's Settings." } });
-  // The link is the only credential, so a leaked one is bounded per student (2026-11-08).
-  const rate = await rateLimit(db, student.id, "connector");
-  if (!rate.ok) return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: rate.message } }), { status: 429, headers: { ...HEADERS, "retry-after": String(rate.retryAfterSeconds) } });
-
-  let raw: unknown;
-  try {
-    raw = await request.json();
-  } catch {
-    return json(400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Send JSON." } });
-  }
-  // Evidence from the chat is filed under the student's day (their timezone, as the app's sessions
-  // are): a review check missed in one chat can be passed in a later one.
-  const { data: profile, error: profileError } = await db.from("profiles").select("timezone").eq("owner_id", student.id).maybeSingle();
-  if (profileError) throw new Error(`Couldn't read the student's timezone: ${profileError.message}`);
-  const session = `connector:${dayKeyIn(profile?.timezone ?? "UTC")(new Date().toISOString())}`;
-  const reply = await handleRpc(raw, connectorTools(db, student.id), session);
-  return json(reply.status, reply.body);
 }
 
 export function GET() {

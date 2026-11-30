@@ -84,13 +84,13 @@ isOneToOne: false
                   ]
                 },"connector_tokens": {
                   Row: {
-                    "created_at": string,"last_used_at": string | null,"owner_id": string,"token_hash": string
+                    "created_at": string,"disconnected_at": string | null,"id": string,"last_used_at": string | null,"name": string,"owner_id": string,"token_hash": string
                   }
                   Insert: {
-                    "created_at"?: string,"last_used_at"?: string | null,"owner_id": string,"token_hash": string
+                    "created_at"?: string,"disconnected_at"?: string | null,"id"?: string,"last_used_at"?: string | null,"name": string,"owner_id": string,"token_hash": string
                   }
                   Update: {
-                    "created_at"?: string,"last_used_at"?: string | null,"owner_id"?: string,"token_hash"?: string
+                    "created_at"?: string,"disconnected_at"?: string | null,"id"?: string,"last_used_at"?: string | null,"name"?: string,"owner_id"?: string,"token_hash"?: string
                   }
                   Relationships: [
                     

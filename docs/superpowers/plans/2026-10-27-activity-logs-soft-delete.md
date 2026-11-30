@@ -11,9 +11,10 @@
 >   - `removeMaterial` (`src/lib/server/materials.ts`, `DELETE /api/materials/:id`, 2026-10-28)
 >     deletes the material's pages, calendar entry and Storage file and marks the row `removed`;
 >     decide whether `removed` becomes the soft delete or `deleted_at` replaces it.
->   - `canvas_connections` and `connector_tokens` rows are deleted on Disconnect
->     (`src/lib/server/canvas.ts`, `connector.ts`). They're credentials, so deleting them may be
->     the right exception; ask the owner.
+>   - `canvas_connections` rows are deleted on Disconnect (`src/lib/server/canvas.ts`). They're
+>     credentials, so deleting them may be the right exception; ask the owner. `connector_tokens`
+>     rows are soft-deleted since 2026-11-30 (`disconnected_at`, migration `20261130090000`;
+>     `src/lib/server/connector/links.ts`), by the owner's decision.
 > - **New tables for Task 6's `forbid_delete` list:** `connector_tokens`, `canvas_connections`,
 >   `canvas_links`.
 > - **Line numbers** quoted below (e.g. `src/lib/store.tsx:585`) have shifted; find the calls with

@@ -19,6 +19,18 @@ async function rpc(page: Page, url: string, method: string, params?: unknown) {
 const toolText = (r: Awaited<ReturnType<typeof rpc>>) => JSON.parse(r.body!.result!.content![0].text) as Record<string, unknown>;
 const call = (page: Page, url: string, name: string, args: unknown) => rpc(page, url, "tools/call", { name, arguments: args });
 
+/** Make a named link from Settings → AI connector and read its URL, shown once in the pop-up. */
+async function makeLink(page: Page, name: string): Promise<string> {
+  const card = page.locator('[data-part="claude-connector"]');
+  await card.locator('[data-part="connector-create"]').click();
+  await page.locator('[data-part="connector-name"]').fill(name);
+  await page.locator('[data-part="connector-name-create"]').click();
+  const url = (await page.locator('[data-part="connector-url"]').textContent())!.trim();
+  await page.keyboard.press("Escape");
+  await expect(page.locator('[data-part="connector-new-link"]')).toHaveCount(0);
+  return url;
+}
+
 test("Settings mints the connector link once; Claude can read the course, ask a question and have Orca grade it; Disconnect revokes it", async ({ page, student }) => {
   // The fixture's exact-answer questions, plus a choice question and a prose one, so every grader is exercised.
   const id = ids("mc", "prose", "noq");
@@ -31,9 +43,33 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   await page.goto("/settings?section=connections");
   const card = page.locator('[data-part="claude-connector"]');
   await expect(card.locator('[data-part="connector-status"]')).toHaveText(/Not connected/);
+  // The name field stops at 40 characters: typing on does nothing.
   await card.locator('[data-part="connector-create"]').click();
-  const url = (await page.locator('[data-part="connector-url"]').textContent())!.trim();
+  await page.locator('[data-part="connector-name"]').pressSequentially("x".repeat(45));
+  await expect(page.locator('[data-part="connector-name"]')).toHaveValue("x".repeat(40));
+  await page.keyboard.press("Escape");
+  // One link per app: the list shows their names, never a URL.
+  const url = await makeLink(page, "Claude");
   expect(url).toMatch(/\/api\/mcp\/[A-Za-z0-9_-]{40,}$/);
+  const other = await makeLink(page, "ChatGPT");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT", "Claude"]);
+  await expect(card).not.toContainText("/api/mcp/");
+  // A second link with a name already in use is refused in the pop-up.
+  await card.locator('[data-part="connector-create"]').click();
+  await page.locator('[data-part="connector-name"]').fill("claude");
+  await page.locator('[data-part="connector-name-create"]').click();
+  await expect(page.locator('[data-part="connector-new-link"] [role="alert"]')).toHaveText("You already have a link called that.");
+  await page.keyboard.press("Escape");
+  // Rename one in place.
+  // Pinned by id: while it's being renamed the name is in a field, not the row's text.
+  const chatgptId = await card.locator('[data-part="connector-link"]').filter({ hasText: "ChatGPT" }).getAttribute("data-id");
+  const chatgptRow = card.locator(`[data-part="connector-link"][data-id="${chatgptId}"]`);
+  await chatgptRow.locator('[data-part="connector-rename"]').click();
+  await expect(chatgptRow.locator('[data-part="connector-rename-field"]')).toHaveAttribute("maxlength", "40");
+  await chatgptRow.locator('[data-part="connector-rename-field"]').fill("ChatGPT work");
+  await chatgptRow.locator('[data-part="connector-rename-save"]').click();
+  await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT work", "Claude"]);
 
   // The handshake, as Claude's client does it.
   const init = await rpc(page, url, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude", version: "1" } });
@@ -183,19 +219,27 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   const named = await call(page, url, "course_state", { courseId: "Logic Fixture" });
   expect(named.body!.result!.isError).toBe(true);
 
-  // Disconnect: the link stops working at once.
+  // Disconnect one link: it stops working at once, the other keeps working.
   await page.reload();
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText(/Connected/);
-  await card.locator('[data-part="connector-revoke"]').click();
-  // Disconnect asks first; Keep it backs out, Yes, disconnect revokes.
-  await card.locator('[data-part="connector-revoke-cancel"]').click();
-  await expect(card.locator('[data-part="connector-revoke-confirm"]')).toHaveCount(0);
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText(/Connected/);
-  await card.locator('[data-part="connector-revoke"]').click();
-  await card.locator('[data-part="connector-revoke-yes"]').click();
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText(/Not connected/);
-  const revoked = await rpc(page, url, "ping");
-  expect(revoked.status).toBe(401);
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  const claudeRow = card.locator('[data-part="connector-link"]').filter({ hasText: "Claude" });
+  await expect(claudeRow).toContainText("Last used");
+  await claudeRow.locator('[data-part="connector-revoke"]').click();
+  // Disconnect asks first, in a pop-up naming the link; Keep it backs out, Yes, disconnect disconnects that link only.
+  const confirm = page.locator('[data-part="connector-revoke-confirm"]');
+  await expect(confirm).toContainText("Disconnect Claude?");
+  await confirm.locator('[data-part="connector-revoke-cancel"]').click();
+  await expect(confirm).toHaveCount(0);
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  await claudeRow.locator('[data-part="connector-revoke"]').click();
+  await confirm.locator('[data-part="connector-revoke-yes"]').click();
+  await expect(confirm).toHaveCount(0);
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("1 link");
+  await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT work"]);
+  expect((await rpc(page, url, "ping")).status).toBe(401);
+  expect((await rpc(page, other, "ping")).status).toBe(200);
+  await page.reload();
+  await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT work"]);
 });
 
 test("in a cram Orca makes no model calls: prose is handed back for Claude to grade and no questions are written; a corrected answer carries no errorType", async ({ page, student }) => {
@@ -207,9 +251,7 @@ test("in a cram Orca makes no model calls: prose is handed back for Claude to gr
   const untaught = { ...FIXTURE_STATE.objectives[F.course][F.simplify], id: id.untaught, name: "Apply De Morgan's laws", materialId: null };
   await seedState(student, { ...FIXTURE_STATE, objectives: { [F.course]: { ...FIXTURE_STATE.objectives[F.course], [id.noq]: noq, [id.untaught]: untaught } }, questionBank: { [F.course]: { ...bank, [F.twosComplement]: [...bank[F.twosComplement], prose] } } });
   await page.goto("/settings?section=connections");
-  const card = page.locator('[data-part="claude-connector"]');
-  await card.locator('[data-part="connector-create"]').click();
-  const url = (await page.locator('[data-part="connector-url"]').textContent())!.trim();
+  const url = await makeLink(page, "Claude");
   await fakeModel({});
 
   // An exam 12 days out the student is cramming for: the course is in exam-week whatever the date.
@@ -329,9 +371,7 @@ test("the exam map: Claude reads a held-back exam (never the reserved one), stor
   await seedState(student, { ...FIXTURE_STATE, materials: [...FIXTURE_STATE.materials, fall25, fall23] });
   await seedPages(student, { [id.fall25]: [{ n: 1, text: "Problem 1: sign-extend 0b1011 to 8 bits." }], [id.fall23]: [{ n: 1, text: "Problem 1: convert -5 to two's complement." }] });
   await page.goto("/settings?section=connections");
-  const card = page.locator('[data-part="claude-connector"]');
-  await card.locator('[data-part="connector-create"]').click();
-  const url = (await page.locator('[data-part="connector-url"]').textContent())!.trim();
+  const url = await makeLink(page, "Claude");
 
   const soon = localDay(5);
   const exam = toolText(await call(page, url, "set_exam", { courseId: F.course, title: "Quiz 2", date: soon, topicIds: [], cramming: true, scope: { reservedMaterialId: id.fall23, rules: { notes: "none", calculator: "simple", minutes: 75 } } })) as { id: string };

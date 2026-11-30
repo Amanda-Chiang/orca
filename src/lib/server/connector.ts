@@ -1,10 +1,8 @@
 /**
- * The Claude connector against Supabase: the student's secret link (one per account, only its hash
- * stored) and the tools in `src/lib/connector/mcp.ts` (v0.6; the material, question and evidence
+ * The AI connector against Supabase: the tools in `src/lib/connector/mcp.ts` (v0.6; the material, question and evidence
  * tools live one per file under `connector/`) read and written with the service-role client, every
  * query scoped to that student.
  */
-import { createHash, randomBytes } from "node:crypto";
 import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode, CourseState, ExamLine, FlagCheckResult, MaterialLine, NextQuestions, ObjectiveLine, QuestionLine, RecordedAnswer, ScopeInput, ScopeSummary, SelfGradeNeeded, TopicLine, VaultLine, WritingLine } from "@/lib/connector/mcp";
 import { addMaterial } from "@/lib/server/connector/add-material";
 import { addQuestions } from "@/lib/server/connector/add-questions";
@@ -43,39 +41,6 @@ import { objectiveFromRow, questionFromRow, relationFromRow, topicFromRow } from
 import { courseObjectiveWeights, examScopeWeights } from "@/lib/course/weights";
 import type { Json } from "@/lib/supabase/database.types";
 import type { OrcaSupabase } from "@/lib/supabase/server";
-
-/* ── The link ── */
-
-const hash = (token: string) => createHash("sha256").update(token).digest("hex");
-
-/** Mint the student's connector token (replacing any earlier one) and return it, once. */
-export async function createConnectorToken(db: OrcaSupabase, ownerId: string): Promise<string> {
-  const token = randomBytes(32).toString("base64url");
-  const { error } = await db.from("connector_tokens").upsert({ owner_id: ownerId, token_hash: hash(token), created_at: new Date().toISOString(), last_used_at: null });
-  if (error) throw new Error(`Couldn't save the connector token: ${error.message}`);
-  return token;
-}
-
-export async function revokeConnectorToken(db: OrcaSupabase, ownerId: string): Promise<void> {
-  const { error } = await db.from("connector_tokens").delete().eq("owner_id", ownerId);
-  if (error) throw new Error(`Couldn't revoke the connector token: ${error.message}`);
-}
-
-export async function connectorStatus(db: OrcaSupabase, ownerId: string): Promise<{ connected: boolean; createdAt: string | null; lastUsedAt: string | null }> {
-  const { data, error } = await db.from("connector_tokens").select("created_at, last_used_at").eq("owner_id", ownerId).maybeSingle();
-  if (error) throw new Error(`Couldn't read the connector: ${error.message}`);
-  return { connected: data !== null, createdAt: data?.created_at ?? null, lastUsedAt: data?.last_used_at ?? null };
-}
-
-/** The student a token belongs to, or null. Notes the use. */
-export async function studentForToken(db: OrcaSupabase, token: string): Promise<{ id: string } | null> {
-  if (!/^[A-Za-z0-9_-]{40,50}$/.test(token)) return null;
-  const { data, error } = await db.from("connector_tokens").select("owner_id").eq("token_hash", hash(token)).maybeSingle();
-  if (error) throw new Error(`Couldn't check the connector token: ${error.message}`);
-  if (!data) return null;
-  await db.from("connector_tokens").update({ last_used_at: new Date().toISOString() }).eq("owner_id", data.owner_id);
-  return { id: data.owner_id };
-}
 
 /* ── The tools ── */
 
