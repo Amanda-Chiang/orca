@@ -92,8 +92,8 @@ test("POST /api/evidence accepts an answer with its words, a rubric answer with 
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     if (/\/auth\/v1\/user$/.test(url)) return Response.json({ id: student, aud: "authenticated", role: "authenticated", email: "s@orca.test", app_metadata: {}, user_metadata: {}, created_at: "2026-11-10T00:00:00Z" });
     reached.push(url);
-    // No such course: the route answers 404 once it has accepted the body.
-    return Response.json([], { status: 200 });
+    // No such course (course_structure answers null): the route answers 404 once it has accepted the body.
+    return Response.json(/\/rpc\/course_structure$/.test(url) ? null : [], { status: 200 });
   }) as typeof fetch;
   try {
     const { POST } = await import("../../src/app/api/evidence/route.ts");
@@ -107,7 +107,7 @@ test("POST /api/evidence accepts an answer with its words, a rubric answer with 
     for (const [what, body] of accepted) {
       const before = reached.length;
       const res = await POST(new Request("http://orca.test/api/evidence", { method: "POST", headers: { authorization: "Bearer test-token", "content-type": "application/json" }, body: JSON.stringify(body) }));
-      assert.notEqual(res.status, 400, `${what} passes validation`);
+      assert.equal(res.status, 404, `${what} passes validation and finds no course`);
       assert.ok(reached.length > before, `${what} went on to look up the course`);
     }
   } finally {

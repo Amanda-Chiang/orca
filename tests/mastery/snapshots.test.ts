@@ -164,6 +164,24 @@ test("answers are filed under the question's current objective after a merge", a
   assert.equal(store.rows.get("a")!.accumulator!.attempted[0], "qb1");
 });
 
+test("a view the caller read first stands in for the first read, and a merge after it still moves the answer", async () => {
+  const store = new MemoryStore();
+  const firstView = await store.view();
+  let views = 0;
+  const read = store.view.bind(store);
+  store.view = async () => ((views += 1), read());
+  // Unchanged structure: only the read after the snapshot goes to the store.
+  await recordEvent(store, answer("qb1", "b", day(1)), firstView);
+  assert.equal(views, 1);
+  // b merged into a after the caller read its view: the read after the snapshot sees it, and the
+  // retry files the answer under a.
+  store.catalogue.b = { ...store.catalogue.b, review: "archived", mergedInto: "a" };
+  const r = await recordEvent(store, answer("qb2", "b", day(2)), firstView);
+  assert.equal(r.objectiveId, "a");
+  assert.equal(r.retried, true);
+  assert.deepEqual(store.rows.get("a")!.accumulator, await store.replay("a"));
+});
+
 test("a version conflict (another tab wrote first) rebuilds from the log and retries once", async () => {
   const store = new MemoryStore();
   await recordEvent(store, answer("qa1", "a", day(1)));

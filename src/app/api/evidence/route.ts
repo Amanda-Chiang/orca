@@ -5,8 +5,8 @@ import { BROWSER_FLAG_SOURCES } from "@/lib/mastery/flags";
 import { NewerRulesError, VersionConflictError, recordEvent } from "@/lib/mastery/snapshots";
 import type { AnswerEvent, EvidenceEvent } from "@/lib/mastery/types";
 import { topUpAfterFlag } from "@/lib/server/flag-top-up";
-import { RecordError, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
-import { forStudent, ownsCourse, reply } from "@/lib/server/student";
+import { RecordError, readCourseStructure, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
+import { forStudent, reply } from "@/lib/server/student";
 
 /**
  * POST → record one evidence event for the signed-in student and keep its objective's snapshot in
@@ -81,23 +81,24 @@ export async function POST(request: Request) {
     const parsed = Body.safeParse(raw);
     if (!parsed.success) return reply(400, { error: "That isn't an evidence event.", issues: z.flattenError(parsed.error).fieldErrors });
     const body = parsed.data;
-    if (!(await ownsCourse(db, student.id, body.courseId))) return reply(404, { error: "No such course." });
+    // One read of the course's structure answers ownership (null: not this student's, or deleted),
+    // the question's objective and tier, and the objective's topic, and is recordEvent's first view.
+    const [structure, material] = await Promise.all([
+      readCourseStructure(db, student.id, body.courseId),
+      body.kind === "confusion" && body.materialId !== null
+        ? db.from("materials").select("id").eq("owner_id", student.id).eq("course_id", body.courseId).eq("id", body.materialId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
+    if (structure === null) return reply(404, { error: "No such course." });
+    const objectiveRow = (id: string) => structure.rows.objectives.find((o) => o.id === id);
 
     const at = new Date().toISOString();
     let event: EvidenceEvent;
     if (body.kind === "answer") {
-      const { data: q, error } = await db
-        .from("questions")
-        .select("objective_id, tier")
-        .eq("owner_id", student.id)
-        .eq("course_id", body.courseId)
-        .eq("id", body.questionId)
-        .maybeSingle();
-      if (error) throw new Error(`Couldn't read the question: ${error.message}`);
+      const q = structure.rows.questions.find((x) => x.id === body.questionId);
       if (!q) return reply(404, { error: "No such question in this course." });
       // The question's topic is its objective's (the question row's own topic_id can be stale: 2026-10-26).
-      const { data: objective, error: objectiveError } = await db.from("objectives").select("topic_id").eq("owner_id", student.id).eq("course_id", body.courseId).eq("id", q.objective_id).maybeSingle();
-      if (objectiveError) throw new Error(`Couldn't read the question's objective: ${objectiveError.message}`);
+      const objective = objectiveRow(q.objective_id);
       if (!objective) throw new Error(`Question ${body.questionId} points at objective ${q.objective_id}, which isn't in the course`);
       event = {
         kind: "answer",
@@ -118,26 +119,20 @@ export async function POST(request: Request) {
         ...(body.graderNote ? { graderNote: body.graderNote } : {}),
       };
     } else if (body.kind === "mark") {
-      const { data: objective, error } = await db.from("objectives").select("topic_id").eq("owner_id", student.id).eq("course_id", body.courseId).eq("id", body.objectiveId).maybeSingle();
-      if (error) throw new Error(`Couldn't read the objective: ${error.message}`);
+      const objective = objectiveRow(body.objectiveId);
       if (!objective) return reply(404, { error: "No such objective in this course." });
       event = { kind: "mark", id: body.id, at, courseId: body.courseId, topicId: objective.topic_id, objectiveId: body.objectiveId };
     } else {
-      const [objective, material] = await Promise.all([
-        db.from("objectives").select("topic_id").eq("owner_id", student.id).eq("course_id", body.courseId).eq("id", body.objectiveId).maybeSingle(),
-        body.materialId === null
-          ? Promise.resolve({ data: null, error: null })
-          : db.from("materials").select("id").eq("owner_id", student.id).eq("course_id", body.courseId).eq("id", body.materialId).maybeSingle(),
-      ]);
-      if (objective.error || material.error) throw new Error(`Couldn't read the objective or material: ${(objective.error ?? material.error)!.message}`);
-      if (!objective.data) return reply(404, { error: "No such objective in this course." });
+      if (material.error) throw new Error(`Couldn't read the material: ${material.error.message}`);
+      const objective = objectiveRow(body.objectiveId);
+      if (!objective) return reply(404, { error: "No such objective in this course." });
       if (body.materialId !== null && !material.data) return reply(404, { error: "No such upload in this course." });
       event = {
         kind: "confusion",
         id: body.id,
         at,
         courseId: body.courseId,
-        topicId: objective.data.topic_id,
+        topicId: objective.topic_id,
         objectiveId: body.objectiveId,
         materialId: body.materialId,
         note: body.note,
@@ -147,7 +142,7 @@ export async function POST(request: Request) {
     }
 
     try {
-      const r = await recordEvent(supabaseSnapshotStore(db, student.id, body.courseId), event);
+      const r = await recordEvent(supabaseSnapshotStore(db, student.id, body.courseId), event, structure.view);
       // A flag always ends in questions (owner, 2026-11-10): ask for them here, after the reply, so
       // it doesn't depend on the browser staying open; a top-up already in flight covers it.
       if (event.kind === "confusion") {
