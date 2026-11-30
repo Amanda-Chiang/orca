@@ -143,8 +143,9 @@ handler is missed:
 - Server actions (`src/app/auth/actions.ts`) log their own events. Errors thrown in server
   components, actions and route handlers that no line caught are logged from
   `instrumentation.ts` `onRequestError` (`source: "server"`). A wrapper that logs a throw before
-  rethrowing it marks the error as logged (a `WeakSet` in `log.ts`; primitives thrown can't be
-  marked and may be stored twice), and `onRequestError` skips marked errors, so one failure is one
+  rethrowing it marks the error as logged (a `Symbol.for("orca.logged")` property on the error, not
+  a module-level set: `instrumentation.ts` is its own bundle and may hold a separate copy of
+  `log.ts`; primitives thrown can't be marked and may be stored twice), and `onRequestError` skips marked errors, so one failure is one
   row.
 - Successful admin reads stay in `security_events` only, or browsing the Logs tab would fill it.
 
@@ -197,7 +198,7 @@ own writes: a student can only misreport their own account.
 | `integration.token-replaced` | | `{}` (a new connector token or calendar feed link minted over the old one) |
 | `integration.auth-lost` | | `{ feature }` (a stored credential stopped working: Canvas or Notion answering 401 during an import, a Google refresh token revoked) |
 | `integration.import` | | `{ items, remaining, canvasCourseId?, exams?, entries? }` (Canvas files or Notion pages) |
-| `integration.session` | | `{ client }` (the connector's MCP `initialize`: the client's name, e.g. Claude or ChatGPT; once per chat) |
+| `integration.session` | | `{ client: "claude" \| "chatgpt" \| "other" }` (the connector's MCP `initialize`, once per chat; `clientInfo.name` is caller-supplied, so it is mapped to the enum, never stored as given) |
 | `calendar-feed.fail` | | `{}` |
 | `admin.denied` | | `{ signedIn }` |
 | `client.crash` | | `{ digest? }` |
@@ -217,7 +218,9 @@ enum values (`mode`, `operation`, `what`) are taken from the code when the plan 
   stdout line and, for a row worth storing, appends it to an in-memory buffer. A sink is injected:
   server entry points register the Supabase sink (`src/lib/server/log-sink.ts`, service-role
   insert); with no sink registered (unit tests, plain Node), rows are only buffered and can be read
-  by the test. `flushLogs()` writes the buffer through the sink.
+  by the test. `flushLogs()` writes the buffer through the sink. The buffer and the registered sink
+  live on `globalThis` under `Symbol.for` keys, so every Next bundle (route handlers,
+  `instrumentation.ts`, server actions) shares one copy.
 - **When rows are flushed:**
   - routes and wrappers: `after(flushLogs)`; when `after()` isn't available (a unit test calling
     `POST` outside a request), the flush is skipped and the rows stay readable from the buffer;
@@ -233,9 +236,11 @@ enum values (`mode`, `operation`, `what`) are taken from the code when the plan 
   dependency is needed (Trigger.dev's `syncEnvVars` would need `@trigger.dev/build`). A committed
   `src/lib/release.ts` exports `RELEASE: string | null = null`. The Deploy workflow computes one sha
   (the `origin/main` commit it deploys) in its first step, before the `diff` step's early exit, so a
-  manual dispatch that redeploys only Vercel has it too, and rewrites that file in its working tree
-  (never committed) before both `vercel deploy` and the Trigger.dev deploy, so both builds carry the
-  same sha. Locally and in CI it stays null and shows as "unknown", never a guess.
+  manual dispatch that redeploys only Vercel has it too, and writes that file in its working tree
+  (never committed) immediately before each deploy command: before the Trigger.dev deploy, then
+  `git checkout -- src/lib/release.ts` right after it (the workflow's `git checkout -B
+  backend-implementation` and `git merge` follow, and a dirty file would make a merge that touches
+  it fail), then again after the merge, before `vercel deploy`. Both builds carry the same sha. Locally and in CI it stays null and shows as "unknown", never a guess.
 - **Flood guard:** in each server instance, at most 20 stored rows a minute per key. The key is
   `(event, reason, user_id)`, or `(event, reason, request.route)` when there is no user, so
   signed-out callers and bots don't share one bucket. Old minute windows are evicted. Rows over the
