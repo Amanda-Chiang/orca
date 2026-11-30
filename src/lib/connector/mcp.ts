@@ -660,9 +660,11 @@ export const TOOLS = [
   {
     name: "course_state",
     description:
-      "Call this before answering any homework, exam or study question, a pasted problem or 'explain this' " +
-      "included, even when no course is named: it says which of the student's courses the question belongs " +
-      "to, so the work counts toward their mastery (then flag_check or log_evidence what was touched). " +
+      "Call this before answering any problem or concept question on a subject the student studies (a " +
+      "practice problem, a pasted or made-up one, 'explain this', a why), even when no course is named and " +
+      "even when it isn't from their homework or anything uploaded to Orca: it says which of the student's " +
+      "courses the subject belongs to, so the work counts toward their mastery (then flag_check or " +
+      "log_evidence what was touched). " +
       "Returns the student's courses, or one course in full: its exams and what each covers, its topics, every " +
       "learning objective with Orca's status for it (unseen = not flagged, verified, check-due, learning, " +
       "mixed-up, mastered, fading, retired) and predicted recall, and which objectives are due now. Orca " +
@@ -1421,7 +1423,7 @@ export async function toolsFor(tools: ConnectorTools, onError?: (e: unknown) => 
   const more = names.length > LISTED_COURSES_MAX ? ` and ${names.length - LISTED_COURSES_MAX} more` : "";
   return TOOLS.map((t) =>
     t.name === "course_state"
-      ? { ...t, description: `This student's courses in Orca: ${shown}${more}. A question on any of these subjects is a study session. ${t.description}` }
+      ? { ...t, description: `This student's courses in Orca: ${shown}${more}. Any problem or question on these subjects is a study session, whatever its source. ${t.description}` }
       : t,
   );
 }

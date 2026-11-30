@@ -802,7 +802,7 @@ test("tools/list names the student's courses in course_state, so a pasted proble
   const listed = (list.body as { result: { tools: Array<{ name: string; description: string }> } }).result.tools;
   const state = listed.find((t) => t.name === "course_state")!;
   assert.match(state.description, /^This student's courses in Orca: "Circuit Analysis", "Data Structures \\"2\\""\./);
-  assert.match(state.description, /pasted problem/);
+  assert.match(state.description, /practice problem.*isn.t from their homework/);
   assert.equal(listed.find((t) => t.name === "next_questions")!.description, TOOLS.find((t) => t.name === "next_questions")!.description);
   assert.ok(!TOOLS[0].description.includes("Circuit Analysis"), "the shared list isn't changed");
 
