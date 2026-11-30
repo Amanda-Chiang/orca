@@ -2,11 +2,13 @@ import { after } from "next/server";
 import { z } from "zod";
 import { ANSWER_MAX_CHARS, ERROR_TYPES, GRADER_NOTE_MAX_CHARS } from "@/lib/grading";
 import { BROWSER_FLAG_SOURCES } from "@/lib/mastery/flags";
-import { NewerRulesError, VersionConflictError, recordEvent } from "@/lib/mastery/snapshots";
+import { NewerRulesError, type SnapshotStore, VersionConflictError, recordEvent } from "@/lib/mastery/snapshots";
 import type { AnswerEvent, EvidenceEvent } from "@/lib/mastery/types";
 import { topUpAfterFlag } from "@/lib/server/flag-top-up";
 import { RecordError, readCourseStructure, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
+import { type RequestLog, errorFields, requestLog } from "@/lib/server/log";
 import { forStudent, reply } from "@/lib/server/student";
+import type { OrcaSupabase } from "@/lib/supabase/server";
 
 /**
  * POST → record one evidence event for the signed-in student and keep its objective's snapshot in
@@ -72,103 +74,145 @@ const Body = z.union([Answer, Confusion, Mark]);
 
 export async function POST(request: Request) {
   return forStudent(request, async (student, db) => {
-    let raw: unknown;
+    // One line per request (src/lib/server/log.ts): who, what, the outcome, a reason for every
+    // refusal or failure, and where the time went. Never the student's words.
+    const log = requestLog("evidence.record", { studentId: student.id });
     try {
-      raw = await request.json();
-    } catch {
-      return reply(400, { error: "Send the event as JSON." });
-    }
-    const parsed = Body.safeParse(raw);
-    if (!parsed.success) return reply(400, { error: "That isn't an evidence event.", issues: z.flattenError(parsed.error).fieldErrors });
-    const body = parsed.data;
-    // One read of the course's structure answers ownership (null: not this student's, or deleted),
-    // the question's objective and tier, and the objective's topic, and is recordEvent's first view.
-    const [structure, material] = await Promise.all([
-      readCourseStructure(db, student.id, body.courseId),
-      body.kind === "confusion" && body.materialId !== null
-        ? db.from("materials").select("id").eq("owner_id", student.id).eq("course_id", body.courseId).eq("id", body.materialId).maybeSingle()
-        : Promise.resolve({ data: null, error: null }),
-    ]);
-    if (structure === null) return reply(404, { error: "No such course." });
-    const objectiveRow = (id: string) => structure.rows.objectives.find((o) => o.id === id);
-
-    const at = new Date().toISOString();
-    let event: EvidenceEvent;
-    if (body.kind === "answer") {
-      const q = structure.rows.questions.find((x) => x.id === body.questionId);
-      if (!q) return reply(404, { error: "No such question in this course." });
-      // The question's topic is its objective's (the question row's own topic_id can be stale: 2026-10-26).
-      const objective = objectiveRow(q.objective_id);
-      if (!objective) throw new Error(`Question ${body.questionId} points at objective ${q.objective_id}, which isn't in the course`);
-      event = {
-        kind: "answer",
-        id: body.id,
-        at,
-        courseId: body.courseId,
-        topicId: objective.topic_id,
-        objectiveId: q.objective_id,
-        questionId: body.questionId,
-        // The questions table holds tier to the same values as the type.
-        tier: q.tier as AnswerEvent["tier"],
-        outcome: body.outcome,
-        grader: body.grader,
-        source: body.source,
-        sessionId: body.sessionId,
-        ...(body.response ? { response: body.response } : {}),
-        ...(body.errorType ? { errorType: body.errorType } : {}),
-        ...(body.graderNote ? { graderNote: body.graderNote } : {}),
-      };
-    } else if (body.kind === "mark") {
-      const objective = objectiveRow(body.objectiveId);
-      if (!objective) return reply(404, { error: "No such objective in this course." });
-      event = { kind: "mark", id: body.id, at, courseId: body.courseId, topicId: objective.topic_id, objectiveId: body.objectiveId };
-    } else {
-      if (material.error) throw new Error(`Couldn't read the material: ${material.error.message}`);
-      const objective = objectiveRow(body.objectiveId);
-      if (!objective) return reply(404, { error: "No such objective in this course." });
-      if (body.materialId !== null && !material.data) return reply(404, { error: "No such upload in this course." });
-      event = {
-        kind: "confusion",
-        id: body.id,
-        at,
-        courseId: body.courseId,
-        topicId: objective.topic_id,
-        objectiveId: body.objectiveId,
-        materialId: body.materialId,
-        note: body.note,
-        flagSource: body.flagSource,
-        page: body.page,
-      };
-    }
-
-    try {
-      const r = await recordEvent(supabaseSnapshotStore(db, student.id, body.courseId), event, structure.view);
-      // A flag always ends in questions (owner, 2026-11-10): ask for them here, after the reply, so
-      // it doesn't depend on the browser staying open; a top-up already in flight covers it.
-      if (event.kind === "confusion") {
-        const flagged = event.objectiveId;
-        after(() => topUpAfterFlag(db, student.id, body.courseId, [flagged]));
-      }
-      return reply(201, {
-        event,
-        countsFor: r.objectiveId,
-        snapshot: r.objectiveId === null ? null : { objectiveId: r.objectiveId, accumulator: r.accumulator, version: r.version },
-        rebuilt: r.rebuilt,
-        retried: r.retried,
-      });
+      const res = await record(request, student.id, db, log);
+      log.end(res.status);
+      return res;
     } catch (e) {
-      if (e instanceof VersionConflictError) {
-        return reply(409, {
-          error:
-            e.reason === "structure"
-              ? "This course's topics or objectives were being changed at the same moment; the answer wasn't recorded. Try again."
-              : "Another answer was being saved at the same moment; this one wasn't recorded. Try again.",
-          reason: e.reason,
-        });
-      }
-      if (e instanceof NewerRulesError) return reply(503, { error: "Orca is being updated; the answer wasn't recorded. Try again in a moment." });
-      if (e instanceof RecordError && e.code === "23505") return reply(409, { error: "This event was already recorded.", duplicate: true });
+      log.set({ reason: "error", ...errorFields(e) });
+      log.end(500);
       throw e;
     }
   });
+}
+
+/** Every SnapshotStore call timed into the request's log line (`ms_view`, `ms_snapshot`, …). */
+function timed(store: SnapshotStore, log: RequestLog): SnapshotStore {
+  return {
+    view: () => log.step("view", () => store.view()),
+    snapshot: (id) => log.step("snapshot", () => store.snapshot(id)),
+    snapshots: () => log.step("snapshots", () => store.snapshots()),
+    log: () => log.step("log", () => store.log()),
+    record: (event, write) => log.step("record", () => store.record(event, write)),
+    save: (id, acc, version) => log.step("save", () => store.save(id, acc, version)),
+  };
+}
+
+async function record(request: Request, studentId: string, db: OrcaSupabase, log: RequestLog): Promise<Response> {
+  /** A refusal: the reply, with its reason code in the log line. */
+  const refuse = (status: number, reason: string, body: Record<string, unknown>) => {
+    log.set({ reason });
+    return reply(status, body);
+  };
+  let raw: unknown;
+  try {
+    raw = await request.json();
+  } catch {
+    return refuse(400, "not-json", { error: "Send the event as JSON." });
+  }
+  const parsed = Body.safeParse(raw);
+  if (!parsed.success) {
+    const issues = z.flattenError(parsed.error).fieldErrors;
+    log.set({ fields: Object.keys(issues) });
+    return refuse(400, "invalid", { error: "That isn't an evidence event.", issues });
+  }
+  const body = parsed.data;
+  log.set({ kind: body.kind, courseId: body.courseId, eventId: body.id, ...(body.kind === "answer" ? { questionId: body.questionId, outcome: body.outcome, grader: body.grader, source: body.source } : { objectiveId: body.objectiveId }), ...(body.kind === "confusion" ? { flagSource: body.flagSource } : {}) });
+
+  // One read of the course's structure answers ownership (null: not this student's, or deleted),
+  // the question's objective and tier, and the objective's topic, and is recordEvent's first view.
+  const [structure, material] = await log.step("structure", () =>
+    Promise.all([
+      readCourseStructure(db, studentId, body.courseId),
+      body.kind === "confusion" && body.materialId !== null
+        ? db.from("materials").select("id").eq("owner_id", studentId).eq("course_id", body.courseId).eq("id", body.materialId).maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]),
+  );
+  if (structure === null) return refuse(404, "no-course", { error: "No such course." });
+  const objectiveRow = (id: string) => structure.rows.objectives.find((o) => o.id === id);
+
+  const at = new Date().toISOString();
+  let event: EvidenceEvent;
+  if (body.kind === "answer") {
+    const q = structure.rows.questions.find((x) => x.id === body.questionId);
+    if (!q) return refuse(404, "no-question", { error: "No such question in this course." });
+    // The question's topic is its objective's (the question row's own topic_id can be stale: 2026-10-26).
+    const objective = objectiveRow(q.objective_id);
+    if (!objective) throw new Error(`Question ${body.questionId} points at objective ${q.objective_id}, which isn't in the course`);
+    event = {
+      kind: "answer",
+      id: body.id,
+      at,
+      courseId: body.courseId,
+      topicId: objective.topic_id,
+      objectiveId: q.objective_id,
+      questionId: body.questionId,
+      // The questions table holds tier to the same values as the type.
+      tier: q.tier as AnswerEvent["tier"],
+      outcome: body.outcome,
+      grader: body.grader,
+      source: body.source,
+      sessionId: body.sessionId,
+      ...(body.response ? { response: body.response } : {}),
+      ...(body.errorType ? { errorType: body.errorType } : {}),
+      ...(body.graderNote ? { graderNote: body.graderNote } : {}),
+    };
+  } else if (body.kind === "mark") {
+    const objective = objectiveRow(body.objectiveId);
+    if (!objective) return refuse(404, "no-objective", { error: "No such objective in this course." });
+    event = { kind: "mark", id: body.id, at, courseId: body.courseId, topicId: objective.topic_id, objectiveId: body.objectiveId };
+  } else {
+    if (material.error) throw new Error(`Couldn't read the material: ${material.error.message}`);
+    const objective = objectiveRow(body.objectiveId);
+    if (!objective) return refuse(404, "no-objective", { error: "No such objective in this course." });
+    if (body.materialId !== null && !material.data) return refuse(404, "no-material", { error: "No such upload in this course." });
+    event = {
+      kind: "confusion",
+      id: body.id,
+      at,
+      courseId: body.courseId,
+      topicId: objective.topic_id,
+      objectiveId: body.objectiveId,
+      materialId: body.materialId,
+      note: body.note,
+      flagSource: body.flagSource,
+      page: body.page,
+    };
+  }
+  log.set({ objectiveId: event.objectiveId, topicId: event.topicId });
+
+  try {
+    const r = await recordEvent(timed(supabaseSnapshotStore(db, studentId, body.courseId), log), event, structure.view);
+    log.set({ countsFor: r.objectiveId, version: r.version, rebuilt: r.rebuilt, retried: r.retried });
+    // A flag always ends in questions (owner, 2026-11-10): ask for them here, after the reply, so
+    // it doesn't depend on the browser staying open; a top-up already in flight covers it.
+    if (event.kind === "confusion") {
+      const flagged = event.objectiveId;
+      after(() => topUpAfterFlag(db, studentId, body.courseId, [flagged]));
+    }
+    return reply(201, {
+      event,
+      countsFor: r.objectiveId,
+      snapshot: r.objectiveId === null ? null : { objectiveId: r.objectiveId, accumulator: r.accumulator, version: r.version },
+      rebuilt: r.rebuilt,
+      retried: r.retried,
+    });
+  } catch (e) {
+    if (e instanceof VersionConflictError) {
+      return refuse(409, `conflict-${e.reason}`, {
+        error:
+          e.reason === "structure"
+            ? "This course's topics or objectives were being changed at the same moment; the answer wasn't recorded. Try again."
+            : "Another answer was being saved at the same moment; this one wasn't recorded. Try again.",
+        reason: e.reason,
+      });
+    }
+    if (e instanceof NewerRulesError) return refuse(503, "newer-rules", { error: "Orca is being updated; the answer wasn't recorded. Try again in a moment." });
+    if (e instanceof RecordError && e.code === "23505") return refuse(409, "duplicate", { error: "This event was already recorded.", duplicate: true });
+    throw e;
+  }
 }

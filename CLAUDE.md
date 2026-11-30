@@ -839,7 +839,27 @@ now, so that part needs rethinking before it's planned.
   the change (add a test only for mastery rules, security or data loss). Check UI changes by hand
   in `npm run dev` or with one e2e spec, not the whole suite. Run `npm run test:db` only when a
   migration changed. No plan doc, no subagents or reviews, no worktrees. Update docs only when
-  setup or a decision changed. Commit messages are one or two lines.
+  setup or a decision changed. Commit messages are one or two lines. If the path you fix has no
+  log line for the failure you were chasing, add it (Errors and logs, below).
+- **Errors and logs (owner, 2026-11-29).** Every new feature ships with its log lines, and any
+  existing path found without them gets them when it's touched. Server routes and jobs write one
+  structured line per request or job step through `src/lib/server/log.ts` (`requestLog`: a
+  "canonical log line", Stripe's pattern; `logLine` for one-off events), with `end()` reached on
+  every path, the thrown one too (`src/app/api/evidence/route.ts` is the model). Each line carries:
+  - who and what: `event` (`area.action`, e.g. `evidence.record`), `studentId` and the ids it acted
+    on (course, objective, question, run, material);
+  - the outcome: `status`, and for every refusal or failure a short stable `reason` code (`no-course`,
+    `conflict-structure`, `error`), so one cause can be counted across students; a thrown error adds
+    `errorFields(e)` (class and a bounded message);
+  - where the time went: `ms` total and `log.step("name", …)` around each awaited database, Storage,
+    model or network call (`ms_<name>`).
+  Levels: `info` success, `warn` an expected refusal (4xx, a deferral), `error` a 5xx or a failure
+  nobody sees (an `after()` task, a job step, a swallowed catch: a `catch` that doesn't rethrow
+  always logs). Never log what the student wrote (answers, notes, reflections, file or page text),
+  tokens, keys, cookies or emails: ids and codes only (OWASP Logging Cheat Sheet). A route test
+  asserts the line's `reason` on one refusal and that the student's words aren't in it
+  (`tests/server/evidence-route.test.ts`). Errors shown to the student say what happened and what to
+  do; the log line says why.
 - **Tests: read `docs/TESTING.md` before writing one.** In short: pick the lowest layer that sees the bug
   (unit, pgTAP, `check:routes`/`check:connector`, Playwright); add a step to the flow the change belongs
   to instead of a one-off test; cover signed out, another student, one bad input, doing it twice and the
