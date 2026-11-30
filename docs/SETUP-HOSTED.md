@@ -332,6 +332,7 @@ workflow's Supabase secrets. Left, in order:
 
 ## Optional staged upload processing
 
-The staged pipeline is disabled by default. Follow [UPLOAD-PIPELINE.md](UPLOAD-PIPELINE.md) for
-the migration, legacy-worker drain, backfill, database gate and matching web/Trigger flags.
-Do not enable it merely by adding the environment variable.
+Production runs the staged pipeline since 2026-11-29. Follow [UPLOAD-PIPELINE.md](UPLOAD-PIPELINE.md)
+for the migration, legacy-worker drain, backfill, database gate and matching web/Trigger flags, and
+to turn it off again. The database gate, Vercel's `ORCA_UPLOAD_PIPELINE` and Trigger.dev's must
+agree: never set or remove the variable on only one of them, and redeploy Vercel after changing it.

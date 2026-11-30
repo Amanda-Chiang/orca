@@ -162,8 +162,8 @@ For each upload:
    connections" also gives old links (made before reasons) their reason when the model returns them.
    *Handwritten and scanned pages (owner, 2026-10-18):* a PDF page whose text layer is a notes app's
    rough recognition, or missing, is read from its image by the server's model (`transcribe` step:
-   pages rendered whole by our own pdf.js + @napi-rs/canvas renderer, 4 a call, at the start of the
-   upload job; the clean text replaces the page's). Plan: `docs/superpowers/plans/2026-10-18-handwritten-notes.md`.
+   pages rendered whole, 4 a call, at the start of the upload job; the clean text replaces the page's;
+   drawn by pdf.js + @napi-rs/canvas until 2026-11-29, by PDFium + sharp since, see the dependency note). Plan: `docs/superpowers/plans/2026-10-18-handwritten-notes.md`.
    Typed slides that draw a figure (detected from pdf.js's drawing operations, no model) keep their
    exact text and get the `describe` step's description of the figure appended ("[Figures: …]").
    *Question feedback (owner, 2026-10-18):* thumbs up / down on each question (`question_feedback`,
@@ -356,6 +356,15 @@ the plan; `docs/SETUP-HOSTED.md` §5).
   enqueue tasks. Production still runs them inline (2026-11-04; `docs/SETUP-HOSTED.md` §2).
   `pdfjs-dist` (Task 6; it was the browser's PDF reader since Phase 2) now also runs on the server,
   on a worker thread, to read uploads into `material_pages`: the same library, no new one.
+  `@hyzyla/pdfium` and `sharp` (2026-11-29, PRs #107–#109): whole pages for the `transcribe` and
+  `describe` steps and the slide previews are drawn with PDFium (Google's PDF renderer, WebAssembly,
+  MIT wrapper) and encoded with sharp (Apache-2.0; already installed as Next's optional dependency,
+  now declared). pdf.js couldn't do it within the 0.5 GB Trigger.dev workers: a notes-app page of pen
+  strokes took about 230 MB, and whole handwritten files 450–600 MB, so uploads were killed out of
+  memory; PDFium draws the same images in about 170 MB per file. MuPDF was rejected for its AGPL
+  licence; decoding JPEGs smaller with sharp alone wouldn't have helped, since the files that
+  crashed were vector strokes, not scans. Question figures stay on pdf.js (they need its text
+  positions to paint sentences over).
 - **Built (local only, nothing hosted):** the local stack; the schema with owner-only RLS, Storage
   and `save_structure`; `objective_state` snapshots with `record_evidence` and stale marks;
   `POST /api/evidence`, `GET /api/state`; auth; the store on Supabase; uploads into Storage read
