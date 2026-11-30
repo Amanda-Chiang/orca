@@ -5,14 +5,17 @@
  */
 export const LINK_NAME_MAX = 40;
 
-// Control characters (C0, DEL, C1) can't be seen in the list, so a name can't hold them.
-const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+// What can't be seen in the list, so a name can't hold it: control characters (Cc), format characters
+// (Cf: zero-width spaces and joiners, soft hyphen, bidi overrides that would flip the row), and the
+// Hangul and Braille blanks that render as nothing. A lone surrogate (Cs) isn't text at all: the
+// database refuses it, which would be a 500.
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\u115f\u1160\u3164\uffa0\u2800]/u;
 
 export function parseLinkName(raw: unknown): { name: string } | { error: string } {
   if (typeof raw !== "string") return { error: "Give the link a name." };
   const name = raw.trim();
   if (name.length === 0) return { error: "Give the link a name." };
   if (name.length > LINK_NAME_MAX) return { error: `A name is at most ${LINK_NAME_MAX} characters.` };
-  if (CONTROL.test(name)) return { error: "A name can't hold control characters." };
+  if (UNSEEN.test(name)) return { error: "A name can only hold characters you can see." };
   return { name };
 }

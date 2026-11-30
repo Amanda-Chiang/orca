@@ -118,6 +118,15 @@ async function linkLifecycle(A: Student, B: Student): Promise<string> {
   check("a link can be renamed", renamed.status === 200 && body<{ link: LinkLine }>(renamed).link.name === "ChatGPT work", renamed);
   check("renaming to another link's name is refused (409)", (await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: "CLAUDE" } })).status === 409, "");
   check("a renamed link still works", (await rpc(chatgptPath, "ping")).status === 200, "");
+  const recased = await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: "chatgpt WORK" } });
+  check("a link can take its own name in new casing (it doesn't clash with itself)", recased.status === 200 && body<{ link: LinkLine }>(recased).link.name === "chatgpt WORK", recased);
+  const back = await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: "ChatGPT work" } });
+  check("and back", back.status === 200, back);
+  check("a name null or a number is refused (400)", (await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: null } })).status === 400 && (await make(A, 42)).status === 400, "");
+  check("a name of invisible characters only is refused (400)", (await make(A, "\u200b\u3164")).status === 400, "");
+  const emoji = await make(A, "🐋 Orca chat");
+  check("a name with emoji and accents is kept as typed", emoji.status === 201 && body<{ link: LinkLine }>(emoji).link.name === "🐋 Orca chat", emoji);
+  await api(`/api/connector/${body<{ link: LinkLine }>(emoji).link.id}`, { method: "DELETE", token: A.token });
 
   // Last used moves only on the link called.
   const usedBefore = (await listed(A)).links.find((l) => l.id === claude.link.id)!.lastUsedAt;
