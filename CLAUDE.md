@@ -669,8 +669,14 @@ All 11 Figma screens are built. Where things live:
   `spentByDay`), and each topic a `covered` state (untouched / in-progress from `touchedObjectiveIds`, evidence since
   `budget.since` / done); the page shows them as a column per day (`cram-schedule` > `cram-day-col[data-day]`) and a chip
   on each topic row (`cram-topic[data-covered]`), per the contract's schedule addendum. The rubric grader names an `errorType` from the fixed list
-  (`src/lib/grading.ts`). The token is minted in Settings → Claude connector (`/api/connector`; only its sha256 is
-  stored, `connector_tokens`, migration `20261104090000`) and pasted into Claude as a custom connector with no sign-in:
+  (`src/lib/grading.ts`). Tokens are minted in Settings → AI connector (`/api/connector`; only their sha256 is
+  stored, `connector_tokens`, migration `20261104090000`) and pasted into Claude or ChatGPT as a custom connector with no sign-in.
+  **Since 2026-11-30 (owner; spec `docs/superpowers/specs/2026-11-30-connector-links-design.md`, branch `connector-links`):**
+  any number of links per student, each named by the student (1–40 characters, unique among their active links, case
+  ignored; links made before are "Unnamed"), listed by name in the tile (it scrolls inside), renamed or disconnected one
+  at a time (`/api/connector/[id]`; `src/lib/server/connector/links.ts`). Disconnect is a soft delete
+  (`disconnected_at`, migration `20261130090000`): a disconnected hash never signs in, the row stays. The MCP route logs
+  `connector.call` with the link's id. Rolling the code back past that migration is unsafe (roll forward). Either way,
   the URL is the secret, so the proper OAuth route is still to do (`docs/SETUP-HOSTED.md` §8). The protocol module is
   pure and tested with a fake `ConnectorTools` (`tests/connector/`); the Supabase-backed tools only read and write the
   token's student. Open cram-mode questions are in `docs/TO-DISCUSS.md` (2026-11-10).
