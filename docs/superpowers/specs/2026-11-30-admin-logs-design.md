@@ -54,7 +54,7 @@ upload, why, and how long it took. It is not a click tracker: routine reads and 
 | `status` | int | yes | HTTP status; null for jobs |
 | `reason` | text | yes | stable reason code for every refusal or failure |
 | `request_id` | uuid | yes | also in the stdout line and the `x-request-id` response header |
-| `metadata` | jsonb | no | default `{}`; everything else (below) |
+| `metadata` | jsonb | no | the standard envelope (below) |
 
 - No foreign keys on the id columns: deleting a course or an account never blocks or removes its
   log rows.
@@ -63,18 +63,36 @@ upload, why, and how long it took. It is not a click tracker: routine reads and 
 - Index: `(user_id, at desc)`. The newest-first list reads `at` directly; `course_id` and `run_id`
   filters scan, which is fine at this size.
 
-### Typed metadata
+### Metadata: one standard envelope
+
+Every row's `metadata` has the same five top-level keys. A key that doesn't apply is `null`, never
+missing; only `data` changes shape by event.
+
+```json
+{
+  "request": { "route": "/api/materials/[id]", "method": "DELETE", "ms": 412, "steps": { "structure": 80, "record": 300 } },
+  "error":   { "name": "PostgrestError", "message": "full message", "stack": "full stack" },
+  "ids":     { "materialId": "…", "objectiveId": "…" },
+  "data":    { },
+  "meta":    { "release": "8e51a25", "suppressed": 0 }
+}
+```
+
+- `request`: `api`, `connector` and `browser` rows; null for jobs and cron. `route` is the route
+  pattern, never the concrete URL (`/api/mcp/<token>` and the calendar feed URL hold secrets);
+  `steps` holds the milliseconds of each timed call.
+- `error`: on a failure, the whole message and stack (no truncation); null otherwise.
+- `ids`: what the row refers to beyond the three id columns (`materialId`, `topicId`,
+  `objectiveId`, `questionId`, `examId`, `sessionId`); the tab links them.
+- `data`: the event's own fields from the registry below; `{}` when it has none.
+- `meta`: `release` (the deploy's commit sha, null when unknown) and `suppressed` (rows the flood
+  guard skipped since the last stored one).
 
 `src/lib/logs/events.ts` (pure, loads under plain Node) is the registry: a TypeScript map from each
-event name to the type of its metadata, and the `MILESTONES` set.
-
-- Keys any event may carry: `route` (the route pattern, e.g. `/api/materials/[id]`, never the
-  concrete URL, because `/api/mcp/<token>` and the calendar feed URL hold secrets), `ms`,
-  `ms_<step>`, `error`, `errorName`, `stack`, `release`, `suppressed`.
-- Keys per event, e.g. `upload.fail` → `{ materialId, step, pages? }`,
-  `evidence.record` → `{ kind, objectiveId, questionId?, outcome? }`.
-- Logging a key an event doesn't declare fails to compile. Declared keys are ids, codes, counts and
-  flags, never free text the student wrote. `error` and `stack` are the only free text.
+event to the type of its `ids` and `data`, and the `MILESTONES` set. Logging a key an event doesn't
+declare fails to compile. Declared keys are ids, codes, counts and flags, never text the student
+wrote; `error.message` and `error.stack` are the only free text. The enum values below (material
+kinds, session modes) are checked against the code when the plan is written.
 
 ## Which events are stored
 
@@ -85,21 +103,56 @@ every 5 minutes, and a lot of them would mean sessions expire when they shouldn'
 requests (`admin.denied`, `warn`, with the user id when signed in). Successful admin reads stay in
 `security_events` only, or browsing the Logs tab would fill it.
 
-**Rule 2: successes are stored only when the event is a milestone.**
+**Rule 2: successes are stored only when the event is a milestone.** A refusal or failure on a
+route without its own event below uses the route's event name (e.g. `evidence.record`) with the ids
+the request named and `data: { fields: string[] }` for a validation refusal (the bad fields' names),
+else `{}`.
 
-| Area | Events |
-|---|---|
-| Account | `auth.sign-up`, `auth.sign-in`, `auth.sign-in-failed` (reason only, no email), `auth.password-reset` |
-| Courses | `course.create` (`via`: app / canvas / connector), `course.delete`, `course.settings` (names of the keys changed) |
-| Uploads | `upload.start` (file kind, pages, held back), `upload.finish` (topics, objectives, questions, ms), `upload.fail` (step, reason), `upload.pause`, `upload.resume`, `upload.stop`, `upload.retry`, `material.remove`, `material.rename` |
-| Jobs | `job.step-fail` (pipeline step, reason), `topup.finish`, `topup.fail`, `dive.start`, `dive.finish`, `dive.fail`, `relink.finish`, `relink.fail`, `run.dead` (declared dead by the sweep), `cron.runs` (counts killed and resumed) |
-| Model | `model.fail` (provider, model, step, reason: timeout / rate-limit / spend-limit / bad-output), `model.budget-refused` |
-| Study | `session.finish` (mode, correct, total), `grade.fail` (fell back to self-marking), `grade.lockout` |
-| Cram | `cram.enter`, `cram.stop`, `exam.set` |
-| Connector | `connector.connect`, `connector.disconnect`, `connector.tool-fail` (tool, reason) |
-| Integrations | `canvas.connect`, `canvas.disconnect`, `canvas.import` (files pulled, remaining), `notion.connect`, `notion.import`, `google.connect`, `google.disconnect`, `google.refresh-fail`, `calendar-feed.fail` |
-| Admin | `admin.denied` |
-| Browser | `client.crash`, `client.save-fail`, `client.load-fail` |
+| Event | ids | data |
+|---|---|---|
+| `auth.sign-up` | | `{}` |
+| `auth.sign-in` | | `{}` |
+| `auth.sign-in-failed` | | `{}` (reason: `wrong-password` / `unconfirmed` / `rate-limited`; never the email) |
+| `auth.password-reset` | | `{ step: "requested" \| "completed" }` |
+| `course.create` | | `{ via: "app" \| "canvas" \| "connector" }` |
+| `course.delete` | | `{ jobsStopped }` |
+| `course.settings` | | `{ changed: string[] }` (key names, not values) |
+| `upload.start` | materialId | `{ kind: "pdf" \| "pptx" \| "docx" \| "text" \| "web" \| "google" \| "drive" \| "notion" \| "canvas", materialType, pages, bytes, heldBack, handwritten }` |
+| `upload.finish` | materialId | `{ pages, topics, objectives, questions, dropped, costUsd }` |
+| `upload.fail` | materialId | `{ step, attempt }` |
+| `upload.pause`, `upload.resume`, `upload.stop`, `upload.retry` | materialId | `{ scope: "run" \| "course" }` |
+| `material.remove` | materialId | `{ archivedObjectives, archivedTopics }` |
+| `material.rename` | materialId | `{}` |
+| `job.step-fail` | materialId? | `{ task: "upload" \| "topup" \| "deep" \| "relink", step, attempt }` |
+| `topup.finish` | | `{ trigger: "session" \| "flag" \| "connector", objectives, questions }` |
+| `topup.fail` | | `{ trigger, step }` |
+| `dive.start` | topicId? | `{ scope: "course" \| "topic", questionsAsked }` |
+| `dive.finish` | topicId? | `{ questions }` |
+| `dive.fail` | topicId? | `{ step }` |
+| `relink.finish` | | `{ links }` |
+| `relink.fail` | | `{ step }` |
+| `run.dead` | materialId? | `{ task, minutesRunning }` |
+| `cron.runs` | | `{ killed, resumed }` |
+| `model.fail` | | `{ provider, model, step, attempt }` (reason: `timeout` / `rate-limit` / `spend-limit` / `bad-output`) |
+| `model.budget-refused` | | `{ scope: "student" \| "service", step }` |
+| `session.finish` | sessionId | `{ mode, correct, total, seconds }` |
+| `grade.fail` | questionId, objectiveId | `{ provider, model }` |
+| `grade.lockout` | | `{ flaggedAnswers }` |
+| `cram.enter` | examId | `{ days, hoursTotal, materials }` |
+| `cram.stop` | examId | `{ daysIn }` |
+| `exam.set` | examId | `{ via: "app" \| "connector", cramming, removed }` |
+| `connector.connect`, `connector.disconnect` | | `{}` |
+| `connector.tool-fail` | | `{ tool }` |
+| `canvas.connect`, `canvas.disconnect` | | `{}` |
+| `canvas.import` | | `{ canvasCourseId, filesPulled, filesRemaining, exams, entries }` |
+| `notion.connect` | | `{}` |
+| `notion.import` | | `{ pages }` |
+| `google.connect`, `google.disconnect`, `google.refresh-fail` | | `{ feature: "calendar" \| "drive" }` |
+| `calendar-feed.fail` | | `{}` |
+| `admin.denied` | | `{ signedIn }` |
+| `client.crash` | | `{ digest? }` (`request.route` is the page's route pattern) |
+| `client.save-fail` | | `{ operation, status, failedRequestId }` |
+| `client.load-fail` | | `{ what, status }` |
 
 The six `console.error` paths and every `catch` that swallows an error become `error` rows.
 
@@ -116,7 +169,7 @@ The six `console.error` paths and every `catch` that swallows an error become `e
   and Trigger.dev. Unset, it is null and shows as "unknown", never a guess.
 - **Flood guard:** in each server instance, at most 20 stored rows a minute per
   `(event, reason, user)`. Further rows still go to stdout; their count rides on the next stored row
-  as `metadata.suppressed`. This keeps one retry loop from filling the table.
+  as `metadata.meta.suppressed`. This keeps one retry loop from filling the table.
 - **When storing fails:** the logger writes a stdout line `log.persist-failed` (`error`) with the
   insert's error and the event it was storing. It never throws and never retries.
 
@@ -149,7 +202,7 @@ page (`requireAdmin`, `forAdmin`: 404 to anyone else).
     (24 h · 7 d · 30 d · all).
 - **Table:** newest first, 100 rows a page with Older / Newer. Columns: time, level badge, event,
   user (links to `/admin/users/[id]`), course, status / reason, ms.
-- **A row expands** to the full error message, stack trace and metadata, collapsed to their first
+- **A row expands** to the full error message, stack trace and metadata (`ids` as links), collapsed to their first
   line until opened, and the `request_id` with a note to search it in the Vercel or Trigger.dev
   runtime logs.
 
