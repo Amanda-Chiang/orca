@@ -31,6 +31,19 @@ export type Database = {
                   Relationships: [
                     
                   ]
+                },"app_logs": {
+                  Row: {
+                    "at": string,"course_id": string | null,"event": string,"level": string,"log_id": string,"metadata": NonNullable<Json>,"provider": string | null,"reason": string | null,"request_id": string | null,"run_id": string | null,"source": string,"status": number | null,"user_id": string | null
+                  }
+                  Insert: {
+                    "at"?: string,"course_id"?: string | null,"event": string,"level": string,"log_id"?: string,"metadata"?: NonNullable<Json>,"provider"?: string | null,"reason"?: string | null,"request_id"?: string | null,"run_id"?: string | null,"source": string,"status"?: number | null,"user_id"?: string | null
+                  }
+                  Update: {
+                    "at"?: string,"course_id"?: string | null,"event"?: string,"level"?: string,"log_id"?: string,"metadata"?: NonNullable<Json>,"provider"?: string | null,"reason"?: string | null,"request_id"?: string | null,"run_id"?: string | null,"source"?: string,"status"?: number | null,"user_id"?: string | null
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"calendar_events": {
                   Row: {
                     "course_id": string | null,"created_at": string,"date": string,"id": string,"kind": string,"material_id": string | null,"owner_id": string,"title": string
@@ -910,6 +923,9 @@ isOneToOne: false
                            },
 "admin_feedback_counts":
 { Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_log_summary":
+{ Args: { "p_now"?: string }; Returns: Json
                            },
 "admin_overview":
 { Args: Record<PropertyKey, never>; Returns: Json
