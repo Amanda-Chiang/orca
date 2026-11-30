@@ -48,11 +48,14 @@ const byTime = (a: EvidenceEvent, b: EvidenceEvent) => timeOf(a) - timeOf(b) || 
 
 /**
  * The browser's guess at an objective's snapshot while its events are being saved: the stored
- * snapshot extended by the unsaved events, the way the server extends it (`recordEvent`), or, when
- * that can't match the server (no snapshot, or an unsaved event no later than the snapshot's last),
- * the objective's events replayed from nothing, as the server rebuilds. `events` are the course's
- * events already filed under the objectives they count for now. Display only: never saved, and
- * replaced by the server's snapshot when its reply lands.
+ * snapshot extended by the unsaved events, the way the server extends it (`recordEvent`), or with no
+ * snapshot the objective's events replayed from nothing. The server stamps each event with its own
+ * clock on arrival, after everything its snapshot holds, so an event a browser clock behind the
+ * server's stamped no later than the snapshot's last is folded just after it, where the server will
+ * put it (replaying the browser's log would put it before, and miss events the page never loaded,
+ * such as Claude's through the connector). `events` are the course's events already filed under the
+ * objectives they count for now. Display only: never saved, and replaced by the server's snapshot
+ * when its reply lands.
  */
 export function withPending(
   objectiveId: string,
@@ -63,9 +66,11 @@ export function withPending(
 ): ObjectiveAccumulator {
   const unsaved = events.filter((e) => e.objectiveId === objectiveId && pending.has(e.id)).sort(byTime);
   if (!unsaved.length) return snapshot ?? EMPTY_ACCUMULATOR;
-  const last = snapshot?.lastAt ? Date.parse(snapshot.lastAt) : null;
-  if (snapshot && (last === null || timeOf(unsaved[0]) > last)) return unsaved.reduce((acc, e) => applyEvidence(acc, e, options), snapshot);
-  return replayObjective(objectiveId, events, options);
+  if (!snapshot) return replayObjective(objectiveId, events, options);
+  return unsaved.reduce((acc, e) => {
+    const floor = acc.lastAt === null ? null : Date.parse(acc.lastAt) + 1;
+    return applyEvidence(acc, floor !== null && timeOf(e) < floor ? { ...e, at: new Date(floor).toISOString() } : e, options);
+  }, snapshot);
 }
 
 export function courseMastery({ courseId, topicIds, bank, catalogue, evidence, now, dayKey, snapshots, pending }: CourseMasteryInput): CourseMastery {
@@ -81,6 +86,9 @@ export function courseMastery({ courseId, topicIds, bank, catalogue, evidence, n
       return current !== e.objectiveId ? { ...e, objectiveId: current } : e;
     });
 
+  // Objectives with an unsaved event: only these are guessed (one pass, not one per objective).
+  const unsavedFor = new Set(pending?.size ? events.flatMap((e) => (pending.has(e.id) && e.objectiveId ? [e.objectiveId] : [])) : []);
+
   const objectives = new Map<string, ObjectiveState>();
   const topicObjectives = new Map<string, string[]>();
   const topics = new Map<string, TopicProgress>();
@@ -91,7 +99,7 @@ export function courseMastery({ courseId, topicIds, bank, catalogue, evidence, n
       const options = { hasMechanismQuestions: o.hasMechanismQuestions, dayKey };
       foldOptions.set(o.id, options);
       const state = snapshots
-        ? stateAt(o.id, pending?.size ? withPending(o.id, snapshots.get(o.id), events, pending, options) : (snapshots.get(o.id) ?? EMPTY_ACCUMULATOR), now)
+        ? stateAt(o.id, pending && unsavedFor.has(o.id) ? withPending(o.id, snapshots.get(o.id), events, pending, options) : (snapshots.get(o.id) ?? EMPTY_ACCUMULATOR), now)
         : computeObjectiveState(o.id, events, now, options);
       objectives.set(o.id, state);
       if (state.status === "mastered" || state.status === "retired") mastered.set(o.id, masteredAt(o.id, events, options));

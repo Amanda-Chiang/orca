@@ -901,12 +901,17 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       // server refuses the ones already recorded instead of recording the confusion twice.
       const confusion: ConfusionEvent[] = events.map((e) => ({ ...e, kind: "confusion", id: confusionEventId(materialId, e.objectiveId), at, materialId, note, flagSource: "homework", page: null }));
       const reflection = { at, note, objectiveIds: events.map((e) => e.objectiveId) };
-      setState((s) => ({
-        ...s,
-        evidence: [...s.evidence, ...confusion],
-        pendingEvidence: [...s.pendingEvidence, ...confusion.map((c) => c.id)],
-        materials: s.materials.map((m) => (m.id === materialId ? { ...m, reflection } : m)),
-      }));
+      setState((s) => {
+        // A retry's events already held (saved before the failure) aren't added again: two copies of one id would be folded twice.
+        const held = new Set(s.evidence.map((e) => e.id));
+        const added = confusion.filter((c) => !held.has(c.id));
+        return {
+          ...s,
+          evidence: [...s.evidence, ...added],
+          pendingEvidence: [...s.pendingEvidence, ...added.map((c) => c.id)],
+          materials: s.materials.map((m) => (m.id === materialId ? { ...m, reflection } : m)),
+        };
+      });
       save(
         async () => {
           for (const c of confusion) {

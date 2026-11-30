@@ -161,4 +161,23 @@ test.describe("notes on wrong options", () => {
     await expect(page.locator("html")).toHaveAttribute("data-saving", "0");
     await expect(line).toContainText(`→ ${guessed}% mastered`);
   });
+
+  // The guess is never kept: when the save fails, the reload after it takes the guess away again.
+  test("a right answer that couldn't be saved: the guess goes with the reload", async ({ page }) => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route("**/api/evidence", async (route) => {
+      await held;
+      await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "test: refused" }) });
+    });
+    await page.goto(`/session/${SLUG}?kind=quick`);
+    await option(page, "1011").click();
+    await page.getByRole("button", { name: "Check" }).click();
+    const line = page.getByText(/^\d+% → \d+% mastered/);
+    await expect(line).toHaveText(/^0% → [1-9]\d*% mastered/);
+    release();
+    await expect(page.getByText(/Couldn't save/)).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("data-saving", "0");
+    await expect(line).toHaveText(/^0% → 0% mastered/);
+  });
 });

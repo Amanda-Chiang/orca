@@ -132,26 +132,38 @@ test("two unsaved answers in a row are both folded, in time order", async () => 
   assert.deepEqual(shown, stateAt("a", store.accumulators().get("a")!, now));
 });
 
-test("an unsaved event no later than the snapshot's last is replayed from the log, as the server rebuilds", async () => {
+/** What the screen shows of an objective: status, credit and the display percent (the stamp and recall differ by the clock skew). */
+const shown = (s: ReturnType<typeof stateAt> | undefined) => s && { status: s.status, credit: s.credit, creditDays: s.creditDays, percent: masteryPercent(s) };
+
+test("a browser clock behind the server's: the guess shows what the server saves (it stamps the event later and extends)", async () => {
   const store = new MemoryStore();
   await recordEvent(store, flag("a", day(2)));
   await recordEvent(store, answer("qa1", day(4), "correct"));
-  // A browser clock behind the server's: the local event is stamped before the snapshot's last one.
-  const behind = answer("qa1", day(3), "incorrect");
-  const events = [...store.events, behind];
-  const snap = store.accumulators().get("a")!;
-  const out = withPending("a", snap, events, new Set([behind.id]), { hasMechanismQuestions: true, dayKey: utcDay });
-  assert.deepEqual(out, replayObjective("a", events, { hasMechanismQuestions: true, dayKey: utcDay }));
-  assert.notDeepEqual(out, snap, "the unsaved miss still moves the guess");
+  const behind = answer("qa1", day(3), "incorrect"); // stamped by a browser clock behind the server's
+  const guessed = guess(store, behind, "a");
+  const r = await recordEvent(store, { ...behind, at: day(4, 13) }); // the server stamps it on arrival
+  assert.equal(r.rebuilt, false, "the server extends its snapshot");
+  assert.deepEqual(shown(guessed), shown(stateAt("a", r.accumulator!, now)));
 });
 
-test("an unsaved event in the same millisecond as the snapshot's last is replayed, not extended", () => {
+test("a browser clock behind: events the page never loaded (Claude's, through the connector) stay in the guess", async () => {
+  const store = new MemoryStore();
+  await recordEvent(store, flag("a", day(2)));
+  const loaded = [...store.events]; // what the page loaded
+  await recordEvent(store, answer("qa1", day(5, 12), "correct", { source: "connector" })); // after load; a later reply brought its snapshot
+  const behind = answer("qa1", day(5, 11), "incorrect");
+  const guessed = courseMastery({ ...base, evidence: [...loaded, behind], snapshots: store.accumulators(), pending: new Set([behind.id]), now }).objectives.get("a");
+  const r = await recordEvent(store, { ...behind, at: day(5, 13) });
+  assert.deepEqual(shown(guessed), shown(stateAt("a", r.accumulator!, now)));
+});
+
+test("an unsaved event in the same millisecond as the snapshot's last is folded after it, as the server's later stamp puts it", () => {
   const options = { hasMechanismQuestions: true, dayKey: utcDay };
   const saved = [flag("a", day(2)), answer("qa1", day(3, 12, 5), "correct")];
   const snap = replayObjective("a", saved, options);
-  // An id that sorts first: a rebuild folds it before the saved answer, an extension would fold it after.
   const same = { ...answer("qa1", day(3, 12, 5), "incorrect"), id: "e0000" };
-  assert.deepEqual(withPending("a", snap, [...saved, same], new Set([same.id]), options), replayObjective("a", [...saved, same], options));
+  const out = withPending("a", snap, [...saved, same], new Set([same.id]), options);
+  assert.deepEqual(out, replayObjective("a", [...saved, { ...same, at: day(3, 12, 6) }], options));
 });
 
 test("with no snapshot yet the objective's events are replayed from nothing", () => {
