@@ -202,6 +202,17 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   `show-solution`), then "What went wrong?" chips beside the key (shown against the grader's `errorType`, not saved;
   `spot-mistake`, `spot-skip`), then the Feedback card. A miss also slots another question on the same objective 3
   questions later, which counts. e2e specs pass a miss with `pastMiss(page)`. Assumptions in `docs/TO-DISCUSS.md`.
+- **Notes on wrong options** (2026-11-29, owner; branch `option-notes`): choice questions carry `optionNotes`, one per
+  option in the options' order (`""` for the right one): to a student who picked that wrong option, the belief behind it
+  and the fact that corrects it (`questions.option_notes`, migration `20261129090000`, a check keeps it aligned with
+  `options` and off short answers). After a miss the Feedback card leads with the note of each wrong option the student
+  submitted (`feedback-pick-note`; a second-try tap left by Show solution isn't one), the List view's History shows it
+  ("About your pick"), and the connector's key lists them and `check_answer`'s feedback ends with the picked one's.
+  Notes move with their options when shuffled (`shuffleChoices`). Written by the generate step (`QUIZ_RUBRIC` and
+  `docs/QUIZ-RUBRIC.md` #10–11: the explanation names the step that connects the givens to the answer) and by Claude
+  (`add_questions`); validated like every generated string (`optionNoteFields` in `src/lib/pipeline/run.ts`). A
+  malformed set costs only the notes in the pipeline (`pipeline.option-notes-dropped` log line; not the run's dropped
+  list, which the upload card shows as "left out") and is refused with its reason from Claude. Older questions have none.
 - **Your progress and the study timer** (2026-11-22, branch `study-time`): `/progress` (nav item "Your progress", a link in
   the home stats popover) adds up every minute studied: finished sessions in Orca, Claude's connector stretches and
   logged sittings, and the study timer, counted once where they overlap in a course (`src/lib/course/study-time.ts`);
