@@ -76,7 +76,7 @@ upload, why, and how long it took. It is not a click tracker: routine reads and 
   and show it directly.
 - Index: `(user_id, at desc)`, which serves a user's rows. The all-users list and the tiles scan the
   table; that's the accepted cost of a single index at this size.
-- Migration numbered after the newest one in `supabase/migrations/` (today `20261129090000`);
+- Migration numbered after the newest one in `supabase/migrations/` (today `20261130090000_connector_links`);
   `database.types.ts` regenerated.
 
 ### Metadata: one standard envelope
@@ -195,7 +195,7 @@ own writes: a student can only misreport their own account.
 | `integration.connect` | | `{ feature: "calendar" \| "drive" \| null }` (a calendar feed link created counts) |
 | `integration.connect-failed` | | `{ feature }` (reason: `invalid-token` / `unreachable` / `denied`; e.g. a Canvas token refused by `/users/self`, a Notion secret refused) |
 | `integration.disconnect` | | `{ feature }` (a calendar feed link revoked counts) |
-| `integration.token-replaced` | | `{}` (a new connector token or calendar feed link minted over the old one) |
+| `integration.token-replaced` | | `{}` (a calendar feed link minted over the old one; connector links are named and many since 2026-11-30, so each new one is `integration.connect` with `ids.linkId`) |
 | `integration.auth-lost` | | `{ feature }` (a stored credential stopped working: Canvas or Notion answering 401 during an import, a Google refresh token revoked) |
 | `integration.import` | | `{ items, remaining, canvasCourseId?, exams?, entries? }` (Canvas files or Notion pages) |
 | `integration.session` | | `{ client: "claude" \| "chatgpt" \| "other" }` (the connector's MCP `initialize`, once per chat; `clientInfo.name` is caller-supplied, so it is mapped to the enum, never stored as given) |

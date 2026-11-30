@@ -25,7 +25,7 @@
 - Logger state (buffer, sink, flood guard) lives on `globalThis` under `Symbol.for` keys; a logged error is marked with a `Symbol.for("orca.logged")` property.
 - Logging never throws into the caller and never retries; a failed insert writes one stdout line `log.persist-failed` that is never stored.
 - No new dependency.
-- Migration numbered after the newest in `supabase/migrations/` (today `20261129090000`); this plan uses `20261130090000`.
+- Migration numbered after the newest in `supabase/migrations/` (today `20261130090000_connector_links`); this plan uses `20261130100000`.
 - Commit as the machine's git user (never `-c user.name/user.email`). Commit messages one or two lines.
 - Per task (Fix-mode checks): `npx tsc --noEmit` (run `npx next typegen` first when a route was added), `npx eslint <changed files>`, the task's own test file(s). `npm run locked -- npm run test:db` when a migration or pgTAP file changed. Merge gate once, in the last task.
 - Node: `export PATH=$HOME/.nvm/versions/node/v24.20.0/bin:$PATH` before any command.
@@ -34,7 +34,7 @@
 
 | File | Responsibility |
 |---|---|
-| `supabase/migrations/20261130090000_app_logs.sql` | create: the table, its index, RLS, `admin_log_summary` |
+| `supabase/migrations/20261130100000_app_logs.sql` | create: the table, its index, RLS, `admin_log_summary` |
 | `supabase/tests/30_app_logs.test.sql` | create: students can't read, write or summarise |
 | `src/lib/release.ts` | create: `RELEASE`, `null` in the repo, rewritten by the Deploy workflow |
 | `src/lib/logs/events.ts` | create (pure): event names, each event's `data` type, `MILESTONES`, providers, sources |
@@ -57,7 +57,7 @@
 ### Task 1: The table, its summary function and the release constant
 
 **Files:**
-- Create: `supabase/migrations/20261130090000_app_logs.sql`
+- Create: `supabase/migrations/20261130100000_app_logs.sql`
 - Create: `supabase/tests/30_app_logs.test.sql`
 - Create: `src/lib/release.ts`
 - Modify: `src/lib/supabase/database.types.ts` (regenerated)
@@ -121,7 +121,7 @@ Expected: FAIL in `30_app_logs.test.sql`: relation `public.app_logs` does not ex
 
 - [ ] **Step 4: Write the migration**
 
-`supabase/migrations/20261130090000_app_logs.sql`:
+`supabase/migrations/20261130100000_app_logs.sql`:
 
 ```sql
 -- The app's log (2026-11-30, spec docs/superpowers/specs/2026-11-30-admin-logs-design.md): every
@@ -224,7 +224,7 @@ Run: `npx tsc --noEmit`
 Expected: no errors.
 
 ```bash
-git add supabase/migrations/20261130090000_app_logs.sql supabase/tests/30_app_logs.test.sql src/lib/release.ts src/lib/supabase/database.types.ts .github/workflows/deploy.yml
+git add supabase/migrations/20261130100000_app_logs.sql supabase/tests/30_app_logs.test.sql src/lib/release.ts src/lib/supabase/database.types.ts .github/workflows/deploy.yml
 git commit -m "Logs: app_logs table and summary (server-only, kept forever); the deploy's commit compiled in"
 ```
 
@@ -247,7 +247,7 @@ export type Provider = "canvas" | "notion" | "google" | "connector" | "calendar-
 export interface EventData { /* one key per event, see Step 3 */ }
 export type EventName = keyof EventData;
 export const MILESTONES: ReadonlySet<EventName>;
-export const ID_KEYS: readonly ["materialId", "topicId", "objectiveId", "questionId", "examId", "sessionId"];
+export const ID_KEYS: readonly ["materialId", "topicId", "objectiveId", "questionId", "examId", "sessionId", "linkId"];
 export type LogIds = Partial<Record<(typeof ID_KEYS)[number], string>>;
 // error.ts
 export interface LogError { name: string; message: string; stack: string | null; code: string | null; details: string | null; hint: string | null; cause: LogError | LogError[] | null }
@@ -406,7 +406,7 @@ export type Level = "info" | "warn" | "error";
 export type Source = "api" | "job" | "connector" | "browser" | "cron" | "server";
 export const PROVIDERS = ["canvas", "notion", "google", "connector", "calendar-feed", "openai", "anthropic"] as const;
 export type Provider = (typeof PROVIDERS)[number];
-export const ID_KEYS = ["materialId", "topicId", "objectiveId", "questionId", "examId", "sessionId"] as const;
+export const ID_KEYS = ["materialId", "topicId", "objectiveId", "questionId", "examId", "sessionId", "linkId"] as const;
 export type LogIds = Partial<Record<(typeof ID_KEYS)[number], string>>;
 
 type Via = "app" | "canvas" | "connector";
@@ -423,7 +423,11 @@ export interface EventData {
   "evidence.record": Record<string, never>;
   "heartbeat.beat": Record<string, never>;
   "admin.read": Record<string, never>;
-  "connector.rpc": Record<string, never>;
+  "connector.call": Record<string, never>;
+  "connector.list": Record<string, never>;
+  "connector.create": Record<string, never>;
+  "connector.rename": Record<string, never>;
+  "connector.disconnect": Record<string, never>;
   "server.error": { routeType: "render" | "route" | "action" | "proxy" };
   "log.persist-failed": Record<string, never>;
   // Account
@@ -1359,9 +1363,19 @@ export async function POST(request: Request) {
 
 and remove the now-unused `errorFields`/`requestLog` imports.
 
+- [ ] **Step 5b: The connector link routes use the wrapper's line too**
+
+Since main's connector-links work (2026-11-30), `src/app/api/connector/route.ts` (GET, POST) and `src/app/api/connector/[id]/route.ts` (PATCH, DELETE) open their own `requestLog` inside `forStudent`. With the wrapper now writing a line, that would be two lines per request (`tests/server/connector-route.test.ts` asserts one). In each handler:
+- pass the event and route to the wrapper and take its line: `forStudent(request, { event: "connector.create", route: "/api/connector" }, async (student, db, log) => { … })` (GET: `connector.list`, `/api/connector`; PATCH: `connector.rename`, `/api/connector/[id]`; DELETE: `connector.disconnect`, `/api/connector/[id]`);
+- delete the inner `const log = requestLog(…)`, every inner `log.end(…)` (the wrapper ends the line with the response's status) and the inner `catch` that only logged and rethrew (the wrapper does that); keep each `log.set({ reason })`, `log.set({ linkId })` and `log.step(…)`;
+- `log.provider("connector")` in all four;
+- on success: POST `log.milestone("integration.connect", { feature: null }, { linkId: made.link.id })`; DELETE `log.milestone("integration.disconnect", { feature: null }, { linkId: id })`.
+
+Refusals keep their event names (`connector.create` with `bad-name`, …), so the existing test's assertions on `event`, `status` and `reason` hold; a success line now reads `integration.connect` / `integration.disconnect`.
+
 - [ ] **Step 6: Run the tests**
 
-Run: `node --test tests/server/student.test.ts tests/server/admin.test.ts tests/server/evidence-route.test.ts tests/server/log.test.ts`
+Run: `node --test tests/server/student.test.ts tests/server/admin.test.ts tests/server/evidence-route.test.ts tests/server/log.test.ts tests/server/connector-route.test.ts`
 Expected: PASS.
 
 - [ ] **Step 7: Check and commit**
@@ -1369,7 +1383,7 @@ Expected: PASS.
 Run: `npx tsc --noEmit && npx eslint src/lib/server/student.ts src/lib/server/admin.ts src/app/api/evidence/route.ts tests/server/student.test.ts tests/server/admin.test.ts`
 
 ```bash
-git add src/lib/server/student.ts src/lib/server/admin.ts src/app/api/evidence/route.ts tests/server/student.test.ts tests/server/admin.test.ts
+git add src/lib/server/student.ts src/lib/server/admin.ts src/app/api/evidence/route.ts src/app/api/connector tests/server/student.test.ts tests/server/admin.test.ts
 git commit -m "Logs: forStudent and forAdmin own the request line (401, 503, deferrals and admin denials stored); search terms stay out of security_events"
 ```
 
@@ -1457,58 +1471,40 @@ Change `callTool`'s signature to `async function callTool(params: Record<string,
   }
 ```
 
-- [ ] **Step 4: The route logs each message**
+- [ ] **Step 4: The route's existing line gains the stored-row options, and the hook**
 
-In `src/app/api/mcp/[token]/route.ts`, wrap `POST`'s body:
+Main's `src/app/api/mcp/[token]/route.ts` (2026-11-30, connector links) already writes one line per call, `requestLog("connector.call")`, with `refuse(status, reason, …)`, `studentId`, `linkId`, `method`, `tool` and steps; `tests/server/connector-route.test.ts` asserts it. Keep all of that and change only:
 
 ```ts
 import { CONNECTOR_TOOLS, connectorClient } from "@/lib/logs/events";
 import { logEvent, markLogged, requestLog } from "@/lib/server/log";
 import { scheduleFlush } from "@/lib/server/log-sink";
-
-export async function POST(request: Request, context: RouteContext<"/api/mcp/[token]">) {
-  // One line per JSON-RPC message; the route pattern never carries the token.
-  const log = requestLog("connector.rpc", {}, { source: "connector", route: "/api/mcp/[token]", method: "POST", requestId: request.headers.get("x-request-id"), provider: "connector" });
-  try {
-    const res = await answer(request, context, log);
-    log.end(res.status);
-    return res;
-  } catch (e) {
-    log.fail(e);
-    log.end(500);
-    markLogged(e);
-    throw e;
-  } finally {
-    scheduleFlush();
-  }
-}
 ```
 
-Rename the old body to `async function answer(request: Request, context: RouteContext<"/api/mcp/[token]">, log: RequestLog): Promise<Response>` and in it:
-- before `return json(503, …)`: `log.set({ reason: "not-configured" });`
-- before `return json(401, …)`: `log.set({ reason: "bad-token" });`
-- after the 401 check: `log.set({ studentId: student.id });`
-- before the 429 return: `log.set({ reason: "rate-limited" });`
-- before `return json(400, …)`: `log.set({ reason: "not-json" });`
-- replace `const reply = await handleRpc(raw, connectorTools(db, student.id), session);` with:
+- open the line with its options (the pattern never carries the token):
+  `const log = requestLog("connector.call", {}, { source: "connector", route: "/api/mcp/[token]", method: "POST", requestId: request.headers.get("x-request-id"), provider: "connector" });`
+- in the outer `catch (e)`: replace `log.set({ reason: "error", ...errorFields(e) });` with `log.fail(e);`, keep `log.end(500);`, add `markLogged(e);` before `throw e;`;
+- add `finally { scheduleFlush(); }` to that outer `try`;
+- replace `handleRpc(raw, connectorTools(db, student.id), session)` with the observing call:
 
 ```ts
-  const studentId = student.id;
-  const reply = await handleRpc(raw, connectorTools(db, studentId), session, (o) => {
-    if (o.kind === "session") {
-      logEvent("info", "integration.session", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", data: { client: connectorClient(o.client) } });
-    } else {
-      const tool = (CONNECTOR_TOOLS as readonly unknown[]).includes(o.tool) ? String(o.tool) : "unknown";
-      logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", reason: o.outcome, error: o.error, data: { tool, outcome: o.outcome } });
-    }
-  });
+    const studentId = student.id;
+    const linkId = student.linkId;
+    const reply = await log.step("rpc", () => handleRpc(raw, connectorTools(db, studentId), session, (o) => {
+      if (o.kind === "session") {
+        logEvent("info", "integration.session", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, data: { client: connectorClient(o.client) } });
+      } else {
+        const tool = (CONNECTOR_TOOLS as readonly unknown[]).includes(o.tool) ? String(o.tool) : "unknown";
+        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: o.outcome, error: o.error, data: { tool, outcome: o.outcome } });
+      }
+    }));
 ```
 
-(import `type RequestLog` from `@/lib/server/log`).
+(The stdout `tool` field stays as main wrote it: stdout only. The stored row's `data.tool` is the allow-listed one.)
 
 - [ ] **Step 5: Run the tests**
 
-Run: `node --test tests/connector/`
+Run: `node --test tests/connector/ tests/server/connector-route.test.ts`
 Expected: PASS (the new file and every existing connector test: the fourth parameter is optional).
 
 - [ ] **Step 6: Check and commit**
@@ -2635,8 +2631,7 @@ Same pattern; every row here also calls `log.provider("<provider>")` (or passes 
 | `DELETE /api/google` | `integration.disconnect` | google | milestone `{ feature }` (the one disconnected; null for all) | |
 | `POST /api/google/picker-token`, `GET /api/google/calendar/events` | `integration.list` | google | none | refresh failed: see below |
 | `src/lib/server/google.ts` token refresh | | google | | `logEvent("warn", "integration.auth-lost", { source: "api", provider: "google", userId, reason: "refresh-failed", error, data: { feature } })` |
-| `POST /api/connector` | `integration.connect` | connector | milestone `{ feature: null }`, or `integration.token-replaced` `{}` when a token already existed | |
-| `DELETE /api/connector` | `integration.disconnect` | connector | milestone `{ feature: null }` | |
+| `/api/connector`, `/api/connector/[id]` | done in Task 4 (Step 5b): named links, any number, so no `token-replaced` for the connector | | | |
 | `POST /api/calendar-feed` | `integration.connect` | calendar-feed | milestone `{ feature: null }`, or `integration.token-replaced` when a link existed | |
 | `DELETE /api/calendar-feed` | `integration.disconnect` | calendar-feed | milestone | |
 | `GET /api/calendar/feed/[token]` (no `forStudent`: wrap with `requestLog("calendar-feed.fetch", {}, { source: "api", route: "/api/calendar/feed/[token]", method: "GET", provider: "calendar-feed", requestId })` exactly as Task 5 wraps the MCP route; add `"calendar-feed.fetch": Record<string, never>`) | `calendar-feed.fetch` | calendar-feed | none | unknown token: reason `bad-token` (404/401 as today); a thrown error: rename to `calendar-feed.fail` |
