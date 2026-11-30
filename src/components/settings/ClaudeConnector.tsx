@@ -221,7 +221,7 @@ function NewLinkDialog({ open, onClose, onMade }: { open: boolean; onClose: () =
   };
 
   return (
-    <SetupDialog open={open} title={url ? `Your link: ${name.trim()}` : "New AI connector link"} onClose={close} data-part="connector-link">
+    <SetupDialog open={open} title={url ? `Your link: ${name.trim()}` : "New AI connector link"} onClose={close} data-part="connector-new-link">
       {url === null ? (
         <form
           className="flex flex-col gap-[10px]"

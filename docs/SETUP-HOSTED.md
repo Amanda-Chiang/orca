@@ -243,19 +243,20 @@ where f.rating = 'down' order by f.created_at desc limit 50;
 
 ## 8. The AI connector (a student does this, not the owner)
 
-1. In Orca: Settings → AI connector → **Connect your AI**. Copy the link (shown once).
+1. In Orca: Settings → Connections → AI connector → **New link**. Name it after the app (e.g. Claude,
+   ChatGPT) and copy the link (shown once; afterwards Settings lists only its name). One link per app,
+   so each can be disconnected on its own; there's no limit on how many.
 2. In Claude (web or desktop): Settings → Connectors → **Add custom connector**. Name it Orca, paste
    the link as the URL, leave authentication off, save. In ChatGPT: Settings → Connectors → turn on
    developer mode → **Create**, paste the link as the MCP server URL, no authentication.
-3. In a chat, turn the Orca connector on and say what you're studying for. Claude calls
-   `course_state` on its own; approve its tool calls the first time. Its five tools: `course_state`,
-   `set_exam`, `questions_for`, `record_answer` and `flag_check` (what the student asked about or
-   got wrong in the chat becomes a *check me* flag; Orca writes questions for any objective without them).
+3. In a chat, turn the Orca connector on and say what you're studying for. The AI calls
+   `course_state` on its own; approve its tool calls the first time. The tools are listed in
+   `src/lib/connector/mcp.ts` (`TOOLS`).
 
-The link is the secret: anyone who has it can read and change that student's record. **Disconnect**
-in Settings revokes it. `SITE_URL` must be set in production, since the link is built from it. The
-proper fix is OAuth (Supabase Auth as the OAuth server, Claude's connector sign-in flow); until then
-this is for the owner and a few testers.
+A link is the secret: anyone who has it can read and change that student's record. **Disconnect**
+beside a link in Settings stops that link at once (the others keep working). `SITE_URL` must be set in
+production, since links are built from it. The proper fix is OAuth (Supabase Auth as the OAuth server,
+Claude's connector sign-in flow); until then this is for the owner and a few testers.
 
 ## 9. Canvas (a student does this, not the owner)
 

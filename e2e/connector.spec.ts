@@ -27,7 +27,7 @@ async function makeLink(page: Page, name: string): Promise<string> {
   await page.locator('[data-part="connector-name-create"]').click();
   const url = (await page.locator('[data-part="connector-url"]').textContent())!.trim();
   await page.keyboard.press("Escape");
-  await expect(page.locator('[data-part="connector-link"]')).toHaveCount(0);
+  await expect(page.locator('[data-part="connector-new-link"]')).toHaveCount(0);
   return url;
 }
 
@@ -59,11 +59,14 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   await card.locator('[data-part="connector-create"]').click();
   await page.locator('[data-part="connector-name"]').fill("claude");
   await page.locator('[data-part="connector-name-create"]').click();
-  await expect(page.locator('[data-part="connector-link"] [role="alert"]')).toHaveText("You already have a link called that.");
+  await expect(page.locator('[data-part="connector-new-link"] [role="alert"]')).toHaveText("You already have a link called that.");
   await page.keyboard.press("Escape");
   // Rename one in place.
-  const chatgptRow = card.locator('[data-part="connector-link"]').filter({ hasText: "ChatGPT" });
+  // Pinned by id: while it's being renamed the name is in a field, not the row's text.
+  const chatgptId = await card.locator('[data-part="connector-link"]').filter({ hasText: "ChatGPT" }).getAttribute("data-id");
+  const chatgptRow = card.locator(`[data-part="connector-link"][data-id="${chatgptId}"]`);
   await chatgptRow.locator('[data-part="connector-rename"]').click();
+  await expect(chatgptRow.locator('[data-part="connector-rename-field"]')).toHaveAttribute("maxlength", "40");
   await chatgptRow.locator('[data-part="connector-rename-field"]').fill("ChatGPT work");
   await chatgptRow.locator('[data-part="connector-rename-save"]').click();
   await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT work", "Claude"]);
