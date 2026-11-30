@@ -18,15 +18,19 @@ links), **Next** (the next step), **Notes** (only explanations or decisions the 
 A few bullets each; no restating the plan, no long background, no option surveys. Answer a
 question directly first, then stop.
 
-## Staged upload processing (opt-in, 2026-11-10)
+## Staged upload processing (opt-in 2026-11-10; on in production since 2026-11-29)
 
 `ORCA_UPLOAD_PIPELINE=staged` routes uploads through parallel preparation → per-course ordered
-structure → parallel coordinated questions. Default remains legacy. Read `docs/UPLOAD-PIPELINE.md`
+structure → parallel coordinated questions. The code's default is still legacy; **production runs
+staged since 2026-11-29** (the database gate `pipeline_control.enabled` on, and the flag set on
+Vercel Production and Trigger.dev Prod). The three must agree: the 2026-11-25/29 mismatches stalled
+queues (a staged worker skips legacy runs) or failed uploads ("Staged pipeline is not enabled",
+"Legacy worker disabled after staged cutover"); a Vercel flag change needs a redeploy. Read `docs/UPLOAD-PIPELINE.md`
 for the call path, durable-state rationale, test commands, explicit backfill/enable procedure and
 rollback constraints before changing workers or enabling it. Core code is `src/lib/server/staged/`;
 folder and Canvas ingestion share manifest ordering. Never send protocol-2 runs to legacy workers.
 Tests use disposable schema-only databases (`test:uploads:db`, `test:uploads:integration`), not a
-reset of the owner's local stack. No hosted activation or measured production speedup is implied.
+reset of the owner's local stack. No measured production speedup is implied.
 
 ## Start here (handoff, updated 2026-11-04)
 
@@ -730,7 +734,13 @@ All 11 Figma screens are built. Where things live:
   switch, a notes app's PDF, or a page with no text) are marked `needs-vision` and read from their images by the
   `transcribe` step at the start of the upload job; typed slides that draw a figure (an image 100 px+ or 25+ paths,
   template artwork ignored) are marked `needs-figure` and the `describe` step appends "[Figures: …]" to their text
-  (`src/lib/pipeline/transcribe.ts`; plan in `docs/superpowers/plans/2026-10-18-handwritten-notes.md`).
+  (`src/lib/pipeline/transcribe.ts`; plan in `docs/superpowers/plans/2026-10-18-handwritten-notes.md`). **Drawing
+  pages (2026-11-29, PRs #107–#109):** the pages read from their images and the slide previews are drawn by PDFium
+  (`@hyzyla/pdfium`, WebAssembly) and encoded by sharp (`src/lib/material/render-page.ts`); question figures, which
+  paint sentences over using pdf.js's text positions, stay on pdf.js (`render-slide.ts` `openPdf`). Each file is
+  opened once per job and drawn one page at a time (`src/lib/server/figures.ts`), and previews come after the reading.
+  Why: notes-app handwriting (millions of pen-stroke paths per page) and photo scans took pdf.js 450–600 MB a file and
+  killed the 0.5 GB Trigger.dev workers out of memory; PDFium draws the same images in about 170 MB.
 - `src/components/` — `ui/` primitives (AnchoredBubble, Spotlight, InlineConfirm, Kbd among them), `onboarding/` (OnboardingTips, TipBubble), `layout/` (TopBar, AppShell, LoadingScreen: the shared full-screen wait, NavBar: on a course page its
   gear opens that course's settings), `quiz/` (QuizRunner, DeepReviewSetup, DiveModal, QuizEnd,
   RateQuestion, ShortAnswer, TruthTable), `config/` (ClassMeetings, ReviewDays, ConfigRow,
@@ -762,8 +772,9 @@ All 11 Figma screens are built. Where things live:
   and `TRIGGER_PROJECT_REF` repository secrets are set since 2026-11-07). The tasks read their own
   env vars from Trigger.dev's Prod environment, not Vercel's (`docs/SETUP-HOSTED.md` §2 step 4,
   including `ORCA_JOBS=trigger`, without which a finishing job can't start the student's next one);
-  `trigger.config.ts` installs `pdfjs-dist` and `@napi-rs/canvas` in the image (`build.external`),
-  or handwritten pages can't be drawn. The first jobs failed
+  `trigger.config.ts` installs `pdfjs-dist`, `@napi-rs/canvas`, `@hyzyla/pdfium` (its `.wasm`) and `sharp` in the
+  image (`build.external`), or pages can't be drawn. The tasks run on the default machine (0.5 GB; the owner won't
+  pay for larger, 2026-11-29): keep page drawing one page at a time. The first jobs failed
   with "No matching branch env" until the SDK was told to send no preview branch
   (`src/lib/server/jobs/start.ts`; `docs/SETUP-HOSTED.md` §2).
 

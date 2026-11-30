@@ -1,7 +1,8 @@
 # Staged upload pipeline
 
-Implemented on `upload-pipeline-parallelism`, based on main. Activation is explicit; the default
-is the existing whole-upload queue. This branch has not activated hosted processing.
+Activation is explicit; the code's default is the existing whole-upload queue. **Production was
+activated on 2026-11-29** (gate enabled, `ORCA_UPLOAD_PIPELINE=staged` on Vercel Production and
+Trigger.dev Prod). The development project runs it too (`.env`).
 
 ## Execution and ownership
 
@@ -89,7 +90,11 @@ flag independently of its workers. The migration is additive with its control ro
    `ORCA_JOBS=trigger`; local development may use inline mode. Monitor phase failures, unknown
    reservations and budget waiting.
 
-The CLI reads `.env.local` / `.env` and requires the exact project ref for mutations. Status is
+The CLI reads `.env.local` / `.env` and requires the exact project ref for mutations. Variables
+already in the shell win over those files, so to act on production while `.env` points at the
+development project, export production's `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SECRET_KEY` first
+(and close the terminal after). A Vercel variable change takes effect only after a redeploy;
+Trigger.dev reads its variables when each run starts. Status is
 read-only. Enabling replaces the old owner-wide upload running index with a legacy-only index;
 the per-course phase constraint provides the staged structure exclusion.
 
@@ -99,6 +104,22 @@ work has settled or been explicitly stopped, then disable the database gate with
 and workers to the legacy flag. Do not drop tables, restore the old index while staged jobs run,
 or send protocol-2 parents through old whole-upload workers. Disabling admission does not undo
 saved structure or migrate protocol-2 work backwards.
+
+## Known gaps (2026-11-29)
+
+- **Mismatched settings stall or fail uploads.** Seen in production: with the gate off and the flag
+  only on Trigger.dev, a finishing legacy job's `resumeNext` skipped the legacy runs behind it
+  (queued forever until the daily sweep or Pause → Resume); with the gate on and Vercel not yet
+  redeployed, uploads were made as legacy runs and refused by the workers.
+- **No cap on interrupted attempts.** A task whose worker dies (out of memory) keeps its lease until
+  it expires (12 minutes), is requeued by `pipeline_claim` with `attempts` + 1, and runs again with
+  no limit, so a file that always kills its worker stays "building" and holds up every later file
+  of its course (structure is ordered). Each attempt resumes from its checkpoints, so a file that
+  only sometimes dies gets through. Stopping the run releases the course. To do: fail the run after
+  a few interrupted attempts.
+- **Worker memory.** Trigger.dev tasks run on 0.5 GB. Pages are drawn by PDFium one at a time
+  (`src/lib/material/render-page.ts`); question figures still use pdf.js, which needs about 230 MB
+  for one pen-stroke page.
 
 ## Verification
 
