@@ -44,6 +44,8 @@ export interface EventData {
   "auth.sign-in": Record<string, never>;
   "auth.sign-in-failed": Record<string, never>;
   "auth.password-reset": { step: "requested" | "completed" };
+  "account.notes": Record<string, never>;
+  "account.marker-notes": Record<string, never>;
   // Courses
   "course.create": { via: Via };
   "course.delete": { jobsStopped: number };
@@ -74,6 +76,7 @@ export interface EventData {
   "model.budget-refused": { scope: "student" | "service"; step: ModelStep };
   // Study and cram
   "session.finish": { mode: string; correct: number; total: number; seconds: number };
+  "grade.answer": Record<string, never>;
   "grade.fail": { model: string };
   "grade.lockout": { flaggedAnswers: number };
   "cram.enter": { via: "app" | "connector"; days: number | null; hoursTotal: number | null; materials: number | null };
