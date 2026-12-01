@@ -697,6 +697,14 @@ All 11 Figma screens are built. Where things live:
   (`api.ts`: classification, file picking, Link pagination; `client.ts`: bearer client with injectable fetch, downloads
   follow the signed redirect without the token) is tested in `tests/canvas/`; migration `20261104100000`, pgTAP 16.
   Token auth only; OAuth needs a developer key from the university's Canvas admins (`docs/SETUP-HOSTED.md` §9).
+- `src/lib/logs/`, `src/lib/server/log.ts` + `log-sink.ts`, `src/instrumentation.ts`, `src/app/admin/logs/` — **the app's log**
+  (2026-11-30, owner): `app_logs` (migration `20261130100000`, service-role only, kept forever, one index
+  `(user_id, at desc)`; `admin_log_summary`) holds warn and error lines and `MILESTONES`; the logger buffers rows on
+  `globalThis` and the sink flushes them after the response (`log.ts` stays dependency-free, the pure parts are in
+  `src/lib/logs/`); `onRequestError` and `POST /api/client-log` (with `src/app/error.tsx`, `global-error.tsx`) add
+  server and browser crashes, `forAdmin` writes `admin.denied`, the MCP route has its own line, and
+  `src/lib/release.ts` (rewritten by the Deploy workflow) stamps each row with its release. Read in the admin view's
+  Logs tab (`/admin/logs`) and "Recent logs" on `/admin/users/[id]`.
 - `src/lib/server/admin.ts` + `admin-queries.ts`, `src/app/admin/`, `src/app/api/admin/*` — **the admin view**
   (2026-11-10, owner-only, read-only): `/admin` (tiles and the users table), `/admin/users` (sortable by spend and
   last active), `/admin/users/[id]` (courses, uploads with run status and cost, spend by step and by day, sessions,
@@ -888,6 +896,15 @@ now, so that part needs rethinking before it's planned.
   asserts the line's `reason` on one refusal and that the student's words aren't in it
   (`tests/server/evidence-route.test.ts`). Errors shown to the student say what happened and what to
   do; the log line says why.
+  Since 2026-11-30 a line worth keeping is also a row in `app_logs` (spec
+  `docs/superpowers/specs/2026-11-30-admin-logs-design.md`): every `warn` and `error`, and the
+  milestones in `src/lib/logs/events.ts` (`MILESTONES`). `forStudent(request, { event, route }, …)`
+  and `forAdmin` open the line, so a route names its event and pattern there and calls
+  `log.milestone(event, data)` on success; jobs and one-off events use `logEvent`. `data` and `ids`
+  are typed per event and hold ids, codes and counts only; error messages and stacks are kept whole
+  (owner, 2026-11-30: the one exception to "never what the student wrote"). The browser reports
+  crashes, failed saves and the milestones it saves itself through `POST /api/client-log`. Rows are
+  read in the admin view's Logs tab (`/admin/logs`) and kept forever.
 - **Tests: read `docs/TESTING.md` before writing one.** In short: pick the lowest layer that sees the bug
   (unit, pgTAP, `check:routes`/`check:connector`, Playwright); add a step to the flow the change belongs
   to instead of a one-off test; cover signed out, another student, one bad input, doing it twice and the
