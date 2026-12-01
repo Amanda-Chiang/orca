@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { CanvasError } from "@/lib/canvas/client";
 import { ImportTargetError, clientFor, importCanvasCourse } from "@/lib/server/canvas";
-import { logEvent } from "@/lib/server/log";
 import { rateLimit, tooManyRequests } from "@/lib/server/rate-limit";
 import { timezoneOf } from "@/lib/server/usage";
 import { forStudent, reply } from "@/lib/server/student";
@@ -39,7 +38,7 @@ export async function POST(request: Request) {
       return tooManyRequests(rate);
     }
     try {
-      const timeZone = await timezoneOf(db, student.id);
+      const timeZone = await log.step("timezone", () => timezoneOf(db, student.id));
       const summary = await log.step("import", () => importCanvasCourse(db, student.id, client, canvasCourseId, { budgetMs: 200_000, importSessionId: parsed.data.importSessionId, resumeExpired: parsed.data.resumeExpired, timeZone, ...(parsed.data.fileIds ? { fileIds: new Set(parsed.data.fileIds) } : {}), ...(parsed.data.intoCourseId ? { intoCourseId: parsed.data.intoCourseId } : {}) }));
       log.set({ courseId: summary.course.id });
       // items: the files this round added as new materials (duplicates, failures and skips are on the summary, not counted).
@@ -52,8 +51,9 @@ export async function POST(request: Request) {
       }
       if (e instanceof CanvasError) {
         if (e.status === 401) {
+          // The request line itself is the credentials-lost row (a 409, so stored as a warning).
+          log.event("integration.auth-lost");
           log.set({ reason: "auth-lost" });
-          logEvent("warn", "integration.auth-lost", { source: "api", userId: student.id, provider: "canvas", reason: "auth-lost", route: "/api/canvas/import", method: "POST", data: { feature: null } });
           return reply(409, { error: "Canvas no longer accepts the token. Reconnect in Settings." });
         }
         if (e.status === 403 || e.status === 404) {

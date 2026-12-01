@@ -2,7 +2,6 @@ import { z } from "zod";
 import { MATERIAL_TYPES, type MaterialType } from "@/lib/data";
 import { heldBackByDefault } from "@/lib/material/hold-back";
 import { NotionError, importNotionPages } from "@/lib/server/notion";
-import { logEvent } from "@/lib/server/log";
 import { rateLimit, tooManyRequests } from "@/lib/server/rate-limit";
 import { forStudent, ownsCourse, reply } from "@/lib/server/student";
 
@@ -48,8 +47,9 @@ export async function POST(request: Request) {
     } catch (e) {
       if (e instanceof NotionError) {
         if (e.status === 401) {
+          // The request line itself is the credentials-lost row (a 409, so stored as a warning).
+          log.event("integration.auth-lost");
           log.set({ reason: "auth-lost" });
-          logEvent("warn", "integration.auth-lost", { source: "api", userId: student.id, provider: "notion", reason: "auth-lost", route: "/api/notion/import", method: "POST", data: { feature: null } });
         } else log.set({ reason: e.status === 409 ? "not-connected" : "notion-error", notionStatus: e.status });
         return reply(e.status === 409 || e.status === 401 ? 409 : 502, { error: e.status === 401 ? "Notion no longer accepts the secret. Reconnect in Settings." : e.message });
       }

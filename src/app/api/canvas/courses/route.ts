@@ -1,6 +1,5 @@
 import { CanvasError } from "@/lib/canvas/client";
 import { clientFor, listCanvasCourses } from "@/lib/server/canvas";
-import { logEvent } from "@/lib/server/log";
 import { forStudent, reply } from "@/lib/server/student";
 
 /** GET → { courses: [{ id, name, code, term, linkedCourseId }] }: the student's active Canvas courses. 409 when Canvas isn't connected. */
@@ -19,8 +18,9 @@ export async function GET(request: Request) {
     } catch (e) {
       if (e instanceof CanvasError) {
         if (e.status === 401) {
+          // The request line itself is the credentials-lost row (a 409, so stored as a warning).
+          log.event("integration.auth-lost");
           log.set({ reason: "auth-lost" });
-          logEvent("warn", "integration.auth-lost", { source: "api", userId: student.id, provider: "canvas", reason: "auth-lost", route: "/api/canvas/courses", method: "GET", data: { feature: null } });
         } else log.set({ reason: "canvas-error", canvasStatus: e.status });
         return reply(e.status === 401 ? 409 : 502, { error: e.status === 401 ? "Canvas no longer accepts the token. Reconnect in Settings." : e.message });
       }

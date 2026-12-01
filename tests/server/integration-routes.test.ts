@@ -87,15 +87,33 @@ test("GET /api/canvas/courses: Canvas answering 401 stores integration.auth-lost
     const res = await GET(send("GET", "/api/canvas/courses"));
     assert.equal(res.status, 409);
     const rows = takeBufferedLogs();
-    const lost = rows.find((r) => r.event === "integration.auth-lost");
-    const line = rows.find((r) => r.event === "integration.list");
-    assert.ok(lost, "the credentials-lost event is stored");
-    assert.equal(lost.provider, "canvas");
-    assert.equal(lost.user_id, student);
-    assert.deepEqual(lost.metadata.data, { feature: null });
-    assert.equal(line?.reason, "auth-lost");
-    assert.equal(line?.provider, "canvas");
+    assert.equal(rows.length, 1, "one row for one cause: the request line is the auth-lost row");
+    assert.equal(rows[0].event, "integration.auth-lost");
+    assert.equal(rows[0].level, "warn");
+    assert.equal(rows[0].reason, "auth-lost");
+    assert.equal(rows[0].provider, "canvas");
+    assert.equal(rows[0].user_id, student);
+    assert.equal(rows[0].metadata.request?.route, "/api/canvas/courses");
   });
+});
+
+test("GET /api/canvas/courses/[id]/files: a bad id is refused before sign-in and stored with reason invalid, no user", async () => {
+  const bad = "MARKERnotAnId";
+  const lines = await withFakes(unexpected, async () => {
+    const { GET } = await import("../../src/app/api/canvas/courses/[id]/files/route.ts");
+    const res = await GET(send("GET", `/api/canvas/courses/${bad}/files`), { params: Promise.resolve({ id: bad }) });
+    assert.equal(res.status, 400);
+    const rows = takeBufferedLogs();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event, "integration.list");
+    assert.equal(rows[0].reason, "invalid");
+    assert.equal(rows[0].status, 400);
+    assert.equal(rows[0].provider, "canvas");
+    assert.equal(rows[0].user_id, null);
+    assert.equal(rows[0].metadata.request?.route, "/api/canvas/courses/[id]/files");
+    assert.ok(!JSON.stringify(rows).includes(bad));
+  });
+  for (const line of lines) assert.ok(!line.includes(bad));
 });
 
 /* ── Notion ── */
@@ -129,9 +147,10 @@ test("GET /api/notion/pages: Notion answering 401 stores integration.auth-lost",
     const res = await GET(send("GET", "/api/notion/pages"));
     assert.equal(res.status, 409);
     const rows = takeBufferedLogs();
-    const lost = rows.find((r) => r.event === "integration.auth-lost");
-    assert.equal(lost?.provider, "notion");
-    assert.equal(rows.find((r) => r.event === "integration.list")?.reason, "auth-lost");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event, "integration.auth-lost");
+    assert.equal(rows[0].reason, "auth-lost");
+    assert.equal(rows[0].provider, "notion");
   });
 });
 
@@ -159,6 +178,27 @@ test("GET /api/google/callback: a state that doesn't match stores integration.co
     assert.ok(!all.includes(code) && !all.includes(state));
   });
   for (const line of lines) assert.ok(!line.includes(code) && !line.includes(state));
+});
+
+test("GET /api/google/connect: a refusal (no such feature) is stored as integration.connect-failed, invalid, and the redirect is unchanged", async () => {
+  const marker = "MARKERnotAFeature";
+  const lines = await withFakes(unexpected, async () => {
+    const { GET } = await import("../../src/app/api/google/connect/route.ts");
+    const res = await GET(send("GET", `/api/google/connect?feature=${marker}&next=/settings`));
+    assert.equal(res.status, 303);
+    assert.ok(res.headers.get("location")?.includes("google=error"));
+    const rows = takeBufferedLogs();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event, "integration.connect-failed");
+    assert.equal(rows[0].level, "warn");
+    assert.equal(rows[0].reason, "invalid");
+    assert.equal(rows[0].provider, "google");
+    assert.equal(rows[0].user_id, student);
+    assert.equal(rows[0].metadata.request?.route, "/api/google/connect");
+    assert.deepEqual(rows[0].metadata.data, { feature: null });
+    assert.ok(!JSON.stringify(rows).includes(marker));
+  });
+  for (const line of lines) assert.ok(!line.includes(marker));
 });
 
 test("POST /api/google/picker-token: Google refusing the refresh token stores integration.auth-lost, refresh-failed", async () => {
