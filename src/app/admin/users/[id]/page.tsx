@@ -6,7 +6,8 @@ import { day, duration, int, money, when, yesNo } from "@/components/admin/forma
 import { barWidths } from "@/lib/admin/stats";
 import { requireAdmin } from "@/lib/server/admin";
 import { activityGaps, activityStrip } from "@/lib/admin/activity";
-import { EVIDENCE_PAGE, userActivity, userDetail } from "@/lib/server/admin-queries";
+import { LogTable } from "@/components/admin/LogTable";
+import { EVIDENCE_PAGE, courseNames, userActivity, userDetail, userLogs } from "@/lib/server/admin-queries";
 
 /** /admin/users/[id]?evidence=offset: one account's courses, uploads, spend, sessions, evidence, feedback and events. Admins only. */
 export const dynamic = "force-dynamic";
@@ -19,8 +20,9 @@ export default async function AdminUserPage({ params, searchParams }: { params: 
   const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.floor(offsetRaw)) : 0;
   if (!id.success) notFound();
   const { db } = await requireAdmin(`/admin/users/${id.data}${offset ? `?evidence=${offset}` : ""}`);
-  const [d, activity] = await Promise.all([userDetail(db, id.data, { evidenceOffset: offset }), userActivity(db, id.data)]);
+  const [d, activity, recentLogs] = await Promise.all([userDetail(db, id.data, { evidenceOffset: offset }), userActivity(db, id.data), userLogs(db, id.data)]);
   if (!d) notFound();
+  const logCourses = await courseNames(db, recentLogs.flatMap((r) => (r.courseId ? [r.courseId] : [])));
   const today = new Date().toISOString().slice(0, 10);
   const strip = activityStrip(activity, today);
   const gaps = activityGaps(activity, today);
@@ -44,6 +46,10 @@ export default async function AdminUserPage({ params, searchParams }: { params: 
       <p className="text-[13px] text-wisteria-deep">
         <NotRecorded what="Page views and time on the app" /> · time in sessions is in the sessions table.
       </p>
+
+      <Section title="Recent logs" aside={<Link href={`/admin/logs?user=${id.data}&level=all&since=all`}>See all</Link>}>
+        <LogTable rows={recentLogs} users={new Map([[id.data, d.profile.name ?? d.profile.email ?? id.data]])} courses={logCourses} />
+      </Section>
 
       <Section title="Activity" aside={`${int(activity.length)} active days · last 90 shown, UTC`}>
         <div className="flex flex-wrap gap-[3px]" data-part="admin-activity-strip" aria-label="Active days, oldest to newest">
