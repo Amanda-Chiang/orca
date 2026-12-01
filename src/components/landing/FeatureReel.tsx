@@ -89,7 +89,7 @@ export function FeatureReel({ slides = SLIDES, compact = false }: { slides?: Ree
       }}
     >
       <div className="rounded-[28px] border-2 border-line bg-card p-[12px] lip-8 lip-alice">
-        <div className={cn("relative w-full", compact ? "h-[300px]" : "h-[330px]")}>
+        <div className={cn("relative w-full", compact ? "h-[318px]" : "h-[330px]")}>
           <AnimatePresence mode="wait" initial={false}>
             <motion.div key={slide.id} variants={fadeSwap} initial="hidden" animate="show" exit="exit" className="absolute inset-0" data-slide={slide.id}>
               {slide.image ? (

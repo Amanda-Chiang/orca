@@ -15,13 +15,13 @@ import { cn } from "@/lib/cn";
  * (with an optional link on the right), a 76 px parchment input with a 3.5 px border that turns
  * wisteria when focused, and "Show" inside a password field.
  */
-function Field({ label, name, type = "text", autoComplete, placeholder, hint, trailing, minLength, required = true }: { label: string; name: string; type?: string; autoComplete: string; placeholder?: string; hint?: string; trailing?: ReactNode; minLength?: number; required?: boolean }) {
+function Field({ label, name, type = "text", autoComplete, placeholder, hint, trailing, minLength, required = true, compact = false }: { label: string; name: string; type?: string; autoComplete: string; placeholder?: string; hint?: string; trailing?: ReactNode; minLength?: number; required?: boolean; compact?: boolean }) {
   const [shown, setShown] = useState(false);
   const password = type === "password";
   return (
-    <div className="flex flex-col gap-[10px]">
+    <div className={cn("flex flex-col", compact ? "gap-[7px]" : "gap-[10px]")}>
       <div className="flex items-center justify-between">
-        <label htmlFor={`field-${name}`} className="text-[16px] font-semibold text-wisteria-deep">
+        <label htmlFor={`field-${name}`} className={cn("font-semibold text-wisteria-deep", compact ? "text-[14px]" : "text-[16px]")}>
           {label}
         </label>
         {trailing}
@@ -36,8 +36,10 @@ function Field({ label, name, type = "text", autoComplete, placeholder, hint, tr
           placeholder={placeholder}
           minLength={minLength}
           className={cn(
-            "h-[76px] w-full rounded-[24px] border-[3.5px] border-alice-deep bg-parchment px-[26px] text-[24px] font-semibold text-prussian lip-5 lip-alice placeholder:text-periwinkle-deep focus:border-wisteria focus:outline-none focus:lip-periwinkle",
-            password && "pr-[90px]",
+            "w-full border-alice-deep bg-parchment font-semibold text-prussian lip-alice placeholder:text-periwinkle-deep focus:border-wisteria focus:outline-none focus:lip-periwinkle",
+            // Compact (the log-in screen, owner 2026-12-01): about 70% of the Figma field.
+            compact ? "h-[54px] rounded-[17px] border-[2.5px] px-[18px] text-[17px] lip-4" : "h-[76px] rounded-[24px] border-[3.5px] px-[26px] text-[24px] lip-5",
+            password && (compact ? "pr-[64px]" : "pr-[90px]"),
           )}
         />
         {password && (
@@ -45,7 +47,7 @@ function Field({ label, name, type = "text", autoComplete, placeholder, hint, tr
             type="button"
             onClick={() => setShown((s) => !s)}
             aria-pressed={shown}
-            className="absolute right-[26px] top-1/2 -translate-y-1/2 text-[16px] font-semibold text-wisteria-deep"
+            className={cn("absolute top-1/2 -translate-y-1/2 font-semibold text-wisteria-deep", compact ? "right-[18px] text-[14px]" : "right-[26px] text-[16px]")}
           >
             {shown ? "Hide" : "Show"}
           </button>
@@ -56,7 +58,7 @@ function Field({ label, name, type = "text", autoComplete, placeholder, hint, tr
   );
 }
 
-function Form({ action, submit, children, actions, hideOnNotice, prepare }: { action: (s: AuthState, d: FormData) => Promise<AuthState>; submit: string; children: ReactNode; actions?: ReactNode; hideOnNotice?: boolean; prepare?: (data: FormData) => void }) {
+function Form({ action, submit, children, actions, hideOnNotice, prepare, compact = false }: { action: (s: AuthState, d: FormData) => Promise<AuthState>; submit: string; children: ReactNode; actions?: ReactNode; hideOnNotice?: boolean; prepare?: (data: FormData) => void; compact?: boolean }) {
   const [state, run, pending] = useActionState(action, undefined);
   // The resend offer is its own form, so it sits after this one (forms don't nest).
   const resend = state?.resend ? <ResendLink email={state.resend.email} sent={state.resend.sent} /> : null;
@@ -76,9 +78,9 @@ function Form({ action, submit, children, actions, hideOnNotice, prepare }: { ac
           prepare?.(data);
           run(data);
         }}
-        className="flex flex-col gap-[24px]"
+        className={cn("flex flex-col", compact ? "gap-[20px]" : "gap-[24px]")}
       >
-        <div className="flex flex-col gap-[20px]">{children}</div>
+        <div className={cn("flex flex-col", compact ? "gap-[14px]" : "gap-[20px]")}>{children}</div>
         {state?.error && (
           <p role="alert" className="text-[15px] font-semibold text-prussian">
             {state.error}
@@ -89,8 +91,8 @@ function Form({ action, submit, children, actions, hideOnNotice, prepare }: { ac
             {state.notice}
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-[14px]">
-          <Button type="submit" disabled={pending}>
+        <div className={cn("flex flex-wrap items-center", compact ? "gap-[10px]" : "gap-[14px]")}>
+          <Button type="submit" disabled={pending} size={compact ? "sm" : "md"}>
             {pending ? "One moment…" : submit}
           </Button>
           {actions}
@@ -152,11 +154,17 @@ function ResendLink({ email, sent }: { email: string; sent: boolean }) {
   );
 }
 
-const linkClass = "text-[16px] font-semibold text-wisteria-deep hover:underline";
+const linkClass = "font-semibold text-wisteria-deep hover:underline";
 
-function GhostLink({ href, children }: { href: string; children: ReactNode }) {
+function GhostLink({ href, children, compact = false }: { href: string; children: ReactNode; compact?: boolean }) {
   return (
-    <Link href={href} className="pressable inline-flex items-center justify-center rounded-[20px] border-[2.5px] border-periwinkle-deep bg-parchment px-8 py-4 text-[17px] font-bold leading-none text-wisteria-deep lip-5 lip-periwinkle">
+    <Link
+      href={href}
+      className={cn(
+        "pressable inline-flex items-center justify-center border-[2.5px] border-periwinkle-deep bg-parchment font-bold leading-none text-wisteria-deep lip-5 lip-periwinkle",
+        compact ? "rounded-[20px] px-5 py-3 text-[15px]" : "rounded-[20px] px-8 py-4 text-[17px]",
+      )}
+    >
       {children}
     </Link>
   );
@@ -170,17 +178,18 @@ export function SignInForm({ next, notice }: { next: string; notice?: string }) 
           {notice}
         </p>
       )}
-      <Form action={signIn} submit="Log in" actions={<GhostLink href="/sign-up">Create an account</GhostLink>}>
+      <Form action={signIn} submit="Log in" compact actions={<GhostLink href="/sign-up" compact>Create an account</GhostLink>}>
         <input type="hidden" name="next" value={next} />
-        <Field label="Email" name="email" type="email" autoComplete="email" placeholder="you@school.edu" />
+        <Field label="Email" name="email" type="email" autoComplete="email" placeholder="you@school.edu" compact />
         <Field
           label="Password"
           name="password"
           type="password"
           autoComplete="current-password"
           placeholder="••••••••"
+          compact
           trailing={
-            <Link href="/forgot-password" className={linkClass}>
+            <Link href="/forgot-password" className={cn(linkClass, "text-[14px]")}>
               Forgot password?
             </Link>
           }
