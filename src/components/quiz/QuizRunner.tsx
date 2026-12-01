@@ -775,15 +775,27 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   );
 }
 
-/**
- * While questions are being written after a session, one line says so (owner, 2026-12-01: only that;
- * what came of it, or why nothing was written, isn't shown. The top-up's log line keeps the reason).
- */
 function TopUpNote({ status }: { status: TopUpStatus }) {
-  if (status.state !== "running") return null;
+  const text =
+    status.state === "running"
+      ? "Writing new questions for next time…"
+      : status.state === "done"
+        ? status.added > 0
+          ? `${status.added} new question${status.added === 1 ? "" : "s"} written and checked for next time.`
+          : status.skipped.length > 0
+            ? `Couldn't write new questions: ${status.skipped[0]}.`
+            : status.dropped > 0
+              ? "No new questions passed the checks this time."
+              : null
+        : status.state === "unavailable"
+          ? status.reason
+          : status.state === "error"
+            ? `Couldn't write new questions: ${status.message.replace(/^Orca couldn't write new questions: /, "")}`
+            : null;
+  if (!text) return null;
   return (
     <p data-part="top-up" className="mt-[14px] text-[14px] text-wisteria-deep">
-      Writing more questions…
+      {text}
     </p>
   );
 }

@@ -74,8 +74,7 @@ test.describe("scheduling", () => {
     await answerAll(page, true);
 
     await expect(page.getByText("You answered 6 of 6 correctly.")).toBeVisible();
-    // Nothing is said when no questions can be written (owner, 2026-12-01).
-    await expect(page.locator('[data-part="top-up"]')).toHaveCount(0);
+    await expect(page.locator('[data-part="top-up"]')).toHaveText("No AI is connected, so Orca can't write new questions.");
     const { results, evidence: all } = await stored(page, student);
     const evidence = all.filter((e) => e.kind === "answer");
     expect(results.map((r) => r.mode)).toEqual(["quick"]);
@@ -239,9 +238,9 @@ test.describe("scheduling", () => {
 
     await page.goto(`/quiz/${COURSE}/${F.booleanAlgebra}`);
     await answerAll(page, true);
-    // Only "Writing more questions…" while it runs (owner, 2026-12-01); a job on the server wrote them, from the stored page, through the fake API.
-    await expect.poll(fakeCalls, { timeout: 30_000 }).toEqual(["generate"]);
-    await expect.poll(async () => (await stored(page, student)).questionBank[F.course][F.booleanAlgebra].length, { timeout: 30_000 }).toBe(4);
+    await expect(page.locator('[data-part="top-up"]')).toHaveText("2 new questions written and checked for next time.", { timeout: 30_000 });
+    // A job on the server wrote them, from the stored page, through the fake API.
+    expect(await fakeCalls()).toEqual(["generate"]);
     const s = await stored(page, student);
     expect(s.questionBank[F.course][F.booleanAlgebra].map((q) => q.prompt)).toEqual(["Simplify x + xy.", "Simplify a + a'c.", "Simplify an expression: case 1?", "Simplify an expression: case 2?"]);
     expect(s.runs).toEqual([expect.objectContaining({ kind: "top-up", status: "done", materialId: F.material, questionsAdded: 2 })]);
