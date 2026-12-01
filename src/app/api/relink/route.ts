@@ -20,19 +20,36 @@ export const maxDuration = 120;
 const Body = z.object({ courseId: z.uuid() });
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "relink.finish", route: "/api/relink" }, async (student, db, log) => {
     const parsed = Body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Send the course." });
+    if (!parsed.success) {
+      log.set({ reason: "invalid" });
+      return reply(400, { error: "Send the course." });
+    }
+    log.set({ courseId: parsed.data.courseId });
+    try {
     const call = stepCaller({ ownerId: student.id, kind: "relink" }, { guard: "none" });
-    if (!call) return reply(503, { error: "No AI is connected, so Orca can't find connections." });
+    if (!call) {
+      log.set({ reason: "no-model" });
+      return reply(503, { error: "No AI is connected, so Orca can't find connections." });
+    }
     const rate = await rateLimit(db, student.id, "relink");
-    if (!rate.ok) return tooManyRequests(rate);
+    if (!rate.ok) {
+      log.set({ reason: "rate-limited" });
+      return tooManyRequests(rate);
+    }
     const verdict = await checkBudget(adminClient(), student.id, 0);
-    if (!verdict.ok) return reply(429, { error: verdict.message });
+    if (!verdict.ok) {
+      log.set({ reason: "budget" });
+      return reply(429, { error: verdict.message });
+    }
 
     const store = supabaseJobStore(db, student.id);
     const loaded = await store.course(parsed.data.courseId);
-    if (!loaded) return reply(404, { error: "No such course." });
+    if (!loaded) {
+      log.set({ reason: "no-course" });
+      return reply(404, { error: "No such course." });
+    }
     const before = loaded.structure;
     const live = before.topics.filter((t) => t.review !== "archived" && !t.mergedInto);
     let linked;
@@ -42,13 +59,24 @@ export async function POST(request: Request) {
         { call, newId: () => crypto.randomUUID() },
       );
     } catch (e) {
-      if (e instanceof StepError) return reply(e.status >= 500 ? 502 : e.status, { error: e.message });
+      if (e instanceof StepError) {
+        log.event("relink.fail");
+        log.set({ reason: "model-error" });
+        return reply(e.status >= 500 ? 502 : e.status, { error: e.message });
+      }
       throw e;
     }
     // New links, and reasons for the course's old links that had none.
     const reasons = new Map(linked.explained.map((e) => [e.id, e.reason]));
     const relations = [...before.relations.map((r) => (reasons.has(r.id) ? { ...r, reason: reasons.get(r.id)! } : r)), ...linked.links];
     if (linked.links.length || reasons.size) await store.save(parsed.data.courseId, structureRows(before, { ...before, relations }, []));
+    log.milestone("relink.finish", { links: linked.links.length });
+    log.set({ explained: reasons.size });
     return reply(200, { added: linked.links.length, explained: reasons.size });
+    } catch (e) {
+      // The wrapper logs the throw as a 500; name it a failed relink.
+      log.event("relink.fail");
+      throw e;
+    }
   });
 }

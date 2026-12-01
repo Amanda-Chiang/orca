@@ -7,6 +7,7 @@
 import type { CourseLine, SetCourseInput } from "@/lib/connector/mcp";
 import { NO_SCHEDULE, type CourseSchedule } from "@/lib/data";
 import { cleanCourseName, createCourse } from "@/lib/server/courses";
+import { logEvent } from "@/lib/server/log";
 import { screenNotes } from "@/lib/server/notes";
 import { CourseScheduleSchema } from "@/lib/supabase/app-rows";
 import type { Json } from "@/lib/supabase/database.types";
@@ -38,6 +39,7 @@ export async function setCourse(db: OrcaSupabase, ownerId: string, input: SetCou
     const next = input.schedule === undefined ? { schedule: null } : nextSchedule(null, input.schedule);
     if ("error" in next) return next;
     const created = await createCourse(db, ownerId, name, { schedule: next.schedule, notes: notes?.ok ? notes.text : null });
+    logEvent("info", "course.create", { source: "connector", provider: "connector", userId: ownerId, courseId: created.id, data: { via: "connector" } });
     return { ...created, created: true, schedule: next.schedule, notes: notes?.ok ? notes.text : null };
   }
 

@@ -24,6 +24,7 @@ import { STEPS, type StepName } from "@/lib/pipeline/schemas";
 import type { TokenUsage } from "@/lib/pricing";
 import { checkBudget, meterUsage } from "@/lib/server/usage";
 import { type OrcaSupabase, adminClient } from "@/lib/supabase/server";
+import { logEvent } from "@/lib/server/log";
 
 /** The Anthropic default (what the server runs on when it uses Anthropic and `ORCA_MODEL` is unset). */
 export const ORCA_MODEL = SERVER_PROVIDERS.anthropic.defaultModel;
@@ -97,6 +98,21 @@ export interface StepCallerOptions {
   guard?: "each-call" | "none";
 }
 
+/** A short code for why a model call failed (the `reason` of `model.fail`). */
+function modelReason(e: unknown): string {
+  if (e instanceof LlmError) {
+    if (e.spendLimit) return "spend-limit";
+    if (e.status === 504) return "timeout";
+    if (e.status === 429) return "rate-limit";
+  }
+  const msg = e instanceof Error ? e.message.toLowerCase() : String(e).toLowerCase();
+  if (msg.includes("timeout") || msg.includes("timed out") || (e instanceof Error && e.name === "AbortError")) return "timeout";
+  if (msg.includes("rate limit") || msg.includes("429")) return "rate-limit";
+  if (msg.includes("spend") || msg.includes("quota") || msg.includes("billing")) return "spend-limit";
+  if (e instanceof Error && e.name === "ZodError") return "bad-output";
+  return "error";
+}
+
 /** The message a guarded call fails with when a budget is spent (the student's day, or everyone's). */
 export class BudgetError extends Error {
   readonly reason: string;
@@ -131,7 +147,10 @@ export function stepCaller(ctx: ModelCtx, options: StepCallerOptions = {}): Call
     const db = adminClient();
     if (guard === "each-call") {
       const verdict = await checkBudget(db, ctx.ownerId, 0);
-      if (!verdict.ok) throw new StepError(step, verdict.message, 429);
+      if (!verdict.ok) {
+        logEvent("warn", "model.budget-refused", { source: ctx.runId ? "job" : "api", userId: ctx.ownerId, runId: ctx.runId ?? null, status: 429, reason: "budget", data: { scope: "student", step } });
+        throw new StepError(step, verdict.message, 429);
+      }
     }
     const config = configFor(step);
     const callCtx = { ...ctx, step };
@@ -146,6 +165,7 @@ export function stepCaller(ctx: ModelCtx, options: StepCallerOptions = {}): Call
       return result;
     } catch (error) {
       if (error instanceof Error && error.name === "PipelineDeferred") throw error;
+      logEvent("error", "model.fail", { source: ctx.runId ? "job" : "api", userId: ctx.ownerId, runId: ctx.runId ?? null, provider: config.provider === "anthropic" ? "anthropic" : "openai", reason: modelReason(error), error, data: { model: config.model, step, attempt: null } });
       if (error instanceof LlmError) throw new StepError(step, error.message, error.status);
       throw new StepError(step, `The ${step} step failed: ${error instanceof Error ? error.message : String(error)}`, 502);
     }

@@ -2,7 +2,9 @@ import { dayKeyIn } from "@/lib/mastery/objective-state";
 import { handleRpc } from "@/lib/connector/mcp";
 import { connectorTools } from "@/lib/server/connector";
 import { studentForToken } from "@/lib/server/connector/links";
-import { errorFields, requestLog } from "@/lib/server/log";
+import { CONNECTOR_TOOLS, connectorClient } from "@/lib/logs/events";
+import { logEvent, markLogged, requestLog } from "@/lib/server/log";
+import { scheduleFlush } from "@/lib/server/log-sink";
 import { rateLimit } from "@/lib/server/rate-limit";
 import { NO_STORE } from "@/lib/server/student";
 import { SupabaseNotConfiguredError } from "@/lib/supabase/env";
@@ -24,7 +26,7 @@ const json = (status: number, body: unknown) => new Response(body === null ? nul
 export async function POST(request: Request, context: RouteContext<"/api/mcp/[token]">) {
   const { token } = await context.params;
   // One line per call (src/lib/server/log.ts): the student and link, the method and tool; never the token.
-  const log = requestLog("connector.call");
+  const log = requestLog("connector.call", {}, { source: "connector", route: "/api/mcp/[token]", method: "POST", requestId: request.headers.get("x-request-id"), provider: "connector" });
   const refuse = (status: number, reason: string, message: string, code = -32000, headers: Record<string, string> = {}) => {
     log.set({ reason });
     log.end(status);
@@ -60,14 +62,26 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
     const { data: profile, error: profileError } = await log.step("profile", async () => await db.from("profiles").select("timezone").eq("owner_id", student.id).maybeSingle());
     if (profileError) throw new Error(`Couldn't read the student's timezone: ${profileError.message}`);
     const session = `connector:${dayKeyIn(profile?.timezone ?? "UTC")(new Date().toISOString())}`;
-    const reply = await log.step("rpc", () => handleRpc(raw, connectorTools(db, student.id), session));
+    const studentId = student.id;
+    const linkId = student.linkId;
+    const reply = await log.step("rpc", () => handleRpc(raw, connectorTools(db, studentId), session, (o) => {
+      if (o.kind === "session") {
+        logEvent("info", "integration.session", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, data: { client: connectorClient(o.client) } });
+      } else {
+        const tool = (CONNECTOR_TOOLS as readonly unknown[]).includes(o.tool) ? String(o.tool) : "unknown";
+        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: o.outcome, error: o.error, data: { tool, outcome: o.outcome } });
+      }
+    }));
     if (reply.status >= 400) log.set({ reason: "bad-rpc" });
     log.end(reply.status);
     return json(reply.status, reply.body);
   } catch (e) {
-    log.set({ reason: "error", ...errorFields(e) });
+    log.fail(e);
     log.end(500);
+    markLogged(e);
     throw e;
+  } finally {
+    scheduleFlush();
   }
 }
 

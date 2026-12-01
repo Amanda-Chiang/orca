@@ -1,6 +1,7 @@
 import type { TopUpStart } from "@/lib/jobs/start";
 import { startFlagTopUpJob } from "@/lib/server/jobs/start";
 import { rateLimit } from "@/lib/server/rate-limit";
+import { logEvent } from "@/lib/server/log";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 export type FlagTopUpState = TopUpStart["state"] | "has-questions" | "rate-limited" | "error";
@@ -37,7 +38,7 @@ export async function topUpAfterFlag(db: OrcaSupabase, ownerId: string, courseId
     if (!(await rateLimit(db, ownerId, "topUp")).ok) return "rate-limited";
     return (await startFlagTopUpJob(db, ownerId, { courseId, objectiveIds: [...missing] })).state;
   } catch (e) {
-    console.error(`Couldn't start a top-up after a flag: ${e instanceof Error ? e.message : String(e)}`);
+    logEvent("error", "topup.fail", { source: "api", userId: ownerId, courseId, reason: "start-failed", error: e, data: { trigger: "flag", step: null } });
     return "error";
   }
 }

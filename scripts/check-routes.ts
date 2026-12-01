@@ -7,7 +7,7 @@
  * Covers the routes nothing else calls directly: Notes for Orca and course settings (with the
  * injection screen), course delete, material remove, pause/stop/check of runs, pasted text, dives
  * and their cancel, Find connections, the study timer (and its 4-hour cap), study time and the
- * study log, usage, Google sign-in (without reaching Google), and the admin gate. The Claude connector has its own suite (check-connector.ts).
+ * study log, usage, browser reports (and their rate limits), Google sign-in (without reaching Google), and the admin gate. The Claude connector has its own suite (check-connector.ts).
  *
  *   npm run check:routes                                      # local stack; starts next dev + fake model
  *   ORCA_URL=http://localhost:3100 npm run check:routes       # a server that's already running
@@ -75,6 +75,7 @@ async function signedOut() {
     ["GET", "/api/google/calendar/events?from=2026-11-01&to=2026-11-08"],
     ["POST", "/api/google/picker-token", {}],
     ["POST", "/api/materials/google-drive", { courseId: anyId, fileId: "1AbCdEfGhIjKlMnOp", type: "Lecture", assigned: null, due: null }],
+    ["POST", "/api/client-log", { event: "client.crash", route: "/", error: { name: "Error", message: "x", stack: null } }],
   ];
   for (const [method, path, payload] of routes) {
     const r = await api(path, { method, body: payload });
@@ -280,6 +281,21 @@ async function studyTime(A: Student, B: Student, courseA: string) {
   check("study time lists the sitting too", body<{ sittings: Array<{ minutes: number }> }>(withSittings).sittings.some((s) => s.minutes === 45), withSittings);
 }
 
+async function clientLog(A: Student, courseA: string) {
+  section("Browser reports (POST /api/client-log)");
+  const crash = { event: "client.crash", route: "/course/[slug]", error: { name: "TypeError", message: "x is undefined", stack: null }, data: {} };
+  const serverOnly = await post("/api/client-log", A, { event: "upload.fail", route: "/", data: {} });
+  check("an event only the server writes is a 400", serverOnly.status === 400, serverOnly);
+  const ok = await post("/api/client-log", A, crash);
+  check("a crash report is taken (204)", ok.status === 204, ok);
+  // 60 crash reports an hour: this one and 59 more fit, the 61st is cut off.
+  let last: Reply = ok;
+  for (let i = 0; i < 60; i++) last = await post("/api/client-log", A, crash);
+  check("the 61st crash report in an hour is a 429", last.status === 429, last);
+  const milestone = await post("/api/client-log", A, { event: "session.finish", route: "/session/[slug]", courseId: courseA, sessionId: randomUUID(), data: { mode: "quick", correct: 3, total: 5, seconds: 120 } });
+  check("a milestone still goes through (its own limit, 204)", milestone.status === 204, milestone);
+}
+
 async function usage(A: Student) {
   section("Usage (GET /api/usage)");
   const r = await get("/api/usage", A);
@@ -387,6 +403,7 @@ async function main() {
     await dives(A, B, modelUrl);
     await studyTime(A, B, courseA);
     await usage(A);
+    await clientLog(A, courseA);
     await deleteCourseChecks(A, B);
     await google(A, B, await createCourse(B, "Data Structures"));
     await admin(A);

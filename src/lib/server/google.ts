@@ -13,6 +13,7 @@
 import { type GoogleCalendarEvent, type RawGoogleEvent, fromGoogleEvent } from "@/lib/google/events";
 import { GOOGLE_SCOPES, type GoogleFeature, REVOKE_ENDPOINT, TOKEN_ENDPOINT, emailFromIdToken, grantedFeatures } from "@/lib/google/oauth";
 import { decryptToken, encryptToken } from "@/lib/server/canvas";
+import { logEvent } from "@/lib/server/log";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 export interface GoogleConfig {
@@ -45,6 +46,14 @@ export class GoogleError extends Error {
     this.status = status;
     this.reconnect = reconnect;
   }
+}
+
+/** A route's log `reason` for a GoogleError (a code, never Google's words). */
+export function googleErrorReason(e: GoogleError): string {
+  if (e.status === 503) return "not-configured";
+  if (e.status === 409 && e.reconnect) return "not-connected";
+  if (e.reconnect) return "auth-lost";
+  return "google-error";
 }
 
 const connections = (db: OrcaSupabase) => db.from("google_connections");
@@ -132,7 +141,11 @@ export async function accessToken(db: OrcaSupabase, ownerId: string, feature: Go
     await connections(db).update({ last_used_at: new Date().toISOString() }).eq("owner_id", ownerId);
     return { token: t.access_token, expiresIn: t.expires_in ?? 3600 };
   } catch (e) {
-    if (e instanceof GoogleError && e.reconnect) await connections(db).update({ broken_at: new Date().toISOString() }).eq("owner_id", ownerId);
+    if (e instanceof GoogleError && e.reconnect) {
+      // Google refused the stored refresh token (invalid_grant): the student has to connect again.
+      logEvent("warn", "integration.auth-lost", { source: "api", provider: "google", userId: ownerId, reason: "refresh-failed", error: e, data: { feature } });
+      await connections(db).update({ broken_at: new Date().toISOString() }).eq("owner_id", ownerId);
+    }
     throw e;
   }
 }
@@ -143,6 +156,7 @@ export async function disconnectGoogle(db: OrcaSupabase, ownerId: string): Promi
   if (error) throw new Error(`Couldn't read the Google connection: ${error.message}`);
   if (!data) return;
   if (!data.broken_at) {
+    // Best effort: Orca's copy of the token is deleted below either way, so a failed revoke leaves nothing usable.
     await fetch(REVOKE_ENDPOINT, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: decryptToken(data.refresh_token_enc) }), signal: AbortSignal.timeout(10_000) }).catch(() => null);
   }
   const { error: deleteError } = await connections(db).delete().eq("owner_id", ownerId);

@@ -166,9 +166,9 @@ export async function resumeNext(db: OrcaSupabase, ownerId: string): Promise<Dis
  * (`DEAD_RUN_MS`, judged by the server's clock) is marked failed, and their next queued or resumable
  * job starts after the response.
  */
-export async function checkRuns(db: OrcaSupabase, ownerId: string): Promise<Dispatch | null> {
+export async function checkRuns(db: OrcaSupabase, ownerId: string, log: Pick<core.StartDeps, "logSource" | "onDead"> = {}): Promise<Dispatch | null> {
   if (stagedPipeline()) await scheduleStages(db, ownerId);
-  return core.resumeNext(deps(db, "after-response"), ownerId);
+  return core.resumeNext({ ...deps(db, "after-response"), ...log }, ownerId);
 }
 
 /**

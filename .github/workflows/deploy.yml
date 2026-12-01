@@ -60,6 +60,10 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      - name: The commit being deployed
+        id: release
+        run: echo "sha=$(git rev-parse --short origin/main)" >> "$GITHUB_OUTPUT"
+
       - name: What main adds to production
         id: diff
         run: |
@@ -116,7 +120,9 @@ jobs:
           TRIGGER_PROJECT_REF: ${{ secrets.TRIGGER_PROJECT_REF }}
         run: |
           npm ci --no-audit --no-fund
+          printf 'export const RELEASE: string | null = "%s";\n' "${{ steps.release.outputs.sha }}" > src/lib/release.ts
           npx --yes trigger.dev@4.8.3 deploy --env prod
+          git checkout -- src/lib/release.ts
 
       - name: Merge main into backend-implementation and push
         if: steps.diff.outputs.nothing != 'true'
@@ -141,4 +147,5 @@ jobs:
             git checkout --detach origin/backend-implementation
           fi
           echo "Deploying $(git rev-parse --short HEAD) to production."
+          printf 'export const RELEASE: string | null = "%s";\n' "${{ steps.release.outputs.sha }}" > src/lib/release.ts
           npx --yes vercel@66.6.0 deploy --prod --yes --token "$VERCEL_TOKEN"

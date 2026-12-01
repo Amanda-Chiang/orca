@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { renderThumbnails } from "@/lib/material/render-page";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 import { BUCKET } from "./materials";
+import { logEvent } from "./log";
 
 export const THUMBNAILS = "thumbnails";
 
@@ -40,7 +41,7 @@ export async function makeThumbnails(db: OrcaSupabase, ownerId: string, material
       if (put.error) throw new Error(put.error.message);
     });
   } catch (e) {
-    console.error(`Couldn't make slide previews for material ${materialId}: ${e instanceof Error ? e.message : String(e)}`);
+    logEvent("error", "job.step-fail", { source: "job", userId: ownerId, ids: { materialId }, reason: "thumbnails", error: e, data: { job: "upload", phase: null, step: null, attempt: null } });
   }
 }
 

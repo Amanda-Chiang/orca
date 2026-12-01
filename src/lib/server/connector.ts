@@ -36,6 +36,7 @@ import type { AnswerEvent, ConfusionEvent, ObjectiveStatus } from "@/lib/mastery
 import { topUpAfterFlag } from "@/lib/server/flag-top-up";
 import { recordSecurityEvents } from "@/lib/server/security";
 import { checkBudget } from "@/lib/server/usage";
+import { logEvent } from "@/lib/server/log";
 import { RecordError, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
 import { objectiveFromRow, questionFromRow, relationFromRow, topicFromRow } from "@/lib/supabase/app-rows";
 import { courseObjectiveWeights, examScopeWeights } from "@/lib/course/weights";
@@ -129,6 +130,11 @@ export function scopeSummary(scope: ExamScope, topicIds: readonly string[], obje
   // The budget with its hours by day (a budget saved before per-day budgets gets its spread), so Claude sees the days.
   const map = examMap(scope);
   return { inScope, excluded, sources: scope.sources, ...(scope.worries ? { worries: scope.worries } : {}), ...(scope.rules ? { rules: scope.rules } : {}), ...(map ? { examMap: map } : {}), ...(scope.reservedMaterialId ? { reservedMaterialId: scope.reservedMaterialId } : {}), ...(scope.history?.length ? { history: scope.history.slice(-5) } : {}), ...(scope.budget ? { budget: examDate ? withPerDay(scope.budget, examDate) : scope.budget } : {}) };
+}
+
+/** Whole days from one YYYY-MM-DD to another (as the app's store counts them for its cram milestones). */
+function wholeDays(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
 export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Date = () => new Date()): ConnectorTools {
@@ -484,9 +490,10 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
 
     async removeExam(courseId, examId) {
       if (!(await owns(courseId))) return { error: "No such course." };
-      const { data, error } = await db.from("exams").delete().eq("owner_id", ownerId).eq("course_id", courseId).eq("id", examId).select("id");
+      const { data, error } = await db.from("exams").delete().eq("owner_id", ownerId).eq("course_id", courseId).eq("id", examId).select("id, cramming");
       if (error) throw new Error(`Couldn't remove the exam: ${error.message}`);
       if (!data.length) return { error: "No such exam in this course; use an id from course_state." };
+      logEvent("info", "exam.set", { source: "connector", provider: "connector", userId: ownerId, courseId, ids: { examId }, data: { via: "connector", cramming: data[0].cramming, removed: true } });
       return { removed: true };
     },
 
@@ -524,7 +531,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
         // In a cram Claude grades prose (Orca makes no model calls): the key is handed over, as when the grader can't run.
         if (await inCram(courseId)) return { needsSelfGrade: true, reason: "The course is in a cram, so Claude grades prose answers: grade against this key and call record_answer with the help you gave.", ...key };
         // Orca's own prose grader, on Orca's key: its rate limit, budgets and the grading-off rule apply.
-        const g = await gradeAnswer(db, ownerId, questionId, words);
+        const g = await gradeAnswer(db, ownerId, questionId, words, "connector");
         if (g.status !== 200 || "error" in g.body) return { needsSelfGrade: true, reason: "error" in g.body ? g.body.error : "Orca couldn't grade this answer.", ...key };
         outcome = g.body.outcome;
         feedback = g.body.feedback;
@@ -698,6 +705,13 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
         const { error: others } = await db.from("exams").update({ cramming: false }).eq("owner_id", ownerId).eq("course_id", courseId).neq("id", row.id).eq("cramming", true);
         if (others) throw new Error(`Couldn't stop the course's other cram: ${others.message}`);
       }
+      // The milestone (2026-11-30): entering or leaving a cram, else the exam set; as the app's store names them.
+      const logged = { source: "connector", provider: "connector", userId: ownerId, courseId, ids: { examId: row.id } } as const;
+      if (cramming && !kept.cramming) logEvent("info", "cram.enter", { ...logged, data: { via: "connector", days: wholeDays(today, date), hoursTotal: scope?.budget?.hours ?? null, materials: scope?.materialIds?.length ?? null } });
+      else if (!cramming && kept.cramming) {
+        const since = kept.scope?.budget?.since;
+        logEvent("info", "cram.stop", { ...logged, data: { via: "connector", daysIn: since ? wholeDays(dayOf(since), today) : null } });
+      } else logEvent("info", "exam.set", { ...logged, data: { via: "connector", cramming, removed: false } });
       const weekOut = new Date(at.getTime() + AGENDA_RULES.examWindowDays * 86_400_000).toISOString().slice(0, 10);
       return { id: row.id, title: row.title, date: row.date, topicIds: row.topic_ids, cramming: cramming && row.date >= today, scope, mode: examMode({ date: row.date, cramming: cramming && row.date >= today }, today, weekOut), ...(note ? { note } : {}) };
     },

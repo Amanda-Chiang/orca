@@ -532,6 +532,14 @@ faithful); or ask students to upload decks as PDFs (File → Save as PDF) when t
   the calendar. Showing them is open.
 - **Daily and the exam cadence ignore class days.** The exam review row has no day picker.
 
+## Admin logs (2026-11-30)
+
+- Full error messages and stacks can quote student data (decision 5); rows are kept forever
+  (decision 2). A student's erasure request would need a manual delete from `app_logs`.
+- Crashes on signed-out pages (sign-in, sign-up) aren't recorded.
+- **(browser)** milestones are reported by the student's own browser after its save; a tampered
+  client can misreport its own account's milestones (not anyone else's) or leave them out.
+
 ## Watch
 
 ### Loading all of a student's data at sign-in (revisit)

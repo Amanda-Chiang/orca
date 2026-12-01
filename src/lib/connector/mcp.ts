@@ -1395,11 +1395,18 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
   };
 }
 
+/** What the route logs about a message (2026-11-30): a client opening a session, a tool failing. */
+export type RpcObservation =
+  | { kind: "session"; client: unknown }
+  | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown };
+type Observe = (o: RpcObservation) => void;
+const ignore: Observe = () => {};
+
 /**
  * Answer one JSON-RPC message. `session` names the chat for evidence (`sessionId`): the route passes
  * a stable value per connection where it has one, else the day.
  */
-export async function handleRpc(raw: unknown, tools: ConnectorTools, session: string): Promise<RpcReply> {
+export async function handleRpc(raw: unknown, tools: ConnectorTools, session: string, observe: Observe = ignore): Promise<RpcReply> {
   if (!isObject(raw) || raw.jsonrpc !== "2.0" || typeof raw.method !== "string") {
     return failure(null, -32600, "Send one JSON-RPC 2.0 request.", 400);
   }
@@ -1409,6 +1416,7 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
 
   switch (req.method) {
     case "initialize": {
+      observe({ kind: "session", client: isObject(params.clientInfo) ? params.clientInfo.name : undefined });
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : PROTOCOL_VERSION;
       return result(req.id, {
         protocolVersion: KNOWN_VERSIONS.has(asked) ? asked : PROTOCOL_VERSION,
@@ -1427,14 +1435,18 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
       return result(req.id, { tools: TOOLS });
     case "tools/call":
       if (isNotification) return { status: 202, body: null };
-      return result(req.id, await callTool(params, tools, session));
+      {
+        const out = await callTool(params, tools, session, observe);
+        if (out.isError && !out.threw) observe({ kind: "tool-fail", tool: params.name, outcome: "refused" });
+        return result(req.id, { content: out.content, isError: out.isError });
+      }
     default:
       if (isNotification) return { status: 202, body: null };
       return failure(req.id, -32601, `Orca doesn't have "${req.method}".`);
   }
 }
 
-async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string) {
+async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string, observe: Observe): Promise<{ content: { type: string; text: string }[]; isError: boolean; threw?: boolean }> {
   const name = params.name;
   const args = isObject(params.arguments) ? params.arguments : {};
   try {
@@ -1732,6 +1744,7 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
     }
   } catch (e) {
     // A tool that threw is reported to Claude as the tool's failure, not a protocol error.
-    return toolText({ error: e instanceof Error ? e.message : "Orca couldn't do that." }, true);
+    observe({ kind: "tool-fail", tool: name, outcome: "threw", error: e });
+    return { ...toolText({ error: e instanceof Error ? e.message : "Orca couldn't do that." }, true), threw: true };
   }
 }
