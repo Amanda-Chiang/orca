@@ -19,19 +19,26 @@ const Body = z.object({ questionId: z.uuid(), response: z.string().min(1).max(AN
 const NOT_YOURS_TO_SEND = ["question", "rubric", "llm", "model", "apiKey", "provider"];
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "grade.answer", route: "/api/grade" }, async (student, db, log) => {
     let raw: unknown;
     try {
       raw = await request.json();
     } catch {
+      log.set({ reason: "invalid-json" });
       return reply(400, { error: "Send the question id and your answer as JSON." });
     }
     if (raw && typeof raw === "object" && NOT_YOURS_TO_SEND.some((k) => k in raw)) {
+      log.set({ reason: "not-yours" });
       return reply(400, { error: "The grader takes a question id and your answer only; the question, its rubric and the model come from Orca." });
     }
     const parsed = Body.safeParse(raw);
-    if (!parsed.success) return reply(400, { error: "Send { questionId, response }: a question id and an answer." });
-    const out = await gradeAnswer(db, student.id, parsed.data.questionId, parsed.data.response);
+    if (!parsed.success) {
+      log.set({ reason: "invalid" });
+      return reply(400, { error: "Send { questionId, response }: a question id and an answer." });
+    }
+    log.set({ questionId: parsed.data.questionId });
+    const out = await log.step("grade", () => gradeAnswer(db, student.id, parsed.data.questionId, parsed.data.response));
+    if (out.reason) log.set({ reason: out.reason });
     const retryAfter = "retryAfterSeconds" in out.body ? out.body.retryAfterSeconds : undefined;
     return retryAfter ? Response.json(out.body, { status: out.status, headers: { "cache-control": "no-store", "retry-after": String(retryAfter) } }) : reply(out.status, out.body);
   });

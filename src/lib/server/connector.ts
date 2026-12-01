@@ -531,7 +531,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
         // In a cram Claude grades prose (Orca makes no model calls): the key is handed over, as when the grader can't run.
         if (await inCram(courseId)) return { needsSelfGrade: true, reason: "The course is in a cram, so Claude grades prose answers: grade against this key and call record_answer with the help you gave.", ...key };
         // Orca's own prose grader, on Orca's key: its rate limit, budgets and the grading-off rule apply.
-        const g = await gradeAnswer(db, ownerId, questionId, words);
+        const g = await gradeAnswer(db, ownerId, questionId, words, "connector");
         if (g.status !== 200 || "error" in g.body) return { needsSelfGrade: true, reason: "error" in g.body ? g.body.error : "Orca couldn't grade this answer.", ...key };
         outcome = g.body.outcome;
         feedback = g.body.feedback;
