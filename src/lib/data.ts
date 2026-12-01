@@ -492,6 +492,13 @@ export interface QuizQuestion {
    * Absent on older questions and short answers; they show only the explanation.
    */
   optionNotes?: string[];
+  /**
+   * Up to three hints the student can open one at a time before answering (owner, 2026-12-01): the
+   * formula or rule to start from, then the next step, the last close to the answer without giving
+   * it. An answer given after any hint counts as helped (half credit). Absent on older questions; the
+   * quiz shows no Hint button then.
+   */
+  hints?: string[];
   /** Where in the course material this question is grounded. */
   anchor?: { locator: string; excerpt: string };
   /** A figure the student needs to see (cropped slide or redrawn diagram). */

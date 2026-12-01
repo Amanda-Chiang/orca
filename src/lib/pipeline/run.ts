@@ -22,7 +22,7 @@ import { QUESTIONS_PER_OBJECTIVE, promptKey } from "./questions.ts";
 import { mathProblem } from "../math-text.ts";
 import { courseObjectiveWeights } from "../course/weights.ts";
 import { WARM_UP_WRITES } from "../mastery/warmup.ts";
-import { DEEP_TEXT, type GeneratedQuestion, OPTION_NOTE, type MapOutput, type ObjectivesOutput, type StepInput, type StepName, type StepOutput } from "./schemas.ts";
+import { DEEP_TEXT, type GeneratedQuestion, HINT, MAX_HINTS, OPTION_NOTE, type MapOutput, type ObjectivesOutput, type StepInput, type StepName, type StepOutput } from "./schemas.ts";
 import { logLine } from "../server/log.ts";
 
 export type CallStep = <S extends StepName>(step: S, input: StepInput<S>) => Promise<StepOutput<S>>;
@@ -194,6 +194,30 @@ export function optionNotesProblem(q: Pick<GeneratedQuestion, "kind" | "options"
   if (missing >= 0) return `option notes: option ${missing + 1} (a wrong one) has no note`;
   return null;
 }
+
+/**
+ * A question's hints (owner, 2026-12-01), when it has them: at most MAX_HINTS, none blank, each at
+ * most HINT characters, their math renders. A problem costs the hints, not the question (it can
+ * still be answered without them). Null and an empty list are fine (no Hint button).
+ */
+export function hintsProblem(q: { hints?: string[] | null }): string | null {
+  if (!q.hints?.length) return null;
+  if (q.hints.length > MAX_HINTS) return `hints: ${q.hints.length}, at most ${MAX_HINTS}`;
+  for (const [i, h] of q.hints.entries()) {
+    if (!h.trim()) return `hints: hint ${i + 1} is blank`;
+    if (h.length > HINT) return `hints: hint ${i + 1} is over ${HINT} characters`;
+    const math = mathProblem(h);
+    if (math) return `hint ${i + 1} ${math}`;
+  }
+  return null;
+}
+
+/** The validators' field names for a question's hints. */
+export const hintFields = (q: { hints?: string[] | null }): Record<string, string> => Object.fromEntries((q.hints ?? []).map((h, i) => [`hint ${i + 1}`, h]));
+
+/** The stored hints, from the validated fields. */
+export const keptHints = (q: { hints?: string[] | null }, values: Record<string, string>): string[] | undefined =>
+  q.hints?.length ? q.hints.map((_, i) => values[`hint ${i + 1}`]) : undefined;
 
 /** The validators' field names for a choice question's notes on its wrong options. */
 export const optionNoteFields = (q: Pick<GeneratedQuestion, "kind" | "answer" | "optionNotes">): Record<string, string> =>
@@ -759,6 +783,11 @@ export async function writeQuestions(
               logLine("warn", "pipeline.option-notes-dropped", { courseId: input.material.courseId, materialId: input.material.id, objectiveId: g.objectiveId, deep: Boolean(input.deep), reason: "option-notes-invalid", problem: notesProblem });
               g = { ...g, optionNotes: null };
             }
+            const hintsBad = hintsProblem(g);
+            if (hintsBad) {
+              logLine("warn", "pipeline.hints-dropped", { courseId: input.material.courseId, materialId: input.material.id, objectiveId: g.objectiveId, deep: Boolean(input.deep), reason: "hints-invalid", problem: hintsBad });
+              g = { ...g, hints: null };
+            }
             // Decision 13: every string the model wrote is sanitised and refused for a URL the material
             // doesn't have, HTML, a link or instruction-like text; an anchor must name slides that exist.
             const texts = validateFields(
@@ -767,6 +796,7 @@ export async function writeQuestions(
                 explanation: g.explanation,
                 ...Object.fromEntries(g.options.map((o, i) => [`option ${i + 1}`, o])),
                 ...optionNoteFields(g),
+                ...hintFields(g),
                 ...Object.fromEntries((g.exact ?? []).map((e, i) => [`exact answer ${i + 1}`, e])),
                 ...Object.fromEntries((g.rubric?.requiredIdeas ?? []).map((e, i) => [`required idea ${i + 1}`, e])),
                 ...Object.fromEntries((g.rubric?.acceptableAlternatives ?? []).map((e, i) => [`alternative ${i + 1}`, e])),
@@ -801,6 +831,7 @@ export async function writeQuestions(
             const short = g.kind === "Short answer";
             const v = texts.values;
             const optionNotes = keptOptionNotes(g, v);
+            const hints = keptHints(g, v);
             kept.push({
               topicId,
               figureSlide: g.figureSlide,
@@ -826,6 +857,7 @@ export async function writeQuestions(
                     : undefined,
                 explanation: v.explanation,
                 ...(optionNotes ? { optionNotes } : {}),
+                ...(hints ? { hints } : {}),
                 // Questions for inferred objectives must not present themselves as course-specific.
                 anchor: inferred ? undefined : g.anchor ? { locator: g.anchor.locator, excerpt: v["anchor excerpt"] } : undefined,
               },

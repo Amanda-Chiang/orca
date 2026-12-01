@@ -9,6 +9,10 @@ import { z } from "zod";
 const SHORT = 240;
 /** A wrong option's note (optionNotes): one or two sentences. Also the limit the validators and the database hold it to. */
 export const OPTION_NOTE = 400;
+/** One of a question's hints (hints): a line. Also the validators' and the database's limit. */
+export const HINT = 240;
+/** At most this many hints per question, shown one at a time. */
+export const MAX_HINTS = 3;
 const TEXT = 1200;
 
 const Anchor = z.object({
@@ -119,6 +123,11 @@ export const GeneratedQuestion = z.object({
     .max(4)
     .nullable()
     .describe("MC/TF: one per option, same order: for a wrong option, to a student who picked it, the belief behind it and the fact that corrects it; empty string for the right option. Short answer: null"),
+  // No zod .max, as optionNotes: a long hint or a fourth would fail the whole reply's parse; hintsProblem drops only the hints.
+  hints: z
+    .array(z.string().describe(`One line, under ${HINT} characters.`))
+    .nullable()
+    .describe(`1 to ${MAX_HINTS} hints in order, shown one at a time before answering when the student asks: the first names the formula, definition or rule to start from; the next is the step after it; the last gets close without giving the answer. Never the answer itself. Null when the question is pure recall and any hint would be the answer`),
   anchor: Anchor.nullable().describe("Where in the material it comes from; null only for an inferred objective"),
   figureSlide: z.number().int().min(1).nullable().describe("Slide whose diagram or table the student must see; else null"),
 });

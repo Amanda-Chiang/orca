@@ -213,6 +213,12 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   (`add_questions`); validated like every generated string (`optionNoteFields` in `src/lib/pipeline/run.ts`). A
   malformed set costs only the notes in the pipeline (`pipeline.option-notes-dropped` log line; not the run's dropped
   list, which the upload card shows as "left out") and is refused with its reason from Claude. Older questions have none.
+- **Hints** (2026-12-01, owner): questions carry up to three `hints` (`questions.hints`, migration `20261201090000`),
+  written in the same call as the question (the formula or rule to start from, then the next step, the last close to the
+  answer). The quiz's Hint button (`QuestionHints`, `data-part="hint"`) opens them one at a time before answering, and
+  the answer after any of them is sent as `help: "hint"` (half credit under rules v4; no rules change). A bad set costs
+  only the hints in the pipeline (`hintsProblem`, `pipeline.hints-dropped`) and is refused from Claude (`add_questions`).
+  Older questions have none and show no button.
 - **Your progress and the study timer** (2026-11-22, branch `study-time`): `/progress` (nav item "Your progress", a link in
   the home stats popover) adds up every minute studied: finished sessions in Orca, Claude's connector stretches and
   logged sittings, and the study timer, counted once where they overlap in a course (`src/lib/course/study-time.ts`);

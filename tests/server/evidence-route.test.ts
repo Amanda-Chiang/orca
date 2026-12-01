@@ -63,6 +63,7 @@ test("POST /api/evidence refuses work and signal events, claude-graded answers a
       ["a kind of mistake off the list", { kind: "answer", id, courseId: course, questionId: question, outcome: "partial", grader: "rubric", source: "quiz", sessionId: "s", errorType: "laziness" }],
       ["an answer too long to have been graded", { kind: "answer", id, courseId: course, questionId: question, outcome: "incorrect", grader: "exact", source: "quiz", sessionId: "s", response: "x".repeat(10_001) }],
       ["an empty answer", { kind: "answer", id, courseId: course, questionId: question, outcome: "incorrect", grader: "exact", source: "quiz", sessionId: "s", response: "   " }],
+      ["help other than a hint", { kind: "answer", id, courseId: course, questionId: question, outcome: "correct", grader: "choice", source: "quiz", sessionId: "s", help: "none" }],
     ];
     for (const [what, body] of refused) {
       const r = await post(body);
@@ -103,6 +104,7 @@ test("POST /api/evidence accepts an answer with its words, a rubric answer with 
       ["a choice answer with the option picked", { ...base, outcome: "incorrect", grader: "choice", response: "1011" }],
       ["a self-marked answer with what was typed", { ...base, outcome: "correct", grader: "self", response: "the sign bit" }],
       ["a rubric answer with the grader's note", { ...base, outcome: "partial", grader: "rubric", response: "copy the top bit", errorType: "concept", graderNote: { feedback: "Close.", satisfied: ["copies the top bit"], misconception: null } }],
+      ["an answer given after a hint", { ...base, outcome: "correct", grader: "choice", help: "hint" }],
     ];
     // The request's log line (src/lib/server/log.ts) names the refusal and never carries what the student wrote.
     const lines: string[] = [];
