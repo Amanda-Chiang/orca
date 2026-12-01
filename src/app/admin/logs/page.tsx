@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { AdminPage, Section, Tiles } from "@/components/admin/AdminPage";
+import { LogFilters } from "@/components/admin/LogFilters";
 import { LogTable } from "@/components/admin/LogTable";
 import { UserSearch } from "@/components/admin/UserSearch";
 import { int } from "@/components/admin/format";
-import { filterHref, parseLogFilter } from "@/lib/admin/log-filter";
+import { filterHref, parseLogFilter, type LevelFilter, type Since } from "@/lib/admin/log-filter";
 import { requireAdmin } from "@/lib/server/admin";
 import { courseNames, logSummary, logs, users } from "@/lib/server/admin-queries";
 
@@ -11,6 +12,9 @@ import { courseNames, logSummary, logs, users } from "@/lib/server/admin-queries
 export const dynamic = "force-dynamic";
 
 const AREAS = ["upload", "job", "model", "auth", "course", "material", "run", "topup", "dive", "session", "cram", "exam", "grade", "evidence", "integration", "calendar-feed", "connector", "client", "admin", "server"];
+
+const LEVELS: Array<[LevelFilter, string]> = [["all", "All"], ["problems", "Warnings + errors"], ["errors", "Errors"]];
+const SINCES: Array<[Since, string]> = [["24h", "Last 24 h"], ["7d", "Last 7 d"], ["30d", "Last 30 d"], ["all", "All time"]];
 
 export default async function AdminLogsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
@@ -35,15 +39,20 @@ export default async function AdminLogsPage({ searchParams }: { searchParams: Pr
       </Section>
       <Section title="Log" aside={f.ignored.length ? `Ignored: ${f.ignored.join(", ")}` : undefined}>
         <div data-part="log-filters" className="flex flex-wrap items-center gap-[8px]">
-          {chip("All", filterHref(f, { level: "all" }), f.level === "all")}
-          {chip("Warnings + errors", filterHref(f, { level: "problems" }), f.level === "problems")}
-          {chip("Errors", filterHref(f, { level: "errors" }), f.level === "errors")}
+          <LogFilters
+            selects={[
+              { part: "log-filter-level", label: "Type", value: f.level, options: LEVELS.map(([value, label]) => ({ value, label })), hrefs: Object.fromEntries(LEVELS.map(([v]) => [v, filterHref(f, { level: v })])) },
+              { part: "log-filter-since", label: "Time", value: f.since, options: SINCES.map(([value, label]) => ({ value, label })), hrefs: Object.fromEntries(SINCES.map(([v]) => [v, filterHref(f, { since: v })])) },
+              {
+                part: "log-filter-area",
+                label: "Area",
+                value: f.area ?? "",
+                options: [{ value: "", label: "Any area" }, ...AREAS.map((a) => ({ value: a, label: a }))],
+                hrefs: { "": filterHref(f, { area: null }), ...Object.fromEntries(AREAS.map((a) => [a, filterHref(f, { area: a })])) },
+              },
+            ]}
+          />
           <UserSearch current={picked} base={filterHref(f, { user: null, userInvalid: false })} />
-          {(["24h", "7d", "30d", "all"] as const).map((s) => chip(s, filterHref(f, { since: s }), f.since === s))}
-        </div>
-        <div className="flex flex-wrap gap-[8px]">
-          {chip("Any area", filterHref(f, { area: null }), f.area === null)}
-          {AREAS.map((a) => chip(a, filterHref(f, { area: a }), f.area === a))}
           {f.provider && chip(`${f.provider} ×`, filterHref(f, { provider: null }), true)}
           {f.reason && chip(`${f.reason} ×`, filterHref(f, { reason: null }), true)}
         </div>

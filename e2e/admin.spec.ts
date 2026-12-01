@@ -96,6 +96,11 @@ test("the Logs tab lists seeded rows and filters by user", async ({ page, studen
   await page.goto("/admin/logs");
   await expect(page.locator('[data-part="log-row"][data-event="upload.fail"]')).toBeVisible();
   await expect(page.locator('[data-part="log-row"][data-event="evidence.record"]')).toBeVisible();
+  await page.locator('[data-part="log-filter-level"]').selectOption("errors");
+  await expect(page).toHaveURL(/level=errors/);
+  await expect(page.locator('[data-part="log-row"][data-event="evidence.record"]')).toHaveCount(0);
+  await page.locator('[data-part="log-row"][data-event="upload.fail"] button').click();
+  await expect(page.locator('[data-part="log-detail"]')).toContainText("timed out");
   await page.goto(`/admin/logs?user=${student.id}`);
   await expect(page.locator('[data-part="log-row"]')).toHaveCount(1);
   await page.goto("/admin/logs?user=nope");
