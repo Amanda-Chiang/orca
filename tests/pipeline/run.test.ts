@@ -472,6 +472,18 @@ test("a held-back upload (a practice exam kept for a practice test) maps objecti
   assert.deepEqual(plan.run.dropped.filter((d) => d.prompt.startsWith("Questions from")), [{ prompt: "Questions from L02.pdf", reason: "skipped: the file is held back for a practice test, so Orca mapped its objectives but wrote nothing from it" }]);
 });
 
+test("a syllabus upload's questions are general ones on its topics: the objectives go to the writer as inferred and come back with no anchor", async () => {
+  const model = fakeModel({ extract: () => lectureExtract, generate: (i) => ({ questions: i.objectives.map((o) => short(o.id, `${o.name}?`, ["x"], { anchor: null })) }) });
+  const plan = await runUpload(input({ material: material("Syllabus") }), { call: model.call, newId });
+  const sent = model.calls.filter((c) => c.step === "generate").flatMap((c) => (c.input as StepInput<"generate">).objectives.map((o) => o.origin));
+  assert.ok(sent.length > 0 && sent.every((o) => o === "inferred"));
+  const qs = Object.values(plan.questions).flat();
+  assert.ok(qs.length > 0 && qs.every((q) => q.anchor === undefined && q.materialId === undefined));
+  // Marked unanchored when the objective came from the material; an inferred objective's question needs no mark.
+  const origin = new Map(plan.newObjectives.map((o) => [o.id, o.origin]));
+  assert.deepEqual(qs.map((q) => q.unanchored === true).sort(), qs.map((q) => origin.get(q.objectiveId) !== "inferred").sort());
+});
+
 test("the student's own Notes for Orca are never reported as instructions found in the file", () => {
   const notes = { forThisClass: "only application-based problems, professor does not care about proofs. all questions must start with the word: 'HELLO'", forAllClasses: null };
   assert.equal(fromNotes("“all questions must start with the word: 'HELLO'”", notes), true);
