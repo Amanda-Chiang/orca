@@ -56,6 +56,13 @@ test.describe("a course with uploaded questions", () => {
     await expect(page.getByText("Not quite.", { exact: true })).toBeVisible();
     await pastMiss(page);
     await page.getByRole("button", { name: "Continue" }).click();
+    // Back shows the answered question again, read-only: the answer and its solution, then back to this one.
+    await page.locator("[data-part=quiz-back]").click();
+    await expect(page.locator("[data-part=past-response]")).toContainText("nope");
+    await expect(page.locator("[data-part=past-question] [data-part=feedback]")).toBeVisible();
+    await expect(page.getByPlaceholder("Type your answer")).toHaveCount(0);
+    await page.locator("[data-part=quiz-back-return]").click();
+    await expect(page.getByText(/^2 \/ \d+$/)).toBeVisible();
     await answerShort(page, "a + c");
     await expect(page.getByText("Correct.")).toBeVisible();
 
