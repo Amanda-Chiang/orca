@@ -57,6 +57,27 @@ test("a milestone is stored with its typed data; logLine stores warnings", () =>
   assert.equal(rows[2].provider, "canvas");
 });
 
+test("a route's milestone default is stored on success only once milestone() names it", () => {
+  takeBufferedLogs();
+  quiet(() => {
+    const bare = requestLog("upload.start", { studentId: U }, { source: "api", route: "/api/materials" });
+    bare.end(200);
+    const named = requestLog("upload.start", { studentId: U }, { source: "api", route: "/api/materials" });
+    named.milestone("upload.start", { kind: "pdf", via: "file", materialType: "Lecture", pages: 3, bytes: 10, heldBack: false, handwritten: false });
+    named.end(201);
+    const refused = requestLog("upload.start", { studentId: U }, { source: "api", route: "/api/materials" });
+    refused.set({ reason: "no-course" });
+    refused.end(404);
+    const renamed = requestLog("upload.start", { studentId: U }, { source: "api" });
+    renamed.milestone("upload.start", { kind: "pdf", via: "file", materialType: "Lecture", pages: 3, bytes: 10, heldBack: false, handwritten: false }, { materialId: "m1" });
+    renamed.event("relink.fail");
+    renamed.end(200);
+  });
+  const rows = takeBufferedLogs();
+  assert.deepEqual(rows.map((r) => [r.event, r.status]), [["upload.start", 201], ["upload.start", 404]]);
+  assert.equal(rows[0].metadata.data?.pages, 3);
+});
+
 test("a failing sink writes one persist-failed line, throws nothing and stores nothing", async () => {
   takeBufferedLogs();
   const errors: string[] = [];

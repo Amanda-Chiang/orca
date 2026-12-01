@@ -136,7 +136,7 @@ export interface RequestLog {
   step<T>(name: string, run: () => Promise<T>): Promise<T>;
   /** Name the line as this milestone, with its typed data (stored on a status below 400). */
   milestone<E extends EventName>(event: E, data: EventData[E], ids?: LogIds): void;
-  /** Rename the line (no data), e.g. once the body says which milestone it is. */
+  /** Rename the line (no data or ids), e.g. a refusal's event. A success is stored only through `milestone`. */
   event(name: EventName): void;
   provider(p: Provider): void;
   /** Record a thrown error: reason "error", its flat fields on stdout and its detail on the row. */
@@ -155,6 +155,7 @@ export function requestLog(event: string, fields: LogFields = {}, options: Reque
   let ids: LogIds | undefined;
   let provider = options.provider;
   let error: unknown;
+  let milestoned = false;
   let ended = false;
   return {
     set(more) {
@@ -172,10 +173,13 @@ export function requestLog(event: string, fields: LogFields = {}, options: Reque
       name = e;
       data = d as Record<string, unknown>;
       ids = i;
+      milestoned = true;
     },
     event(e) {
       name = e;
       data = undefined;
+      ids = undefined;
+      milestoned = false;
     },
     provider(p) {
       provider = p;
@@ -190,6 +194,9 @@ export function requestLog(event: string, fields: LogFields = {}, options: Reque
       const lvl = level ?? (status >= 500 ? "error" : status >= 400 ? "warn" : "info");
       const ms = Math.round(performance.now() - started);
       const at = write(lvl, name, { ...all, ...(provider ? { provider } : {}), status, ms, ...steps });
+      // A route's default event may be a milestone; a success is stored only once milestone() named it,
+      // so a 2xx path that never reached its milestone isn't stored as one with empty data.
+      if (lvl === "info" && !milestoned) return;
       keep({ at, level: lvl, event: name, source: options.source ?? "api", status, provider: provider ?? null, requestId: options.requestId ?? null, route: options.route ?? null, method: options.method ?? null, ms, steps, flat: all, ids, data, error, release: RELEASE });
     },
   };
