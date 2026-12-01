@@ -188,3 +188,45 @@ test("POST /api/google/picker-token: Google refusing the refresh token stores in
     for (const k of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_PICKER_API_KEY", "GOOGLE_PROJECT_NUMBER"]) delete process.env[k];
   }
 });
+
+/* ── Calendar feed ── */
+
+test("GET /api/calendar/feed/[token]: an unknown token is refused with bad-token, and the token stays out", async () => {
+  const token = "MARKERfeedTOKEN0123456789abcdefghij";
+  const lines = await withFakes((url) => (url.includes("/rest/v1/profiles") ? Response.json(null) : unexpected(url)), async () => {
+    const { GET } = await import("../../src/app/api/calendar/feed/[token]/route.ts");
+    const res = await GET(new Request(`http://orca.test/api/calendar/feed/${token}.ics`), { params: Promise.resolve({ token: `${token}.ics` }) });
+    assert.equal(res.status, 404);
+    const rows = takeBufferedLogs();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event, "calendar-feed.fetch");
+    assert.equal(rows[0].provider, "calendar-feed");
+    assert.equal(rows[0].reason, "bad-token");
+    assert.equal(rows[0].metadata.request?.route, "/api/calendar/feed/[token]");
+    assert.ok(!JSON.stringify(rows).includes(token));
+  });
+  assert.equal(lines.length, 1);
+  assert.ok(!lines[0].includes(token));
+});
+
+test("POST /api/calendar-feed: a new link over an existing one is integration.token-replaced, without either link", async () => {
+  const old = "MARKERoldFEEDtoken0123456789abcdef";
+  let minted = "";
+  const lines = await withFakes((url, init) => {
+    if (url.includes("/rest/v1/profiles") && (init?.method ?? "GET") === "GET") return Response.json({ calendar_feed_token: old });
+    if (url.includes("/rest/v1/profiles")) return new Response(null, { status: 204 });
+    return unexpected(url);
+  }, async () => {
+    const { POST } = await import("../../src/app/api/calendar-feed/route.ts");
+    const res = await POST(send("POST", "/api/calendar-feed"));
+    assert.equal(res.status, 201);
+    minted = ((await res.json()) as { url: string }).url.split("/").pop()!.replace(/\.ics$/, "");
+    const rows = takeBufferedLogs();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event, "integration.token-replaced");
+    assert.equal(rows[0].provider, "calendar-feed");
+    const all = JSON.stringify(rows);
+    assert.ok(!all.includes(old) && !all.includes(minted));
+  });
+  for (const line of lines) assert.ok(!line.includes(old) && !line.includes(minted));
+});
