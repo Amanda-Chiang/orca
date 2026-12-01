@@ -246,3 +246,19 @@ test("a held-back material is never written from: an objective taught only there
   assert.deepEqual(deep.skipped, [{ objectiveId: "a", reason }]);
   assert.deepEqual(deep.questions, {});
 });
+
+test("a syllabus is never written from: an objective named only there is skipped with that reason; a lecture that teaches it is used even when the syllabus names it more", async () => {
+  const syllabus: Material = { ...material("S"), type: "Syllabus" };
+  const named = objective("a", { materialId: "S", signals: [{ materialId: "S", materialType: "Syllabus", places: [{ locator: "page 1", excerpt: "LEC 10: CAPACITORS & INDUCTORS" }, { locator: "page 2", excerpt: "x" }] }] });
+  const only = base({ objectives: { a: named }, objectiveIds: ["a"], bank: {}, materials: [syllabus], materialPages: { S: [{ n: 1, text: "LEC 10" }, { n: 2, text: "x" }] } });
+  const reason = "it's only named in the syllabus, which lists topics but doesn't teach them; add the lecture or notes that teach it";
+  assert.deepEqual(topUpTargets(only).skipped, [{ objectiveId: "a", reason }]);
+  const call: CallStep = async () => { throw new Error("no call expected"); };
+  const deep = await runDeepReview({ ...only, count: 2 }, { call, newId: () => "d1" });
+  assert.deepEqual(deep.skipped, [{ objectiveId: "a", reason }]);
+  // Also taught in a lecture (one place against the syllabus's two): written from the lecture.
+  const taught = objective("a", { materialId: "S", signals: [...named.signals, { materialId: "L1", materialType: "Lecture", places: [{ locator: "slide 2", excerpt: "x" }] }] });
+  const both = topUpTargets({ ...only, objectives: { a: taught }, materials: [syllabus, material("L1")], materialPages: { ...only.materialPages, L1: [{ n: 2, text: "Capacitors store charge." }] } });
+  assert.deepEqual(both.skipped, []);
+  assert.deepEqual([...both.byMaterial.keys()], ["L1"]);
+});

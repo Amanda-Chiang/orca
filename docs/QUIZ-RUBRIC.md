@@ -81,6 +81,10 @@ from these rules (`src/lib/pipeline/prompts.ts`). No model checks generated ques
    the course covered it ("In lecture…", "As the slides show…").
 7. **Don't paraphrase the slide's sentence as the prompt.** Apply the idea instead, so reading the
    slide isn't enough; understanding it is.
+   Never test the course's paperwork either (2026-12-01): no question about which lecture, week or
+   chapter covers something, what a syllabus or schedule lists, or a reading plan, and never tell
+   the student to set aside the subject's standard equations. A syllabus is never a question source
+   (`writesQuestions` in `src/lib/pipeline/questions.ts`): it maps topics; lectures and notes teach them.
 
 ## Form
 

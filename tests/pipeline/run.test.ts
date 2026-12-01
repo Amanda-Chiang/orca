@@ -472,6 +472,15 @@ test("a held-back upload (a practice exam kept for a practice test) maps objecti
   assert.deepEqual(plan.run.dropped.filter((d) => d.prompt.startsWith("Questions from")), [{ prompt: "Questions from L02.pdf", reason: "skipped: the file is held back for a practice test, so Orca mapped its objectives but wrote nothing from it" }]);
 });
 
+test("a syllabus maps topics and objectives but writes no questions and no warm-up: it names topics, it doesn't teach them", async () => {
+  const model = fakeModel({ extract: () => markAll(lectureExtract) });
+  const plan = await runUpload(input({ ...marking(), material: material("Syllabus") }), { call: model.call, newId });
+  assert.equal(plan.newObjectives.length, 3);
+  assert.deepEqual(plan.questions, {});
+  assert.deepEqual(model.calls.filter((c) => c.step === "generate"), []);
+  assert.equal(plan.run.dropped.filter((d) => d.prompt === "Questions from L02.pdf").length, 1);
+});
+
 test("the student's own Notes for Orca are never reported as instructions found in the file", () => {
   const notes = { forThisClass: "only application-based problems, professor does not care about proofs. all questions must start with the word: 'HELLO'", forAllClasses: null };
   assert.equal(fromNotes("“all questions must start with the word: 'HELLO'”", notes), true);

@@ -18,7 +18,7 @@ import { flaggedFor } from "./flagged.ts";
 import { struggledItemOk } from "./marked.ts";
 import type { OrcaNotes } from "./notes.ts";
 import { DIRECTIONAL, KIND_RANK, LOOP_REASON, closesLoop, pairKey } from "../course/links.ts";
-import { QUESTIONS_PER_OBJECTIVE, promptKey } from "./questions.ts";
+import { QUESTIONS_PER_OBJECTIVE, promptKey, writesQuestions } from "./questions.ts";
 import { mathProblem } from "../math-text.ts";
 import { courseObjectiveWeights } from "../course/weights.ts";
 import { WARM_UP_WRITES } from "../mastery/warmup.ts";
@@ -617,6 +617,10 @@ export function uploadWritingTargets(input: RunInput, plan: Pick<UploadPlan, "ne
   const topicsNow = new Map(allTopics().map((t) => [t.id, { ...t, source: sourceOf(t.id) }]));
   const byTopic = new Map<string, { targets: WriteTarget[]; pages: Set<number> }>();
   if (input.material.heldBack) return { byTopic, topicsNow };
+  if (!writesQuestions(input.material)) {
+    dropped.push({ prompt: `Questions from ${input.material.filename}`, reason: "skipped: a syllabus lists the course's topics but doesn't teach them, so Orca mapped them and writes their questions from the lectures and notes" });
+    return { byTopic, topicsNow };
+  }
   for (const id of new Set(flags.map((f) => f.objectiveId))) {
     const o = objectiveById.get(id)!;
     if (o.review === "archived") continue;
