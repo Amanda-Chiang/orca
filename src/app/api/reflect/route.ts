@@ -19,17 +19,31 @@ export const maxDuration = 120;
 const Body = z.object({ materialId: z.uuid(), note: z.string().trim().min(1).max(2000) });
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "reflect.record", route: "/api/reflect" }, async (student, db, log) => {
     const parsed = Body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Send the material and a note of at most 2,000 characters." });
+    if (!parsed.success) {
+      log.set({ reason: "invalid", fields: [...new Set(parsed.error.issues.map((i) => String(i.path[0] ?? "body")))] });
+      return reply(400, { error: "Send the material and a note of at most 2,000 characters." });
+    }
+    log.set({ materialId: parsed.data.materialId });
     const call = stepCaller({ ownerId: student.id, kind: "reflect" });
-    if (!call) return reply(503, { error: "No AI is connected, so Orca can't match your reflection." });
+    if (!call) {
+      log.set({ reason: "no-model" });
+      return reply(503, { error: "No AI is connected, so Orca can't match your reflection." });
+    }
     // Decision 10: at most LIMITS.rate.reflect matches an hour per student.
     const rate = await rateLimit(db, student.id, "reflect");
-    if (!rate.ok) return tooManyRequests(rate);
+    if (!rate.ok) {
+      log.set({ reason: "rate-limited" });
+      return tooManyRequests(rate);
+    }
     const { data: material, error } = await db.from("materials").select("id, course_id, filename, type").eq("owner_id", student.id).eq("id", parsed.data.materialId).maybeSingle();
     if (error) throw new Error(`Couldn't read the material: ${error.message}`);
-    if (!material) return reply(404, { error: "No such material." });
+    if (!material) {
+      log.set({ reason: "no-material" });
+      return reply(404, { error: "No such material." });
+    }
+    log.set({ courseId: material.course_id });
     const [course, objectives, topics] = await Promise.all([
       db.from("courses").select("name, short").eq("owner_id", student.id).eq("id", material.course_id).is("deleted_at", null).single(),
       db.from("objectives").select("id, name, description, topic_id, review, merged_into").eq("owner_id", student.id).eq("course_id", material.course_id),
@@ -55,7 +69,10 @@ export async function POST(request: Request) {
       // The model's reasoning is shown to the student: sanitised like every generated string (decision 13).
       return reply(200, { matches: out.matches.filter((m) => ids.has(m.objectiveId)).map((m) => ({ ...m, reasoning: sanitize(m.reasoning, 240).text })) });
     } catch (e) {
-      if (e instanceof StepError) return reply(e.status >= 500 ? 502 : e.status, { error: e.message });
+      if (e instanceof StepError) {
+        log.set({ reason: "model-error" });
+        return reply(e.status >= 500 ? 502 : e.status, { error: e.message });
+      }
       throw e;
     }
   });
