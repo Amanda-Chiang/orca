@@ -511,7 +511,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
    * and the state is read again from the database, so the screen matches what was saved.
    */
   const save = useCallback(
-    (run: () => Promise<void>, opts: { onFail?: () => void; op?: string; milestone?: () => ClientReport | null } = {}) => {
+    (run: () => Promise<void>, opts: { onFail?: () => void; op: string; milestone?: () => ClientReport | null }) => {
       if (resyncing.current) {
         // The screen is about to be replaced by what the database holds; a change made now would be
         // lost with no trace, so it's refused with its own message instead (its optimistic update goes
@@ -529,7 +529,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
             await run();
           } catch (e) {
             // Reported outside the queue (a keepalive fetch), so it never holds <html data-saving>.
-            reportClient({ event: "client.save-fail", route: pagePattern(window.location.pathname), error: errorOf(e), data: { operation: opts.op ?? "unnamed", status: e instanceof HttpError ? e.status : null, failedRequestId: e instanceof HttpError ? e.requestId : null } });
+            reportClient({ event: "client.save-fail", route: pagePattern(window.location.pathname), error: errorOf(e), data: { operation: opts.op, status: e instanceof HttpError ? e.status : null, failedRequestId: e instanceof HttpError ? e.requestId : null } });
             opts.onFail?.();
             epoch.current += 1;
             setSaveError(`Couldn't save: ${message(e)}${inFlight.current > 1 ? " (changes made after it weren't saved either)" : ""}`);

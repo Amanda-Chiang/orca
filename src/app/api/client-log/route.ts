@@ -11,7 +11,12 @@ import { forStudent, reply } from "@/lib/server/student";
 export const runtime = "nodejs";
 
 const uuid = z.uuid();
-const route = z.string().min(1);
+/** A route pattern, checked here so no client can store a concrete URL: starts with "/", no query, no uuid segment. */
+const route = z
+  .string()
+  .regex(/^\//, "a route starts with /")
+  .refine((r) => !r.includes("?"), "a route has no query")
+  .refine((r) => !/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/i.test(r), "a route has no id in it");
 const error = z.object({ name: z.string(), message: z.string(), stack: z.string().nullable().default(null) });
 const nullableInt = z.number().int().nullable();
 const Body = z.discriminatedUnion("event", [
@@ -47,24 +52,35 @@ export async function POST(request: Request) {
       return tooManyRequests(verdict);
     }
     const common = { source: "browser" as const, userId: student.id, route: b.route, method: "POST", requestId: request.headers.get("x-request-id") };
+    const errorOf = (x: { name: string; message: string; stack: string | null }) => Object.assign(new Error(x.message), { name: x.name, stack: x.stack ?? undefined });
     switch (b.event) {
       case "client.crash":
-      case "client.save-fail":
-      case "client.load-fail": {
-        const e = Object.assign(new Error(b.error.message), { name: b.error.name, stack: b.error.stack ?? undefined });
-        logEvent("error", b.event, { ...common, reason: b.event.slice("client.".length), error: e, data: b.data as never });
+        logEvent("error", b.event, { ...common, reason: "crash", error: errorOf(b.error), data: b.data });
         break;
-      }
+      case "client.save-fail":
+        logEvent("error", b.event, { ...common, reason: "save-fail", error: errorOf(b.error), data: b.data });
+        break;
+      case "client.load-fail":
+        logEvent("error", b.event, { ...common, reason: "load-fail", error: errorOf(b.error), data: b.data });
+        break;
       case "session.finish":
         logEvent("info", b.event, { ...common, courseId: b.courseId, ids: { sessionId: b.sessionId }, data: b.data });
         break;
       case "exam.set":
-      case "cram.enter":
-      case "cram.stop":
-        logEvent("info", b.event, { ...common, courseId: b.courseId, ids: { examId: b.examId }, data: b.data as never });
+        logEvent("info", b.event, { ...common, courseId: b.courseId, ids: { examId: b.examId }, data: b.data });
         break;
-      default:
-        logEvent("info", b.event, { ...common, courseId: b.courseId, data: b.data as never });
+      case "cram.enter":
+        logEvent("info", b.event, { ...common, courseId: b.courseId, ids: { examId: b.examId }, data: b.data });
+        break;
+      case "cram.stop":
+        logEvent("info", b.event, { ...common, courseId: b.courseId, ids: { examId: b.examId }, data: b.data });
+        break;
+      case "course.create":
+        logEvent("info", b.event, { ...common, courseId: b.courseId, data: b.data });
+        break;
+      case "course.settings":
+        logEvent("info", b.event, { ...common, courseId: b.courseId, data: b.data });
+        break;
     }
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });

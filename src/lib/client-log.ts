@@ -9,18 +9,8 @@ export function errorOf(e: unknown): { name: string; message: string; stack: str
   return { name: e === null ? "null" : typeof e, message: String(e), stack: null };
 }
 
-/** The page's route pattern: the path with each dynamic param's value replaced by its [name]. */
-export function routeOf(pathname: string, params: Record<string, string | string[] | undefined>): string {
-  let out = pathname;
-  for (const [name, value] of Object.entries(params)) {
-    for (const v of Array.isArray(value) ? value : value ? [value] : []) out = out.replace(`/${v}`, `/[${name}]`);
-  }
-  return out;
-}
-
 /**
- * The route pattern of a page path, for reports made outside a page component (the store, the root
- * error page): each dynamic segment of the app's pages, and any uuid, becomes its [name], so a course's
+ * The route pattern of a page path, for every report the browser makes (the store, the error pages): each dynamic segment of the app's pages, and any uuid, becomes its [name], so a course's
  * slug (made from its name) is never logged.
  */
 export function pagePattern(pathname: string): string {

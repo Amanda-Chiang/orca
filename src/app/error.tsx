@@ -1,16 +1,15 @@
 "use client";
 
-import { useParams, usePathname } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { errorOf, reportClient, routeOf } from "@/lib/client-log";
+import { errorOf, pagePattern, reportClient } from "@/lib/client-log";
 
 /** A page that crashed (2026-11-30): reported to the app's log, with a way to try again. */
 export default function ErrorPage({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   const pathname = usePathname();
-  const params = useParams();
   useEffect(() => {
-    reportClient({ event: "client.crash", route: routeOf(pathname, params as Record<string, string | string[]>), error: errorOf(error), data: error.digest ? { digest: error.digest } : {} });
-  }, [error, pathname, params]);
+    reportClient({ event: "client.crash", route: pagePattern(pathname), error: errorOf(error), data: error.digest ? { digest: error.digest } : {} });
+  }, [error, pathname]);
   return (
     <div data-part="crash" className="flex min-h-screen-below-bar flex-col items-center justify-center gap-[12px] bg-parchment text-prussian">
       <h1 className="text-[28px] font-semibold">Something went wrong on this page.</h1>
