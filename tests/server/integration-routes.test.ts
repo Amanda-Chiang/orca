@@ -134,3 +134,57 @@ test("GET /api/notion/pages: Notion answering 401 stores integration.auth-lost",
     assert.equal(rows.find((r) => r.event === "integration.list")?.reason, "auth-lost");
   });
 });
+
+/* ── Google ── */
+
+test("GET /api/google/callback: a state that doesn't match stores integration.connect-failed, invalid-token, without the code or state", async () => {
+  const { writeOAuthCookie } = await import("../../src/lib/google/oauth.ts");
+  const code = "MARKERgoogleCODE123";
+  const state = "MARKERgoogleSTATE456";
+  const cookie = writeOAuthCookie({ state: "the-real-state", verifier: "v", feature: "drive", next: "/settings", owner: student });
+  const lines = await withFakes(unexpected, async () => {
+    const { GET } = await import("../../src/app/api/google/callback/route.ts");
+    const req = new Request(`http://orca.test/api/google/callback?code=${code}&state=${state}`, { headers: { authorization: "Bearer t", cookie: `orca_google_oauth=${cookie}` } });
+    const res = await GET(req);
+    assert.equal(res.status, 303);
+    const rows = takeBufferedLogs();
+    assert.equal(rows.length, 1, "the 303 request line isn't stored; the warning is");
+    assert.equal(rows[0].event, "integration.connect-failed");
+    assert.equal(rows[0].level, "warn");
+    assert.equal(rows[0].provider, "google");
+    assert.equal(rows[0].reason, "invalid-token");
+    assert.equal(rows[0].metadata.request?.route, "/api/google/callback");
+    assert.deepEqual(rows[0].metadata.data, { feature: "drive" });
+    const all = JSON.stringify(rows);
+    assert.ok(!all.includes(code) && !all.includes(state));
+  });
+  for (const line of lines) assert.ok(!line.includes(code) && !line.includes(state));
+});
+
+test("POST /api/google/picker-token: Google refusing the refresh token stores integration.auth-lost, refresh-failed", async () => {
+  const { encryptToken } = await import("../../src/lib/server/canvas.ts");
+  process.env.GOOGLE_CLIENT_ID = "client";
+  process.env.GOOGLE_CLIENT_SECRET = "secret";
+  process.env.GOOGLE_PICKER_API_KEY = "key";
+  process.env.GOOGLE_PROJECT_NUMBER = "1";
+  try {
+    await withFakes((url) => {
+      if (url.includes("/rest/v1/google_connections")) return url.includes("select=") ? Response.json({ refresh_token_enc: encryptToken("refresh"), scopes: ["https://www.googleapis.com/auth/drive.file"], broken_at: null }) : new Response(null, { status: 204 });
+      if (url === "https://oauth2.googleapis.com/token") return Response.json({ error: "invalid_grant" }, { status: 400 });
+      return unexpected(url);
+    }, async () => {
+      const { POST } = await import("../../src/app/api/google/picker-token/route.ts");
+      const res = await POST(send("POST", "/api/google/picker-token"));
+      assert.equal(res.status, 400);
+      const rows = takeBufferedLogs();
+      const lost = rows.find((r) => r.event === "integration.auth-lost");
+      assert.equal(lost?.provider, "google");
+      assert.equal(lost?.reason, "refresh-failed");
+      assert.equal(lost?.user_id, student);
+      assert.deepEqual(lost?.metadata.data, { feature: "drive" });
+      assert.equal(rows.find((r) => r.event === "integration.list")?.reason, "auth-lost");
+    });
+  } finally {
+    for (const k of ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_PICKER_API_KEY", "GOOGLE_PROJECT_NUMBER"]) delete process.env[k];
+  }
+});

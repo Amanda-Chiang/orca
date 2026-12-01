@@ -14,8 +14,11 @@ export async function GET(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  return forStudent(request, async (student, db) => {
-    await disconnectGoogle(db, student.id);
+  return forStudent(request, { event: "integration.disconnect", route: "/api/google" }, async (student, db, log) => {
+    log.provider("google");
+    await log.step("revoke", () => disconnectGoogle(db, student.id));
+    // Disconnecting drops Calendar and Drive together: feature null means both.
+    log.milestone("integration.disconnect", { feature: null });
     return reply(200, { disconnected: true });
   });
 }

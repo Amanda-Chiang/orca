@@ -15,16 +15,28 @@ export const runtime = "nodejs";
 const COOKIE = "orca_google_oauth";
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => {
+  // Every answer is a 303, so this line is stdout only (connect-start isn't stored); the callback's line is the one kept.
+  return forStudent(request, { event: "integration.connect-start", route: "/api/google/connect" }, async (student, db, log) => {
+    log.provider("google");
     const url = new URL(request.url);
     const next = safeNext(url.searchParams.get("next"));
     const back = (outcome: string) => NextResponse.redirect(new URL(withOutcome(next, outcome), url.origin), 303);
     const feature = url.searchParams.get("feature");
-    if (!isFeature(feature)) return back("error");
+    if (!isFeature(feature)) {
+      log.set({ reason: "invalid" });
+      return back("error");
+    }
+    log.set({ feature });
     const config = googleConfig();
-    if (!config) return back("unconfigured");
-    const rate = await rateLimit(db, student.id, "googleConnect");
-    if (!rate.ok) return back("busy");
+    if (!config) {
+      log.set({ reason: "not-configured" });
+      return back("unconfigured");
+    }
+    const rate = await log.step("rate", () => rateLimit(db, student.id, "googleConnect"));
+    if (!rate.ok) {
+      log.set({ reason: "rate-limited" });
+      return back("busy");
+    }
     const state = randomBytes(24).toString("base64url");
     const verifier = randomBytes(48).toString("base64url");
     const challenge = createHash("sha256").update(verifier).digest("base64url");
