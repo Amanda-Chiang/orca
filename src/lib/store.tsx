@@ -862,6 +862,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
             ...(e.response ? { response: e.response } : {}),
             ...(e.grader === "rubric" && e.graderNote ? { graderNote: e.graderNote } : {}),
             ...(e.grader === "rubric" && e.errorType ? { errorType: e.errorType } : {}),
+            ...(e.help === "hint" ? { help: "hint" as const } : {}),
           }),
         { onFail: () => failedSessions.current.add(e.sessionId), op: "recordEvidence" },
       );

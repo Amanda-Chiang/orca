@@ -511,6 +511,8 @@ export interface AddQuestion {
   explanation: string;
   /** A choice question: one note per option, same order, "" for the right one; for a wrong one, the belief behind it and what corrects it. */
   optionNotes?: string[];
+  /** Up to 3 hints the student opens one at a time before answering: the formula or rule to start from first, the last close to the answer. */
+  hints?: string[];
   /** Where in the material it comes from; materialId (a live material) becomes the question's. */
   anchor?: { locator: string; excerpt: string; materialId?: string };
 }
@@ -646,6 +648,7 @@ const QUESTION_KINDS = ["Multiple choice", "True or false", "Short answer"] as c
 const SHORT_CHARS = 240;
 /** A wrong option's note (OPTION_NOTE in src/lib/pipeline/schemas.ts). */
 const OPTION_NOTE_CHARS = 400;
+const HINT_CHARS = 240;
 const TEXT_CHARS = 1200;
 /** A problem as the student saw it (evidence_events.problem). */
 const PROBLEM_CHARS = 4000;
@@ -1043,6 +1046,7 @@ export const TOOLS = [
               },
               explanation: { type: "string", maxLength: TEXT_CHARS },
               optionNotes: { type: "array", items: { type: "string", maxLength: OPTION_NOTE_CHARS }, maxItems: 4, description: "Choice questions: one note per option, in the same order: \"\" for the right one; for each wrong one, to a student who picked it, the belief behind it and the fact that corrects it. Omit for short answer." },
+              hints: { type: "array", items: { type: "string", maxLength: HINT_CHARS }, maxItems: 3, description: "Optional, 1 to 3 hints in order, shown one at a time when the student asks before answering: the first names the formula or rule to start from, the next the step after it, the last gets close without giving the answer. Math in \\( \\). An answer after a hint counts for half credit." },
               anchor: {
                 type: "object",
                 description: "Where in the material it comes from (from material_for).",
@@ -1356,6 +1360,7 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
   if (raw.answer !== undefined && (typeof raw.answer !== "number" || !Number.isInteger(raw.answer) || raw.answer < 0 || raw.answer > 3)) return { error: `${at}.answer is the index of the right option, 0 to 3.` };
   if (raw.exact !== undefined && !isStringList(raw.exact, 12, 120, 12)) return { error: `${at}.exact is up to 12 accepted spellings of at most 120 characters.` };
   if (raw.optionNotes !== undefined && !isStringList(raw.optionNotes, 4, OPTION_NOTE_CHARS, 4)) return { error: `${at}.optionNotes is one note per option (up to 4), each at most ${OPTION_NOTE_CHARS} characters.` };
+  if (raw.hints !== undefined && !isStringList(raw.hints, 3, HINT_CHARS, 3)) return { error: `${at}.hints is up to 3 hints, each at most ${HINT_CHARS} characters.` };
   let rubric: Rubric | undefined;
   if (raw.rubric !== undefined) {
     const r = raw.rubric;
@@ -1390,6 +1395,7 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
       ...(rubric !== undefined ? { rubric } : {}),
       explanation: raw.explanation,
       ...(raw.optionNotes !== undefined ? { optionNotes: raw.optionNotes } : {}),
+      ...(raw.hints !== undefined ? { hints: raw.hints } : {}),
       ...(anchor !== undefined ? { anchor } : {}),
     },
   };

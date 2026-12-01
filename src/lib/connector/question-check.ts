@@ -16,7 +16,7 @@
 import type { AddQuestion } from "./mcp.ts";
 import type { QuizQuestion } from "../data.ts";
 import { locatorPages } from "../course/study.ts";
-import { keptOptionNotes, optionNoteFields, optionNotesProblem, structuralProblem } from "../pipeline/run.ts";
+import { hintFields, hintsProblem, keptHints, keptOptionNotes, optionNoteFields, optionNotesProblem, structuralProblem } from "../pipeline/run.ts";
 import { GeneratedQuestion } from "../pipeline/schemas.ts";
 import { mathProblem } from "../math-text.ts";
 import { validateFields } from "../untrusted/validate.ts";
@@ -28,7 +28,7 @@ export interface AnchorFacts {
 }
 
 /** A question as it will be stored: everything but its id, topic and the material's id. */
-export type CheckedQuestion = Pick<QuizQuestion, "kind" | "prompt" | "options" | "answer" | "exact" | "rubric" | "explanation" | "optionNotes" | "anchor" | "objectiveId" | "source">;
+export type CheckedQuestion = Pick<QuizQuestion, "kind" | "prompt" | "options" | "answer" | "exact" | "rubric" | "explanation" | "optionNotes" | "hints" | "anchor" | "objectiveId" | "source">;
 
 /** The shape check: GeneratedQuestion without the fields Claude doesn't give. */
 const Shape = GeneratedQuestion.omit({ tier: true, figureSlide: true });
@@ -53,6 +53,7 @@ export function checkQuestion(q: AddQuestion, facts: AnchorFacts | null, unancho
     rubric: q.rubric ?? null,
     explanation: q.explanation,
     optionNotes: short ? null : (q.optionNotes ?? null),
+    hints: q.hints ?? null,
     anchor: q.anchor ? { locator: q.anchor.locator, excerpt: q.anchor.excerpt } : null,
   });
   if (!shaped.success) {
@@ -67,6 +68,8 @@ export function checkQuestion(q: AddQuestion, facts: AnchorFacts | null, unancho
   // Claude's notes are refused with the reason (it can resend them; the pipeline instead keeps the question without them). An empty list is none.
   const notes = optionNotesProblem(g);
   if (notes) return { ok: false, reason: notes };
+  const hintsBad = hintsProblem(g);
+  if (hintsBad) return { ok: false, reason: hintsBad };
 
   const texts = validateFields(
     {
@@ -74,6 +77,7 @@ export function checkQuestion(q: AddQuestion, facts: AnchorFacts | null, unancho
       explanation: g.explanation,
       ...Object.fromEntries(g.options.map((o, i) => [`option ${i + 1}`, o])),
       ...optionNoteFields(g),
+      ...hintFields(g),
       ...Object.fromEntries((g.exact ?? []).map((e, i) => [`exact answer ${i + 1}`, e])),
       ...Object.fromEntries((g.rubric?.requiredIdeas ?? []).map((e, i) => [`required idea ${i + 1}`, e])),
       ...Object.fromEntries((g.rubric?.acceptableAlternatives ?? []).map((e, i) => [`alternative ${i + 1}`, e])),
@@ -95,6 +99,7 @@ export function checkQuestion(q: AddQuestion, facts: AnchorFacts | null, unancho
   }
   const v = texts.values;
   const optionNotes = keptOptionNotes(g, v);
+  const hints = keptHints(g, v);
   return {
     ok: true,
     question: {
@@ -115,6 +120,7 @@ export function checkQuestion(q: AddQuestion, facts: AnchorFacts | null, unancho
         : {}),
       explanation: v.explanation,
       ...(optionNotes ? { optionNotes } : {}),
+      ...(hints ? { hints } : {}),
       // An unanchored question (inferred objective, or none of the material teaches it) must not present itself as course-specific.
       ...(g.anchor && !unanchored ? { anchor: { locator: g.anchor.locator, excerpt: v["anchor excerpt"] } } : {}),
       source: "claude",

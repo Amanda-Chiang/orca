@@ -120,6 +120,7 @@ function answer(step: string, prompt: string): unknown {
             rubric: null,
             explanation: "The fake API's answer.",
             optionNotes: null,
+            hints: null,
             anchor: o.inferred ? null : { locator: "slide 2", excerpt: "x + xy = x" },
             figureSlide: null,
           });

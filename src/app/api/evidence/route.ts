@@ -15,7 +15,8 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
  * step (the only way evidence is written; plan decision 3).
  *
  * An answer: { kind: "answer", id, courseId, questionId, outcome, grader, source, sessionId,
- * response?, graderNote?, errorType? } (the last two for rubric-graded answers only). The
+ * response?, graderNote?, errorType?, help? } (graderNote and errorType for rubric-graded answers
+ * only; help "hint" when the student opened the question's hints first, which halves the credit). The
  * browser grades choice and exact answers and sends the outcome (decision 13: an edited request can
  * only inflate the student's own record). Prose grading moves server-side in Task 8.
  * A struggle flag (kind "confusion"): { kind, id, courseId, objectiveId, flagSource, materialId?,
@@ -52,6 +53,9 @@ const Answer = z.object({
     .strict()
     .optional(),
   errorType: z.enum(ERROR_TYPES).optional(),
+  // The student opened one of the question's hints before answering (owner, 2026-12-01): half credit, as a
+  // connector hint. Only lowers the student's own credit, so it needs no check against the question.
+  help: z.literal("hint").optional(),
 }).refine((b) => (b.graderNote === undefined && b.errorType === undefined) || b.grader === "rubric", "Only a rubric-graded answer carries the grader's note.");
 const Confusion = z
   .object({
@@ -149,6 +153,7 @@ async function record(request: Request, studentId: string, db: OrcaSupabase, log
       ...(body.response ? { response: body.response } : {}),
       ...(body.errorType ? { errorType: body.errorType } : {}),
       ...(body.graderNote ? { graderNote: body.graderNote } : {}),
+      ...(body.help ? { help: body.help } : {}),
     };
   } else if (body.kind === "mark") {
     const objective = objectiveRow(body.objectiveId);

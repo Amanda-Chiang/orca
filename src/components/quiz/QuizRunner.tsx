@@ -39,6 +39,7 @@ import { askableQuestions } from "@/lib/askable";
 import { lastSeenOf } from "@/lib/mastery/session";
 import { type AfterMissStage, canRetry, pickSibling, siblingSlot } from "@/lib/quiz/after-miss";
 import { RetryPrompt, SpotMistake } from "@/components/quiz/AfterMiss";
+import { QuestionHints } from "@/components/quiz/QuestionHints";
 import type { ErrorType } from "@/lib/mastery/types";
 
 const LETTERS = "ABCDEFGH";
@@ -111,6 +112,8 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   const [retryPick, setRetryPick] = useState<number | null>(null);
   const [retryGrade, setRetryGrade] = useState<GradeResult | null>(null);
   const [spotPick, setSpotPick] = useState<ErrorType | "unknown" | null>(null);
+  /** How many of this question's hints the student has opened (owner, 2026-12-01); any makes the answer helped. */
+  const [hintsOpen, setHintsOpen] = useState(0);
   /** The answered questions behind this one, as they stood when the student moved on, and the one being looked at again (Back; read-only). */
   const [past, setPast] = useState<PastAnswer[]>([]);
   const [viewing, setViewing] = useState<number | null>(null);
@@ -256,6 +259,8 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         outcome,
         grader,
         source: SOURCE[mode],
+        // A hint opened before answering halves the credit (help "hint", as a connector hint).
+        ...(hintsOpen > 0 ? { help: "hint" as const } : {}),
         // Kept for the List view's History (owner, 2026-11-25): what the student answered, and what the rubric grader said.
         ...(said?.response?.trim() ? { response: said.response.trim() } : {}),
         ...(grader === "rubric" && said?.grade
@@ -266,7 +271,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
           : {}),
       });
     },
-    [course.id, mode, catalogue, recordEvidence],
+    [course.id, mode, catalogue, recordEvidence, hintsOpen],
   );
 
   const check = useCallback(() => {
@@ -439,6 +444,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     setRetryPick(null);
     setRetryGrade(null);
     setSpotPick(null);
+    setHintsOpen(0);
     answered.current = null;
   }, []);
 
@@ -715,6 +721,8 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
                 ))}
               </div>
             )}
+
+            {q.hints?.length ? <QuestionHints hints={q.hints} open={hintsOpen} canOpen={!checked} onOpen={() => setHintsOpen((n) => Math.min(n + 1, q.hints?.length ?? 0))} /> : null}
 
             {checked && stage === "retry" && <RetryPrompt grade={grade} />}
             {checked && (stage === "spot" || spotPick !== null) && (
