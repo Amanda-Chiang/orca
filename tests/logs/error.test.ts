@@ -53,3 +53,20 @@ test("unprintable values never throw", () => {
   assert.equal(d2.message, "[unprintable]");
   assert.equal(errorDetail({ get message(): string { throw new Error("no"); } }).name, "unknown");
 });
+
+test("NUL and lone surrogates are made storable in message, stack, details and hint (nothing cut)", () => {
+  const e = Object.assign(new Error("a\u0000b\uD800c"), { details: "d\u0000", hint: "\uDC00h" });
+  e.stack = "s\u0000t";
+  const d = errorDetail(e);
+  assert.equal(d.message, "a\\u0000b\uFFFDc");
+  assert.equal(d.stack, "s\\u0000t");
+  assert.equal(d.details, "d\\u0000");
+  assert.equal(d.hint, "\uFFFDh");
+  assert.doesNotThrow(() => JSON.stringify(d));
+  assert.equal(errorFields(new Error("x\u0000")).error, "x\\u0000");
+});
+
+test("a plain object keeps its own name when it has one", () => {
+  assert.equal(errorDetail({ name: "JobFailed", message: "m" }).name, "JobFailed");
+  assert.equal(errorDetail({ name: 3, message: "m" }).name, "object");
+});

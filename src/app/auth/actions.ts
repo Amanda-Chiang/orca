@@ -134,8 +134,9 @@ export async function requestReset(_: AuthState, data: FormData): Promise<AuthSt
   const result = await withClient(async (client) => {
     const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: `${await origin()}/auth/callback?next=/reset-password` });
     if (error) {
+      // GoTrue's message can quote the address: only its name, code and status are logged.
       const limited = error.status === 429 || error.code === "over_email_send_rate_limit" || error.code === "over_request_rate_limit";
-      logEvent("error", "auth.password-reset", { source: "server", route: "/forgot-password", userId: null, reason: limited ? "rate-limited" : "email-failed", error, data: { step: "requested" } });
+      logEvent("error", "auth.password-reset", { source: "server", route: "/forgot-password", userId: null, reason: limited ? "rate-limited" : "email-failed", status: error.status, error: { name: error.name, message: error.code ?? "auth-error", code: error.code }, data: { step: "requested" } });
       if (limited) return { error: "Too many email requests. Wait a few minutes, then try again." };
       return { error: "Couldn't send the reset email. Try again in a moment. If this continues, contact support." };
     }

@@ -13,11 +13,15 @@ export interface LogError {
 }
 
 const MAX_DEPTH = 5;
+/** Postgres jsonb refuses \u0000 and lone surrogates, and one bad string would lose the whole batch: escape the one, repair the other (nothing cut). */
+const clean = (s: string): string => s.replaceAll("\u0000", "\\u0000").toWellFormed();
 const str = (v: unknown): string | null => (typeof v === "string" ? v : v === null || v === undefined ? null : String(v));
+const cleanOrNull = (s: string | null): string | null => (s === null ? null : clean(s));
 
 export function errorDetail(e: unknown, depth = 0): LogError {
   try {
-    return detail(e, depth);
+    const d = detail(e, depth);
+    return { ...d, message: clean(d.message), stack: cleanOrNull(d.stack), details: cleanOrNull(d.details), hint: cleanOrNull(d.hint) };
   } catch {
     // A getter or toString that throws, or an object with no prototype: still never throws.
     return { name: "unknown", message: "[unprintable]", stack: null, code: null, details: null, hint: null, cause: null };
@@ -39,7 +43,7 @@ function detail(e: unknown, depth: number): LogError {
   // JSON.stringify throw).
   if (e !== null && typeof e === "object") {
     const o = e as Record<string, unknown>;
-    return { name: "object", message: typeof o.message === "string" ? o.message : String(e), stack: null, code: str(o.code), details: str(o.details), hint: str(o.hint), cause: null };
+    return { name: typeof o.name === "string" ? o.name : "object", message: typeof o.message === "string" ? o.message : String(e), stack: null, code: str(o.code), details: str(o.details), hint: str(o.hint), cause: null };
   }
   return { name: e === null ? "null" : typeof e, message: typeof e === "string" ? e : String(e), stack: null, code: null, details: null, hint: null, cause: null };
 }
