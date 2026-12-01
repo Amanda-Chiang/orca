@@ -206,6 +206,24 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const [afterEdit] = await rows<{ name: string; slug: string; schedule: unknown; orca_notes: string | null }>(`courses?id=eq.${courseId}&select=name,slug,schedule,orca_notes`);
   check("set_course renames the course and keeps its slug", !renamed.isError && afterEdit?.name === "Advanced Logic Design" && afterEdit.slug === "logic-design", afterEdit);
   check("null clears the schedule and the course's notes", !cleared.isError && afterEdit?.schedule === null && afterEdit.orca_notes === null, afterEdit);
+
+  // The log (2026-11-30): the course made from the chat, and an exam set, crammed, stopped and removed, each a milestone row.
+  type LogRow = { event: string; source: string; provider: string | null; course_id: string | null; metadata: { data?: Record<string, unknown>; ids?: Record<string, string> } };
+  const logRows = (event: string) => rows<LogRow>(`app_logs?user_id=eq.${A.id}&event=eq.${event}&select=event,source,provider,course_id,metadata&order=at`);
+  const createdLog = await until("the course.create row", () => logRows("course.create"), (r) => r.length > 0, 15_000);
+  check("set_course's new course is a course.create row from the connector", createdLog.length === 1 && createdLog[0].course_id === courseId && createdLog[0].source === "connector" && createdLog[0].provider === "connector" && createdLog[0].metadata.data?.via === "connector", createdLog);
+  const examDate = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  const setExam = await tool(link, "set_exam", { courseId, title: "Midterm", date: examDate, topicIds: [], cramming: true });
+  const examId: string | undefined = setExam.value?.id;
+  const stopped = await tool(link, "set_exam", { courseId, examId, cramming: false });
+  const removedExam = await tool(link, "set_exam", { courseId, examId, remove: true });
+  check("set_exam sets, stops and removes the exam", !setExam.isError && !stopped.isError && !removedExam.isError, { setExam: setExam.value, stopped: stopped.value, removedExam: removedExam.value });
+  const enterLog = await until("the cram.enter row", () => logRows("cram.enter"), (r) => r.length > 0, 15_000);
+  const stopLog = await until("the cram.stop row", () => logRows("cram.stop"), (r) => r.length > 0, 15_000);
+  const examLog = await until("the exam.set row", () => logRows("exam.set"), (r) => r.length > 0, 15_000);
+  check("a new cramming exam is cram.enter, from the connector, with its exam id", enterLog.length === 1 && enterLog[0].metadata.data?.via === "connector" && enterLog[0].metadata.data?.days === 10 && enterLog[0].metadata.ids?.examId === examId, enterLog);
+  check("cramming false is cram.stop", stopLog.length === 1 && stopLog[0].metadata.data?.via === "connector" && stopLog[0].metadata.ids?.examId === examId, stopLog);
+  check("remove is exam.set with removed true", examLog.length === 1 && examLog[0].metadata.data?.removed === true && examLog[0].metadata.data?.cramming === false, examLog);
   await fakeScenario(modelUrl, { extract: NOTES_EXTRACT, perObjective: 2 });
 
   // The student pastes their notes into the chat; Claude hands them to Orca.

@@ -18,6 +18,7 @@ import { startUploadJob } from "@/lib/server/jobs/start";
 import { heldBackByDefault } from "@/lib/material/hold-back";
 import { UPLOAD_MIMES, uploadKind } from "@/lib/material/kind";
 import { cleanCourseName, createCourse } from "@/lib/server/courses";
+import { logEvent } from "@/lib/server/log";
 import { BUCKET, processUpload, startUpload } from "@/lib/server/materials";
 import { isPublicAddress, publicHop } from "@/lib/server/public-page";
 import { serverSupabaseEnv } from "@/lib/supabase/env";
@@ -237,6 +238,7 @@ async function orcaCourseFor(db: OrcaSupabase, ownerId: string, course: CanvasCo
   }
   const created = await createCourse(db, ownerId, cleanCourseName(course.name) || "Canvas course");
   const { id, slug, name } = created;
+  logEvent("info", "course.create", { source: "api", provider: "canvas", route: "/api/canvas/import", method: "POST", userId: ownerId, courseId: id, data: { via: "canvas" } });
   await link(db, ownerId, "course", String(course.id), id);
   return { id, slug, name, created: true, fresh: true };
 }
