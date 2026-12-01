@@ -755,7 +755,8 @@ export async function writeQuestions(
             // Not the run's dropped list: the upload card shows that to the student as "left out".
             const notesProblem = optionNotesProblem(g);
             if (notesProblem) {
-              logLine("warn", "pipeline.option-notes-dropped", { materialId: input.material.id, objectiveId: g.objectiveId, deep: Boolean(input.deep), reason: notesProblem });
+              // No student id in this pure step's scope: the course and material ids name it.
+              logLine("warn", "pipeline.option-notes-dropped", { courseId: input.material.courseId, materialId: input.material.id, objectiveId: g.objectiveId, deep: Boolean(input.deep), reason: "option-notes-invalid", problem: notesProblem });
               g = { ...g, optionNotes: null };
             }
             // Decision 13: every string the model wrote is sanitised and refused for a URL the material

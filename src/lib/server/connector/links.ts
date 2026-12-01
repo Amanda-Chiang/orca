@@ -77,6 +77,6 @@ export async function studentForToken(db: OrcaSupabase, token: string): Promise<
   if (!data) return null;
   // Settings' "last used" only; a failed stamp mustn't refuse the call, but it's logged.
   const { error: stampError } = await db.from("connector_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", data.id);
-  if (stampError) logLine("error", "connector.last-used", { studentId: data.owner_id, linkId: data.id, reason: "error", ...errorFields(new Error(stampError.message)) });
+  if (stampError) logLine("error", "connector.last-used", { source: "api", studentId: data.owner_id, linkId: data.id, reason: "error", ...errorFields(new Error(stampError.message)) });
   return { id: data.owner_id, linkId: data.id };
 }

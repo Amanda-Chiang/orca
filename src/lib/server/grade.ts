@@ -25,12 +25,15 @@ import { gradeConfig, meter, type ModelCtx } from "@/lib/server/model";
 import { rateLimit } from "@/lib/server/rate-limit";
 import { flaggedCount, recordSecurityEvents, summaryHit } from "@/lib/server/security";
 import { checkBudget } from "@/lib/server/usage";
+import { logEvent } from "@/lib/server/log";
 import { screen } from "@/lib/untrusted/screen";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 export interface GradeReply {
   status: number;
   body: GradeResult | { error: string; graded?: "self"; retryAfterSeconds?: number };
+  /** For the caller's log line (never sent): why it wasn't graded. */
+  reason?: string;
 }
 
 export const NO_MODEL_FOR_GRADING = "No AI is connected, so Orca can't grade this answer. Compare it with the key and mark it yourself.";
@@ -42,39 +45,52 @@ export const REPEAT_OFFENDER = { flags: 3, days: 7 } as const;
 /** Whether this student's prose answers are graded by the model ("model") or self-marked ("self") right now. */
 export async function gradingMode(db: OrcaSupabase, ownerId: string, now = new Date()): Promise<"model" | "self"> {
   if (!gradeConfig()) return "self";
-  const since = new Date(now.getTime() - REPEAT_OFFENDER.days * 86_400_000);
-  return (await flaggedCount(db, ownerId, "student_answer", since)) >= REPEAT_OFFENDER.flags ? "self" : "model";
+  return (await strongFlags(db, ownerId, now)) >= REPEAT_OFFENDER.flags ? "self" : "model";
 }
 
-export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId: string, response: string): Promise<GradeReply> {
+/** The student's prose answers flagged by a strong check within the repeat-offender window. */
+function strongFlags(db: OrcaSupabase, ownerId: string, now = new Date()): Promise<number> {
+  return flaggedCount(db, ownerId, "student_answer", new Date(now.getTime() - REPEAT_OFFENDER.days * 86_400_000));
+}
+
+/** Where a grading's log rows come from: the app's /api/grade, or the connector's check_answer. */
+export type GradeCaller = "api" | "connector";
+
+/** `requestId`: the request's x-request-id, so a failure's row joins the route's line. */
+export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId: string, response: string, caller: GradeCaller = "api", requestId: string | null = null): Promise<GradeReply> {
   const answer = cleanAnswer(response);
-  if (!answer) return { status: 400, body: { error: "Type an answer first." } };
+  if (!answer) return { status: 400, body: { error: "Type an answer first." }, reason: "empty-answer" };
   const config = gradeConfig();
-  if (!config) return { status: 503, body: { error: NO_MODEL_FOR_GRADING, graded: "self" } };
+  if (!config) return { status: 503, body: { error: NO_MODEL_FOR_GRADING, graded: "self" }, reason: "no-model" };
+  const where = caller === "api" ? ({ source: "api", route: "/api/grade", method: "POST" } as const) : ({ source: "connector" } as const);
   // The checks don't depend on each other, so they run together (each is a round trip to the
   // database); their answers are applied in order: the question, the rate limit, the budgets
   // (decision 10), then whether this student's grading is off (decision 13).
-  const [{ data: q, error }, rate, budget, mode] = await Promise.all([
+  const [{ data: q, error }, rate, budget, flags] = await Promise.all([
     db.from("questions").select("id, kind, prompt, rubric, exact").eq("owner_id", ownerId).eq("id", questionId).maybeSingle(),
     rateLimit(db, ownerId, "grade"),
     checkBudget(db, ownerId, 0),
-    gradingMode(db, ownerId),
+    strongFlags(db, ownerId),
   ]);
   if (error) throw new Error(`Couldn't read the question: ${error.message}`);
-  if (!q) return { status: 404, body: { error: "No such question." } };
+  if (!q) return { status: 404, body: { error: "No such question." }, reason: "no-question" };
   if (q.kind !== "Short answer" || q.exact?.length || !q.rubric) {
-    return { status: 400, body: { error: "This question isn't graded by a model: its answer is checked in the quiz itself." } };
+    return { status: 400, body: { error: "This question isn't graded by a model: its answer is checked in the quiz itself." }, reason: "not-model-graded" };
   }
   const rubric = RubricSchema.safeParse(q.rubric);
-  if (!rubric.success) return { status: 422, body: { error: "This question's rubric can't be read, so Orca can't grade it. Mark it yourself." } };
-  if (!rate.ok) return { status: 429, body: { error: rate.message, retryAfterSeconds: rate.retryAfterSeconds } };
-  if (!budget.ok) return { status: 429, body: { error: `${budget.message} Mark this answer yourself for now.` } };
-  if (mode === "self") return { status: 403, body: { error: GRADING_OFF_MESSAGE, graded: "self" } };
+  if (!rubric.success) return { status: 422, body: { error: "This question's rubric can't be read, so Orca can't grade it. Mark it yourself." }, reason: "bad-rubric" };
+  if (!rate.ok) return { status: 429, body: { error: rate.message, retryAfterSeconds: rate.retryAfterSeconds }, reason: "rate-limited" };
+  if (!budget.ok) return { status: 429, body: { error: `${budget.message} Mark this answer yourself for now.` }, reason: "budget" };
+  if (flags >= REPEAT_OFFENDER.flags) return { status: 403, body: { error: GRADING_OFF_MESSAGE, graded: "self" }, reason: "grading-off" };
 
   // Decision 13: screen the answer and log a hit.
   const suspected = screen(answer);
   const flagged = summaryHit(suspected.hits);
   if (flagged) await recordSecurityEvents(db, ownerId, "student_answer", [flagged], { questionId });
+  // This answer is the one that turns model grading off (from the next answer on): logged once, as it happens.
+  if (flagged?.severity === "strong" && flags + 1 === REPEAT_OFFENDER.flags) {
+    logEvent("warn", "grade.lockout", { ...where, userId: ownerId, ids: { questionId }, reason: "repeat-flags", data: { flaggedAnswers: REPEAT_OFFENDER.flags } });
+  }
 
   // One ctx for the call and its meter, so the attempt id and usage time reach model_usage.
   const ctx: ModelCtx = { ownerId, kind: "grade" };
@@ -87,9 +103,13 @@ export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId:
     });
     return { status: 200, body: validateGrade(result, rubric.data as AnswerRubric) };
   } catch (e) {
-    if (e instanceof LlmError) return { status: e.status >= 500 ? 502 : e.status, body: { error: e.message } };
+    if (e instanceof LlmError) {
+      // The quiz (or Claude) self-marks this answer instead.
+      logEvent("error", "grade.fail", { ...where, requestId, userId: ownerId, ids: { questionId }, provider: config.provider === "anthropic" ? "anthropic" : "openai", reason: "model-error", error: e, data: { model: config.model } });
+      return { status: e.status >= 500 ? 502 : e.status, body: { error: e.message }, reason: "model-error" };
+    }
     // The staged pipeline's model allowance (provider slots or a budget) is full right now.
-    if (e instanceof PipelineDeferred) return { status: 429, body: { error: `${e.message} Mark this answer yourself for now.`, retryAfterSeconds: 30 } };
+    if (e instanceof PipelineDeferred) return { status: 429, body: { error: `${e.message} Mark this answer yourself for now.`, retryAfterSeconds: 30 }, reason: `deferred-${e.reason}` };
     throw e;
   }
 }

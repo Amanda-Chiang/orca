@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { forAdmin } from "../../src/lib/server/admin.ts";
+import { takeBufferedLogs } from "../../src/lib/server/log.ts";
 import { SupabaseNotConfiguredError } from "../../src/lib/supabase/env.ts";
 
 /**
@@ -31,6 +32,7 @@ function fakeDb(profile: { is_admin: boolean } | null) {
 const request = () => new Request("http://orca.test/api/admin/users?sort=spend");
 
 test("a signed-out caller and a plain student both get 404 (not 401 or 403), and nothing is logged", async () => {
+  takeBufferedLogs();
   for (const [who, user] of [
     ["signed out", null],
     ["a student", { id: "student-1" }],
@@ -38,7 +40,7 @@ test("a signed-out caller and a plain student both get 404 (not 401 or 403), and
     const { db, inserted } = fakeDb(user ? { is_admin: false } : null);
     let handled = false;
     const res = await forAdmin(
-      request(),
+      new Request("http://orca.test/api/admin/users/c0000000-0000-4000-8000-000000000001?sort=spend"),
       async () => {
         handled = true;
         return Response.json({});
@@ -50,6 +52,12 @@ test("a signed-out caller and a plain student both get 404 (not 401 or 403), and
     assert.equal(res.headers.get("cache-control"), "no-store", who);
     assert.equal(handled, false, `${who}: the handler never runs`);
     assert.deepEqual(inserted, [], `${who}: no admin_read is logged`);
+    const [row] = takeBufferedLogs();
+    assert.equal(row.event, "admin.denied", `${who}: the denial is in the app's log`);
+    assert.equal(row.metadata.request?.route, "/api/admin/users/[id]", `${who}: the route is stored as a pattern`);
+    assert.deepEqual(row.metadata.data, { signedIn: user !== null }, "the denial says only whether the caller was signed in");
+    assert.equal(row.user_id, null, `${who}: the test's id ("student-1") isn't a UUID, so it stays out of the column`);
+    assert.equal(row.metadata.ids.userId, user?.id, `${who}: and is kept in ids when signed in`);
   }
 });
 

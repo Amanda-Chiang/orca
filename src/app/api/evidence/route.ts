@@ -6,7 +6,7 @@ import { NewerRulesError, type SnapshotStore, VersionConflictError, recordEvent 
 import type { AnswerEvent, EvidenceEvent } from "@/lib/mastery/types";
 import { topUpAfterFlag } from "@/lib/server/flag-top-up";
 import { RecordError, readCourseStructure, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
-import { type RequestLog, errorFields, requestLog } from "@/lib/server/log";
+import type { RequestLog } from "@/lib/server/log";
 import { forStudent, reply } from "@/lib/server/student";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
@@ -73,20 +73,9 @@ const Mark = z.object({ kind: z.literal("mark"), id: uuid, courseId: uuid, objec
 const Body = z.union([Answer, Confusion, Mark]);
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
-    // One line per request (src/lib/server/log.ts): who, what, the outcome, a reason for every
-    // refusal or failure, and where the time went. Never the student's words.
-    const log = requestLog("evidence.record", { studentId: student.id });
-    try {
-      const res = await record(request, student.id, db, log);
-      log.end(res.status);
-      return res;
-    } catch (e) {
-      log.set({ reason: "error", ...errorFields(e) });
-      log.end(500);
-      throw e;
-    }
-  });
+  // One line per request (src/lib/server/log.ts), opened by forStudent: who, what, the outcome, a
+  // reason for every refusal or failure, and where the time went. Never the student's words.
+  return forStudent(request, { event: "evidence.record", route: "/api/evidence" }, (student, db, log) => record(request, student.id, db, log));
 }
 
 /** Every SnapshotStore call timed into the request's log line (`ms_view`, `ms_snapshot`, …). */

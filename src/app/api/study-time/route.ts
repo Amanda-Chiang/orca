@@ -11,7 +11,7 @@ import type { StudyTimer } from "@/lib/study-timer";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "study-time.read", route: "/api/study-time" }, async (student, db) => {
     const [courses, timers, sittings] = await Promise.all([
       db.from("courses").select("id").eq("owner_id", student.id).is("deleted_at", null),
       db.from("study_timers").select("id, course_id, exam_id, started_at, ended_at").eq("owner_id", student.id).order("started_at").limit(5000),

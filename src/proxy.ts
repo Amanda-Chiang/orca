@@ -23,10 +23,15 @@ export async function proxy(request: NextRequest) {
   const forwarded = new Headers(request.headers);
   forwarded.set("x-nonce", nonce);
   forwarded.set("Content-Security-Policy", csp);
+  // One id per request (2026-11-30): handlers, wrappers and server actions read it from the
+  // request; the response returns it, so a browser report can name the request that failed.
+  const requestId = crypto.randomUUID();
+  forwarded.set("x-request-id", requestId);
 
   const next = () => {
     const res = NextResponse.next({ request: { headers: forwarded } });
     res.headers.set("Content-Security-Policy", csp);
+    res.headers.set("x-request-id", requestId);
     return res;
   };
   let response = next();
@@ -62,6 +67,7 @@ export async function proxy(request: NextRequest) {
     url.search = query ? `?${query}` : "";
     const res = NextResponse.redirect(url);
     res.headers.set("Content-Security-Policy", csp);
+    res.headers.set("x-request-id", requestId);
     for (const { name, value, options } of refreshed) res.cookies.set(name, value, options);
     return res;
   };

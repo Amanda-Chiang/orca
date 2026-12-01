@@ -13,11 +13,11 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
 import { sanitize } from "@/lib/untrusted/sanitize";
 
 export class NotionError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
+  status: number;
+  // No parameter properties: route tests load this module with type stripping.
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 

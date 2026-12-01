@@ -14,12 +14,18 @@ export const runtime = "nodejs";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "study-log.read", route: "/api/study-log" }, async (student, db, log) => {
     const courseId = new URL(request.url).searchParams.get("courseId") ?? "";
-    if (!UUID.test(courseId)) return reply(400, { error: "courseId is a course id." });
+    if (!UUID.test(courseId)) {
+      log.set({ reason: "bad-course" });
+      return reply(400, { error: "courseId is a course id." });
+    }
     const since = new Date(Date.now() - 60 * 86_400_000).toISOString();
     const examId = new URL(request.url).searchParams.get("examId");
-    if (examId !== null && !UUID.test(examId)) return reply(400, { error: "examId is an exam id." });
+    if (examId !== null && !UUID.test(examId)) {
+      log.set({ reason: "bad-exam" });
+      return reply(400, { error: "examId is an exam id." });
+    }
     const [sessions, days, attempts] = await Promise.all([
       recentSessions(db, student.id, courseId),
       db.from("study_sessions").select("day, minutes, at").eq("owner_id", student.id).eq("course_id", courseId).gte("at", since),

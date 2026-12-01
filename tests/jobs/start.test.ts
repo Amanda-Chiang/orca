@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { takeBufferedLogs } from "../../src/lib/server/log.ts";
 import { DEAD_RUN_ERROR, DEAD_RUN_MS, type Dispatch, HANDOFF_MS, NEVER_STARTED_ERROR, STOPPED_ERROR, type StartDeps, pauseUploadRuns, queueFlagTopUp, resumeNext, stopRun, startDeepReviewJob, startFlagTopUpJob, startTopUpJob, startUploadJob } from "../../src/lib/jobs/start.ts";
 
 type Row = Record<string, unknown>;
@@ -143,6 +144,21 @@ test("a run that died long ago is failed, and uploading again starts a new one",
   assert.deepEqual(await startUploadJob(d, OWNER, "m1"), { state: "started", runId: "run-new" });
   assert.equal(dead.status, "failed");
   assert.equal((dead as Row).error, DEAD_RUN_ERROR);
+});
+
+test("each dead run is logged as run.dead with its minutes, and the sweep is told how many died", async () => {
+  const at = new Date(now.getTime() - DEAD_RUN_MS.upload - 60_000).toISOString();
+  const dead = { id: "20000000-0000-4000-8000-000000000009", owner_id: OWNER, course_id: "c1", material_id: "m1", kind: "upload", status: "running", at, started_at: at };
+  const f = fakeDb({ materials: [material], material_pages: [page], pipeline_runs: [dead] });
+  const { deps: d } = deps(f.db, "claude-opus-5-5");
+  let told = 0;
+  takeBufferedLogs();
+  const was = console.error;
+  console.error = () => {};
+  try { await resumeNext({ ...d, logSource: "cron", onDead: (n) => { told += n; } }, OWNER); } finally { console.error = was; }
+  const rows = takeBufferedLogs().filter((r) => r.event === "run.dead");
+  assert.equal(told, 1);
+  assert.deepEqual(rows.map((r) => [r.run_id, r.source, (r.metadata.data as { minutesRunning: number }).minutesRunning]), [[dead.id, "cron", Math.round((DEAD_RUN_MS.upload + 60_000) / 60_000)]]);
 });
 
 test("a recent run is still followed, and another student's dead run is left alone", async () => {

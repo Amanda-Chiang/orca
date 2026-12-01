@@ -502,6 +502,12 @@ command KaTeX would have to trust (`\href`, `\htmlClass`…), and the one `react
 exception is KaTeX's own output. New dependency: `katex`, since nothing in the project rendered
 math. Older questions stay plain text.
 
+### Admin logs (2026-11-30, owner)
+
+New persistence: `app_logs`, one row per warn or error line and per milestone, so a failure can be debugged from
+the admin view (`/admin/logs`) instead of from stdout logs the app can't query. Server-only (service role, no
+student policy), kept forever, one index `(user_id, at desc)`. Design: `docs/superpowers/specs/2026-11-30-admin-logs-design.md`.
+
 ### Phase 5 — Relation mastery, exams, calendar (not started)
 Already built ahead of it: the `exams` table, exams and scheduled reviews on the calendar. Not
 built: everything below, and the exam review itself (the "Exam review" setting is stored, but no

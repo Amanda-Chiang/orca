@@ -7,6 +7,7 @@
  */
 import type { AddMaterialInput, AddMaterialResult } from "@/lib/connector/mcp";
 import { SiteUrlError, linkOrigin, siteUrl } from "@/lib/auth/site";
+import { logEvent } from "@/lib/server/log";
 import { addTextMaterial } from "@/lib/server/text-material";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
@@ -34,6 +35,7 @@ export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: s
   const out = await addTextMaterial(db, ownerId, { courseId, type: input.type, assigned: null, due: null, text: input.text.trim(), heldBack: input.holdBack, ...(input.filename ? { filename: input.filename } : {}) });
   if (out.status === 201) {
     const m = out.body.material;
+    logEvent("info", "upload.start", { source: "connector", provider: "connector", userId: ownerId, courseId, ids: { materialId: m.id }, data: { kind: "text", via: "connector", materialType: m.type, pages: out.body.pages.length, bytes: null, heldBack: m.heldBack, handwritten: false } });
     return { material: { id: m.id, filename: m.filename, type: m.type, heldBack: m.heldBack } };
   }
   if (out.status === 200) return { duplicate: { id: out.body.duplicate.id, filename: out.body.duplicate.filename } };
