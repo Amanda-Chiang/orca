@@ -218,7 +218,10 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   answer). The quiz's Hint button (`QuestionHints`, `data-part="hint"`) opens them one at a time before answering, and
   the answer after any of them is sent as `help: "hint"` (half credit under rules v4; no rules change). A bad set costs
   only the hints in the pipeline (`hintsProblem`, `pipeline.hints-dropped`) and is refused from Claude (`add_questions`).
-  Older questions have none and show no button.
+  Older questions get hints, and choice questions their wrong-option notes, from `npm run backfill:question-help`
+  (`src/lib/pipeline/backfill-help.ts`, one call per 10 questions of a course, metered as `top-up` / step
+  `backfill-help`; counts only unless `--apply`; fills only empty columns, so it can be rerun). Run it against
+  production once the migration is deployed (hosted env vars as in the script's header).
 - **Your progress and the study timer** (2026-11-22, branch `study-time`): `/progress` (nav item "Your progress", a link in
   the home stats popover) adds up every minute studied: finished sessions in Orca, Claude's connector stretches and
   logged sittings, and the study timer, counted once where they overlap in a course (`src/lib/course/study-time.ts`);
