@@ -767,27 +767,12 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   );
 }
 
+/** Only while questions are being written (Sophia, 2026-12-01): why none could be written isn't the student's concern at the end of a session. */
 function TopUpNote({ status }: { status: TopUpStatus }) {
-  const text =
-    status.state === "running"
-      ? "Writing new questions for next time…"
-      : status.state === "done"
-        ? status.added > 0
-          ? `${status.added} new question${status.added === 1 ? "" : "s"} written and checked for next time.`
-          : status.skipped.length > 0
-            ? `Couldn't write new questions: ${status.skipped[0]}.`
-            : status.dropped > 0
-              ? "No new questions passed the checks this time."
-              : null
-        : status.state === "unavailable"
-          ? status.reason
-          : status.state === "error"
-            ? `Couldn't write new questions: ${status.message.replace(/^Orca couldn't write new questions: /, "")}`
-            : null;
-  if (!text) return null;
+  if (status.state !== "running") return null;
   return (
     <p data-part="top-up" className="mt-[14px] text-[14px] text-wisteria-deep">
-      {text}
+      Writing more questions…
     </p>
   );
 }
