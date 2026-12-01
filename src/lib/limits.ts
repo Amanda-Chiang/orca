@@ -84,6 +84,10 @@ export const LIMITS = {
     googleEvents: { max: 300, windowSeconds: 3600 },
     /** A short-lived Drive token for the file picker (POST /api/google/picker-token): one token refresh. */
     googleToken: { max: 60, windowSeconds: 3600 },
+    /** Browser crash and failure reports (POST /api/client-log, 2026-11-30): a count, not a size; a crash loop is cut off here. */
+    clientError: { max: 60, windowSeconds: 3600 },
+    /** Milestones the browser saves straight to Supabase and then reports (course created, exam set, session finished): separate, so a crash loop can't drop them. */
+    clientMilestone: { max: 300, windowSeconds: 3600 },
   },
 
   /** A feedback prompt stops asking at a spot after this many dismissals (2026-11-25). */

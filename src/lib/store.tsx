@@ -80,6 +80,7 @@ import { resolveObjectiveId } from "./mastery/catalogue";
 import type { Json } from "./supabase/database.types";
 import { type OnboardingState, TIPS_OFF, mergeOnboarding, onboardingFromProfile, withSeen } from "./onboarding/state";
 import { useNow } from "@/hooks/useNow";
+import { type ClientReport, errorOf, pagePattern, reportClient } from "@/lib/client-log";
 
 interface OrcaState {
   courses: Course[];
@@ -268,11 +269,28 @@ function must<T>(result: { data: T; error: { message: string } | null }): T {
 /** The server already holds this event (409 with `duplicate`): the save it belongs to is done. */
 class DuplicateEventError extends Error {}
 
+/** A request the server refused: its status and request id go into the failure report. */
+class HttpError extends Error {
+  constructor(message: string, readonly status: number, readonly requestId: string | null) {
+    super(message);
+  }
+}
+
+/** Whole days from one YYYY-MM-DD day to another. */
+function wholeDays(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/** A failed load, reported to the app's log (2026-11-30). */
+function reportLoadFail(what: string, e: unknown) {
+  reportClient({ event: "client.load-fail", route: pagePattern(window.location.pathname), error: errorOf(e), data: { what, status: null } });
+}
+
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const out = (await res.json().catch(() => null)) as (T & { error?: string; duplicate?: boolean }) | null;
   if (res.status === 409 && out?.duplicate) throw new DuplicateEventError(out.error);
-  if (!res.ok) throw new Error(out?.error ?? `the server answered ${res.status}`);
+  if (!res.ok) throw new HttpError(out?.error ?? `the server answered ${res.status}`, res.status, res.headers.get("x-request-id"));
   if (out === null) throw new Error("the server sent nothing back");
   return out;
 }
@@ -419,6 +437,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       loadedFor.current = undefined;
       setState(initialState);
       setLoadError(`Couldn't load your courses: ${message(e)}`);
+      reportLoadFail("session", e);
       setStatus("failed");
       return;
     }
@@ -441,6 +460,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       if (loadedFor.current !== userId) return;
       setState(initialState);
       setLoadError(`Couldn't load your courses: ${message(e)}`);
+      reportLoadFail("my_data", e);
       setStatus("failed");
     }
   }, []);
@@ -477,6 +497,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       loadedFor.current = undefined;
       setState(initialState);
       setLoadError(`Couldn't load your courses after a failed save: ${message(e)}`);
+      reportLoadFail("my_data", e);
       setStatus("failed");
     } finally {
       epoch.current += 1;
@@ -490,7 +511,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
    * and the state is read again from the database, so the screen matches what was saved.
    */
   const save = useCallback(
-    (run: () => Promise<void>, opts: { onFail?: () => void } = {}) => {
+    (run: () => Promise<void>, opts: { onFail?: () => void; op?: string; milestone?: () => ClientReport | null } = {}) => {
       if (resyncing.current) {
         // The screen is about to be replaced by what the database holds; a change made now would be
         // lost with no trace, so it's refused with its own message instead (its optimistic update goes
@@ -507,11 +528,21 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           try {
             await run();
           } catch (e) {
+            // Reported outside the queue (a keepalive fetch), so it never holds <html data-saving>.
+            reportClient({ event: "client.save-fail", route: pagePattern(window.location.pathname), error: errorOf(e), data: { operation: opts.op ?? "unnamed", status: e instanceof HttpError ? e.status : null, failedRequestId: e instanceof HttpError ? e.requestId : null } });
             opts.onFail?.();
             epoch.current += 1;
             setSaveError(`Couldn't save: ${message(e)}${inFlight.current > 1 ? " (changes made after it weren't saved either)" : ""}`);
             count(1);
             queue.current = queue.current.then(resync).finally(() => count(-1));
+            return;
+          }
+          // Saved: the milestone it is (2026-11-30). Its own try, so a bug here never reads as a failed save.
+          try {
+            const m = opts.milestone?.();
+            if (m) reportClient(m);
+          } catch {
+            // Reporting never breaks a save.
           }
         } finally {
           count(-1);
@@ -546,6 +577,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           must(await browserSupabase().rpc("save_structure", { course: courseId, rows: rows as unknown as Json }));
           await refreshAfterSave([courseId]);
         },
+        { op: "saveStructure" },
       );
     },
     [save, refreshAfterSave],
@@ -580,6 +612,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       }));
       save(
         async () => void must(await browserSupabase().from("courses").insert(courseToRow(course, config, schedule))),
+        { op: "addCourse", milestone: () => ({ event: "course.create", route: "/new-course", courseId: course.id, data: { via: "app" } }) },
       );
       return course;
     },
@@ -598,6 +631,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         async () => {
           mustChange(await browserSupabase().from("courses").update({ name: clean }).eq("id", courseId).select("id"));
         },
+        { op: "renameCourse" },
       );
     },
     [save],
@@ -612,6 +646,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         async () => {
           mustChange(await browserSupabase().from("courses").update({ review_config: config as unknown as Json }).eq("id", courseId).select("id"));
         },
+        { op: "setConfig", milestone: () => ({ event: "course.settings", route: pagePattern(window.location.pathname), courseId, data: { changed: ["reviewConfig"] } }) },
       );
     },
     [save],
@@ -621,7 +656,10 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
     (courseId) => {
       const fallback = stateRef.current.defaultConfig;
       setState((s) => ({ ...s, configs: { ...s.configs, [courseId]: fallback }, configOverrides: { ...s.configOverrides, [courseId]: null } }));
-      save(async () => mustChange(await browserSupabase().from("courses").update({ review_config: null }).eq("id", courseId).select("id")));
+      save(async () => mustChange(await browserSupabase().from("courses").update({ review_config: null }).eq("id", courseId).select("id")), {
+        op: "clearConfigOverride",
+        milestone: () => ({ event: "course.settings", route: pagePattern(window.location.pathname), courseId, data: { changed: ["reviewConfig"] } }),
+      });
     },
     [save],
   );
@@ -630,7 +668,10 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
     (courseId, title, date, topicIds) => {
       const exam: Exam = { id: crypto.randomUUID(), courseId, title, date, topicIds, cramming: false, scope: null };
       setState((s) => ({ ...s, exams: [...s.exams, exam] }));
-      save(async () => void must(await browserSupabase().from("exams").insert(examToRow(exam))));
+      save(async () => void must(await browserSupabase().from("exams").insert(examToRow(exam))), {
+        op: "addExam",
+        milestone: () => ({ event: "exam.set", route: pagePattern(window.location.pathname), courseId, examId: exam.id, data: { via: "app", cramming: exam.cramming, removed: false } }),
+      });
     },
     [save],
   );
@@ -643,7 +684,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       // One cram per course (owner, 2026-11-22): starting one stops the course's others.
       const others = change.cramming && was ? stateRef.current.exams.filter((e) => e.courseId === was.courseId && e.id !== id && e.cramming).map((e) => e.id) : [];
       setState((s) => ({ ...s, exams: s.exams.map((e) => (e.id === id ? { ...e, ...change } : others.includes(e.id) ? { ...e, cramming: false } : e)) }));
-      if (others.length) save(async () => mustChange(await browserSupabase().from("exams").update({ cramming: false }).in("id", others).select("id")));
+      if (others.length) save(async () => mustChange(await browserSupabase().from("exams").update({ cramming: false }).in("id", others).select("id")), { op: "updateExam.stopOthers" });
       const row = {
         ...(change.title !== undefined ? { title: change.title } : {}),
         ...(change.date !== undefined ? { date: change.date } : {}),
@@ -651,7 +692,25 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         ...(change.cramming !== undefined ? { cramming: change.cramming } : {}),
         ...(change.scope !== undefined ? { scope: change.scope as unknown as Json } : {}),
       };
-      save(async () => mustChange(await browserSupabase().from("exams").update(row).eq("id", id).select("id")));
+      // The milestone, from the exam as it was and the change (2026-11-30); worked out after the save, inside its guard.
+      const milestone = (): ClientReport | null => {
+        if (!was) return null;
+        const route = pagePattern(window.location.pathname);
+        const scope = change.scope !== undefined ? change.scope : was.scope;
+        const dayOf = dayKeyIn(stateRef.current.timezone);
+        const today = dayOf(new Date().toISOString());
+        const common = { route, courseId: was.courseId, examId: id };
+        if (change.cramming === true && !was.cramming) {
+          const date = change.date ?? was.date;
+          return { event: "cram.enter", ...common, data: { via: "app", days: date ? wholeDays(today, date) : null, hoursTotal: scope?.budget?.hours ?? null, materials: scope?.materialIds?.length ?? null } };
+        }
+        if (change.cramming === false && was.cramming) {
+          const since = was.scope?.budget?.since;
+          return { event: "cram.stop", ...common, data: { via: "app", daysIn: since ? wholeDays(dayOf(since), today) : null } };
+        }
+        return { event: "exam.set", ...common, data: { via: "app", cramming: change.cramming ?? was.cramming, removed: false } };
+      };
+      save(async () => mustChange(await browserSupabase().from("exams").update(row).eq("id", id).select("id")), { op: "updateExam", milestone });
     },
     [save],
   );
@@ -669,7 +728,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         const db = browserSupabase();
         if (!progress) return void must(await db.from("session_progress").delete().eq("course_id", courseId).eq("kind", kind));
         must(await db.from("session_progress").upsert(progressToRow(progress), { onConflict: "owner_id,course_id,kind" }));
-      });
+      }, { op: "saveProgress" });
     },
     [save],
   );
@@ -691,15 +750,19 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
             .from("question_feedback")
             .upsert({ question_id: questionId, course_id: courseId, rating, reason: down ? reason : null, note: down ? note : null, updated_at: new Date().toISOString() }, { onConflict: "owner_id,question_id" }),
         );
-      });
+      }, { op: "rateQuestion" });
     },
     [save],
   );
 
   const removeExam = useCallback<OrcaActions["removeExam"]>(
     (id) => {
+      const was = stateRef.current.exams.find((e) => e.id === id);
       setState((s) => ({ ...s, exams: s.exams.filter((e) => e.id !== id) }));
-      save(async () => mustChange(await browserSupabase().from("exams").delete().eq("id", id).select("id")));
+      save(async () => mustChange(await browserSupabase().from("exams").delete().eq("id", id).select("id")), {
+        op: "removeExam",
+        milestone: () => (was ? { event: "exam.set", route: pagePattern(window.location.pathname), courseId: was.courseId, examId: id, data: { via: "app", cramming: false, removed: true } } : null),
+      });
     },
     [save],
   );
@@ -722,6 +785,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           if (!opts?.saved) must(await db.from("materials").insert(materialInsertRow(m)));
           if (event) must(await db.from("calendar_events").insert(calendarToRow(event, m.id)));
         },
+        { op: "addMaterial" },
       );
     },
     [save],
@@ -746,7 +810,11 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           const stored = sessionFromRow(row);
           setState((s) => ({ ...s, results: s.results.map((x) => (x === local ? stored : x)) }));
         },
-        { onFail: drop },
+        {
+          onFail: drop,
+          op: "recordQuiz",
+          milestone: () => ({ event: "session.finish", route: pagePattern(window.location.pathname), courseId: r.courseId, sessionId: r.sessionId, data: { mode: r.mode, correct: r.correct, total: r.total, seconds: r.seconds } }),
+        },
       );
     },
     [save],
@@ -795,7 +863,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
             ...(e.grader === "rubric" && e.graderNote ? { graderNote: e.graderNote } : {}),
             ...(e.grader === "rubric" && e.errorType ? { errorType: e.errorType } : {}),
           }),
-        { onFail: () => failedSessions.current.add(e.sessionId) },
+        { onFail: () => failedSessions.current.add(e.sessionId), op: "recordEvidence" },
       );
     },
     [save, postEvidence],
@@ -848,7 +916,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           }
         },
         // A flag that couldn't be saved isn't counted.
-        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)), pendingEvidence: s.pendingEvidence.filter((id) => !ids.has(id)) })) },
+        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)), pendingEvidence: s.pendingEvidence.filter((id) => !ids.has(id)) })), op: "saveFlags" },
       );
       requestFlagTopUp(courseId, flags.map((f) => f.objectiveId));
     },
@@ -876,7 +944,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         async () => {
           for (const m of marks) await postEvidence(m, { kind: "mark", id: m.id, courseId, objectiveId: m.objectiveId });
         },
-        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)), pendingEvidence: s.pendingEvidence.filter((id) => !ids.has(id)) })) },
+        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)), pendingEvidence: s.pendingEvidence.filter((id) => !ids.has(id)) })), op: "markMastered" },
       );
     },
     [save, postEvidence],
@@ -919,6 +987,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           }
           mustChange(await browserSupabase().from("materials").update({ reflection: reflection as unknown as Json }).eq("id", materialId).select("id"));
         },
+        { op: "recordReflection" },
       );
       const courseId = confusion[0]?.courseId;
       if (courseId) requestFlagTopUp(courseId, confusion.map((c) => c.objectiveId));
@@ -935,6 +1004,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           if (!data.session) throw new Error("you're signed out");
           mustChange(await browserSupabase().from("profiles").update({ onboarded: v }).eq("owner_id", data.session.user.id).select("owner_id"));
         },
+        { op: "setOnboarded" },
       );
     },
     [save],
@@ -961,7 +1031,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         const merged = mergeOnboarding(next, onboardingFromProfile(stored.onboarding));
         mustChange(await browserSupabase().from("profiles").update({ onboarding: merged }).eq("owner_id", data.session.user.id).select("owner_id"));
         if (pendingOnboarding.current === next) pendingOnboarding.current = null;
-      });
+      }, { op: "changeOnboarding" });
     },
     [save],
   );
@@ -977,7 +1047,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         const { data } = await browserSupabase().auth.getSession();
         if (!data.session) throw new Error("you're signed out");
         mustChange(await browserSupabase().from("profiles").update({ name: clean }).eq("owner_id", data.session.user.id).select("owner_id"));
-      });
+      }, { op: "setName" });
     },
     [save],
   );
@@ -993,6 +1063,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           // A new timezone can move answers to other days: every snapshot is rebuilt.
           await refreshAfterSave(stateRef.current.courses.map((c) => c.id));
         },
+        { op: "setTimezone" },
       );
     },
     [save, refreshAfterSave],
@@ -1009,7 +1080,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         const { data } = await browserSupabase().auth.getSession();
         if (!data.session) throw new Error("you're signed out");
         mustChange(await browserSupabase().from("profiles").update(defaultsToRow(config)).eq("owner_id", data.session.user.id).select("owner_id"));
-      });
+      }, { op: "setDefaults" });
     },
     [save],
   );
@@ -1021,7 +1092,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         const { data } = await browserSupabase().auth.getSession();
         if (!data.session) throw new Error("you're signed out");
         mustChange(await browserSupabase().from("profiles").update({ avatar }).eq("owner_id", data.session.user.id).select("owner_id"));
-      });
+      }, { op: "setAvatar" });
     },
     [save],
   );
@@ -1035,6 +1106,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
         setState((s) => ({ ...initialState, ...loaded, onboarding: s.onboarding === TIPS_OFF ? loaded.onboarding : mergeOnboarding(loaded.onboarding, s.onboarding), llm: s.llm }));
       } catch (e) {
         setSaveError(`Couldn't load the latest changes: ${message(e)}. Reload the page to see them.`);
+        reportLoadFail("refresh", e);
       }
     });
     queue.current = next;

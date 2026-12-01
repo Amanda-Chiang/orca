@@ -88,6 +88,7 @@ export interface EventData {
   // Admin
   "admin.denied": { signedIn: boolean };
   // Browser
+  "client.report": Record<string, never>;
   "client.crash": { digest?: string };
   "client.save-fail": { operation: string; status: number | null; failedRequestId: string | null };
   "client.load-fail": { what: string; status: number | null };

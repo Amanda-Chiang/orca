@@ -33,6 +33,8 @@ const WHAT: Record<RateAction, string> = {
   googleConnect: "Google sign-ins",
   googleEvents: "calendar reads",
   googleToken: "Google Drive pickers",
+  clientError: "error reports",
+  clientMilestone: "activity reports",
 };
 
 function spell(seconds: number): string {
