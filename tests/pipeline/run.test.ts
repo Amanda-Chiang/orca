@@ -54,6 +54,7 @@ const short = (objectiveId: string, prompt: string, exact: string[], extra: Part
   rubric: null,
   explanation: "Because.",
   optionNotes: null,
+  hints: null,
   anchor,
   figureSlide: null,
   ...extra,
@@ -69,6 +70,7 @@ const mc = (objectiveId: string, prompt: string, answer: number, extra: Partial<
   rubric: null,
   explanation: "Because.",
   optionNotes: null,
+  hints: null,
   anchor,
   figureSlide: null,
   ...extra,
@@ -254,6 +256,17 @@ test("a choice question keeps its notes on wrong options in order; malformed not
   assert.match(unsafe.dropped[0].reason, /^refused: option note 1/);
   const shortWithNotes = await written((id) => short(id, "Simplify x + xy.", ["x"], { optionNotes: ["stray"] }));
   assert.equal("optionNotes" in shortWithNotes.kept[0], false);
+
+  // Hints (owner, 2026-12-01): kept in order; a bad set costs only the hints, never the question.
+  const hints = ["Series: \\(\\alpha = R/2L\\), \\(\\omega_0 = 1/\\sqrt{LC}\\)", "Compare them."];
+  const hinted = await written((id) => mc(id, "Which one?", 1, { hints }));
+  assert.deepEqual(hinted.kept[0].hints, hints);
+  for (const bad of [["x".repeat(241)], ["a", " "], ["open \\(x"], ["a", "b", "c", "d"]]) {
+    const r = await written((id) => mc(id, "Which one?", 1, { hints: bad }));
+    assert.equal(r.kept.length, 1, `kept without hints: ${bad[0].slice(0, 12)}`);
+    assert.equal("hints" in r.kept[0], false);
+    assert.deepEqual(r.dropped, []);
+  }
 });
 
 test("a figure question keeps its slide image, or is dropped when the slide can't be rendered", async () => {
@@ -470,6 +483,18 @@ test("a held-back upload (a practice exam kept for a practice test) maps objecti
   assert.equal(plan.run.questionsAdded, 0);
   assert.deepEqual(model.calls.filter((c) => c.step === "generate"), []);
   assert.deepEqual(plan.run.dropped.filter((d) => d.prompt.startsWith("Questions from")), [{ prompt: "Questions from L02.pdf", reason: "skipped: the file is held back for a practice test, so Orca mapped its objectives but wrote nothing from it" }]);
+});
+
+test("a syllabus upload's questions are general ones on its topics: the objectives go to the writer as inferred and come back with no anchor", async () => {
+  const model = fakeModel({ extract: () => lectureExtract, generate: (i) => ({ questions: i.objectives.map((o) => short(o.id, `${o.name}?`, ["x"], { anchor: null })) }) });
+  const plan = await runUpload(input({ material: material("Syllabus") }), { call: model.call, newId });
+  const sent = model.calls.filter((c) => c.step === "generate").flatMap((c) => (c.input as StepInput<"generate">).objectives.map((o) => o.origin));
+  assert.ok(sent.length > 0 && sent.every((o) => o === "inferred"));
+  const qs = Object.values(plan.questions).flat();
+  assert.ok(qs.length > 0 && qs.every((q) => q.anchor === undefined && q.materialId === undefined));
+  // Marked unanchored when the objective came from the material; an inferred objective's question needs no mark.
+  const origin = new Map(plan.newObjectives.map((o) => [o.id, o.origin]));
+  assert.deepEqual(qs.map((q) => q.unanchored === true).sort(), qs.map((q) => origin.get(q.objectiveId) !== "inferred").sort());
 });
 
 test("the student's own Notes for Orca are never reported as instructions found in the file", () => {
