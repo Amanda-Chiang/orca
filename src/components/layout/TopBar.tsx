@@ -54,6 +54,11 @@ export function TopBar() {
             </button>
           </form>
         )}
+        {guest && pathname === "/about" && (
+          <Link href="/sign-in" data-part="top-bar-log-in" className="pressable rounded-[16px] border-2 border-line bg-card px-[16px] py-[10px] text-[15px] font-bold text-ink lip-2 lip-alice">
+            Log in
+          </Link>
+        )}
         {guest ? (
           <Avatar creature={creature} size={44} className="sm:h-[48px] sm:w-[48px]" />
         ) : (
