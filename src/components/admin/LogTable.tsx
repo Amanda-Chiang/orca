@@ -7,7 +7,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const COLUMNS = [
   { label: "Time", width: "w-[170px]" },
-  { label: "Level", width: "w-[70px]" },
+  { label: "Type", width: "w-[70px]" },
   { label: "Event", width: "w-[230px]" },
   { label: "Provider", width: "w-[100px]" },
   { label: "User", width: "w-[150px]" },
