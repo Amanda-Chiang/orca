@@ -7,10 +7,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const COLUMNS = [
   { label: "Time", width: "w-[170px]" },
+  { label: "User", width: "w-[150px]" },
   { label: "Type", width: "w-[70px]" },
   { label: "Event", width: "w-[230px]" },
   { label: "Provider", width: "w-[100px]" },
-  { label: "User", width: "w-[150px]" },
   { label: "Course", width: "w-[150px]" },
   { label: "Status · Reason", width: "w-[190px]" },
   { label: "Duration", width: "w-[90px]", num: true },
@@ -56,6 +56,17 @@ export function LogTable({ rows, users, courses }: { rows: LogRow[]; users: Map<
                 time={time}
                 span={COLUMNS.length}
                 cells={[
+                  r.userId && users.has(r.userId) ? (
+                    <Link key="u" href={`/admin/users/${r.userId}`} title={users.get(r.userId)} className="underline-offset-2 hover:underline">
+                      {users.get(r.userId)}
+                    </Link>
+                  ) : r.userId ? (
+                    <span key="u" title={r.userId} className="text-wisteria-deep">
+                      Account deleted
+                    </span>
+                  ) : (
+                    "—"
+                  ),
                   <span key="l" className={r.level === "error" ? "font-bold text-prussian" : "font-semibold text-wisteria-deep"}>
                     {r.level}
                   </span>,
@@ -70,17 +81,6 @@ export function LogTable({ rows, users, courses }: { rows: LogRow[]; users: Map<
                     )}
                   </span>,
                   <Cut key="p">{r.provider ?? ""}</Cut>,
-                  r.userId && users.has(r.userId) ? (
-                    <Link key="u" href={`/admin/users/${r.userId}`} title={users.get(r.userId)} className="underline-offset-2 hover:underline">
-                      {users.get(r.userId)}
-                    </Link>
-                  ) : r.userId ? (
-                    <span key="u" title={r.userId} className="text-wisteria-deep">
-                      Account deleted
-                    </span>
-                  ) : (
-                    "—"
-                  ),
                   <Cut key="c">{courseText}</Cut>,
                   <Cut key="s">{status}</Cut>,
                   duration(r.metadata.request?.ms),
