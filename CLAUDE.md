@@ -697,14 +697,7 @@ All 11 Figma screens are built. Where things live:
   (`api.ts`: classification, file picking, Link pagination; `client.ts`: bearer client with injectable fetch, downloads
   follow the signed redirect without the token) is tested in `tests/canvas/`; migration `20261104100000`, pgTAP 16.
   Token auth only; OAuth needs a developer key from the university's Canvas admins (`docs/SETUP-HOSTED.md` §9).
-- `src/lib/logs/`, `src/lib/server/log.ts` + `log-sink.ts`, `src/instrumentation.ts`, `src/app/admin/logs/` — **the app's log**
-  (2026-11-30, owner): `app_logs` (migration `20261130100000`, service-role only, kept forever, one index
-  `(user_id, at desc)`; `admin_log_summary`) holds warn and error lines and `MILESTONES`; the logger buffers rows on
-  `globalThis` and the sink flushes them after the response (`log.ts` stays dependency-free, the pure parts are in
-  `src/lib/logs/`); `onRequestError` and `POST /api/client-log` (with `src/app/error.tsx`, `global-error.tsx`) add
-  server and browser crashes, `forAdmin` writes `admin.denied`, the MCP route has its own line, and
-  `src/lib/release.ts` (rewritten by the Deploy workflow) stamps each row with its release. Read in the admin view's
-  Logs tab (`/admin/logs`) and "Recent logs" on `/admin/users/[id]`.
+- `src/lib/logs/`, `src/lib/server/log.ts` + `log-sink.ts`, `src/app/admin/logs/` — **the app's log** (2026-11-30, owner): warn and error lines and milestones are stored in `app_logs` and read in the admin view's Logs tab (`/admin/logs`) and "Recent logs" on `/admin/users/[id]`.
 - `src/lib/server/admin.ts` + `admin-queries.ts`, `src/app/admin/`, `src/app/api/admin/*` — **the admin view**
   (2026-11-10, owner-only, read-only): `/admin` (tiles and the users table), `/admin/users` (sortable by spend and
   last active), `/admin/users/[id]` (courses, uploads with run status and cost, spend by step and by day, sessions,
@@ -886,7 +879,7 @@ now, so that part needs rethinking before it's planned.
     on (course, objective, question, run, material);
   - the outcome: `status`, and for every refusal or failure a short stable `reason` code (`no-course`,
     `conflict-structure`, `error`), so one cause can be counted across students; a thrown error adds
-    `errorFields(e)` (class and a bounded message);
+    `errorFields(e)` (class, message and stack, whole (owner, 2026-11-30));
   - where the time went: `ms` total and `log.step("name", …)` around each awaited database, Storage,
     model or network call (`ms_<name>`).
   Levels: `info` success, `warn` an expected refusal (4xx, a deferral), `error` a 5xx or a failure
