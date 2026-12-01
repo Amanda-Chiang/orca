@@ -13,10 +13,16 @@ import { forStudent, ownsCourse, reply } from "@/lib/server/student";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "state.read", route: "/api/state" }, async (student, db, log) => {
     const course = z.uuid().safeParse(new URL(request.url).searchParams.get("course"));
-    if (!course.success) return reply(400, { error: "Name the course: ?course=<id>." });
-    if (!(await ownsCourse(db, student.id, course.data))) return reply(404, { error: "No such course." });
+    if (!course.success) {
+      log.set({ reason: "bad-course" });
+      return reply(400, { error: "Name the course: ?course=<id>." });
+    }
+    if (!(await ownsCourse(db, student.id, course.data))) {
+      log.set({ reason: "no-course" });
+      return reply(404, { error: "No such course." });
+    }
     const state = await readCourseState(supabaseSnapshotStore(db, student.id, course.data));
     return reply(200, { rulesVersion: RULES_VERSION, ...state });
   });

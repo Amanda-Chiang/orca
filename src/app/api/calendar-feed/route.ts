@@ -16,7 +16,7 @@ function siteUrl(request: Request): string {
 }
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => reply(200, await feedStatus(db, student.id)));
+  return forStudent(request, { event: "integration.status", route: "/api/calendar-feed" }, async (student, db) => reply(200, await feedStatus(db, student.id)));
 }
 
 export async function POST(request: Request) {

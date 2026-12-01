@@ -14,7 +14,7 @@ export const runtime = "nodejs";
 const Body = z.object({ token: z.string().trim().min(1).max(400) });
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => reply(200, await notionStatus(db, student.id)));
+  return forStudent(request, { event: "integration.status", route: "/api/notion" }, async (student, db) => reply(200, await notionStatus(db, student.id)));
 }
 
 export async function POST(request: Request) {

@@ -11,7 +11,7 @@ import { timezoneOf, usageToday } from "@/lib/server/usage";
 export const runtime = "nodejs";
 
 export function GET(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "usage.read", route: "/api/usage" }, async (student, db) => {
     const now = new Date();
     const timeZone = await timezoneOf(db, student.id);
     const used = await usageToday(db, student.id, now);

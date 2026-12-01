@@ -24,23 +24,32 @@ const body = z
   .strict();
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "feedback.read", route: "/api/feedback" }, async (student, db) => {
     const spots = await feedbackSpots(db, student.id);
     return reply(200, { spots, dismissals: LIMITS.feedbackDismissals });
   });
 }
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "feedback.record", route: "/api/feedback" }, async (student, db, log) => {
     const parsed = body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "That isn't a feedback message." });
+    if (!parsed.success) {
+      log.set({ reason: "invalid" });
+      return reply(400, { error: "That isn't a feedback message." });
+    }
     const { spot, dismissed = false } = parsed.data;
     const rating = parsed.data.rating ?? null;
     const note = parsed.data.note?.trim() || null;
     const page = parsed.data.page?.trim() || null;
-    if (!dismissed && !rating && !note) return reply(400, { error: "Say something, or pick a thumb." });
+    if (!dismissed && !rating && !note) {
+      log.set({ reason: "empty" });
+      return reply(400, { error: "Say something, or pick a thumb." });
+    }
     const verdict = await rateLimit(db, student.id, "feedback");
-    if (!verdict.ok) return tooManyRequests(verdict);
+    if (!verdict.ok) {
+      log.set({ reason: "rate-limited" });
+      return tooManyRequests(verdict);
+    }
     const id = await recordFeedback(db, student.id, { spot, rating: dismissed ? null : rating, note: dismissed ? null : note, page, dismissed });
     return reply(201, { id });
   });

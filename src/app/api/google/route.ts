@@ -10,7 +10,7 @@ import { forStudent, reply } from "@/lib/server/student";
 export const runtime = "nodejs";
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => reply(200, await googleStatus(db, student.id)));
+  return forStudent(request, { event: "integration.status", route: "/api/google" }, async (student, db) => reply(200, await googleStatus(db, student.id)));
 }
 
 export async function DELETE(request: Request) {

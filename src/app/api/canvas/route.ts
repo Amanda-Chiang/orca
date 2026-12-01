@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 const Body = z.object({ baseUrl: z.string().trim().min(1).max(200), token: z.string().trim().min(1).max(400) });
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => reply(200, await connectionStatus(db, student.id)));
+  return forStudent(request, { event: "integration.status", route: "/api/canvas" }, async (student, db) => reply(200, await connectionStatus(db, student.id)));
 }
 
 export async function POST(request: Request) {

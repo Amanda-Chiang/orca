@@ -31,6 +31,17 @@ export interface EventData {
   "dive.cancel": Record<string, never>;
   "reflect.record": Record<string, never>;
   "heartbeat.beat": Record<string, never>;
+  "state.read": Record<string, never>;
+  "feedback.read": Record<string, never>;
+  "feedback.record": Record<string, never>;
+  "metrics.read": Record<string, never>;
+  "usage.read": Record<string, never>;
+  "study-log.read": Record<string, never>;
+  "study-time.read": Record<string, never>;
+  "study-timer.record": Record<string, never>;
+  "llm.status": Record<string, never>;
+  "llm.models": Record<string, never>;
+  "integration.status": Record<string, never>;
   "admin.read": Record<string, never>;
   "connector.call": Record<string, never>;
   "connector.list": Record<string, never>;
