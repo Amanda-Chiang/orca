@@ -41,6 +41,7 @@ export const CADENCE_STEPS: ReadonlyArray<{ cadence: Cadence; perWeek: number }>
   { cadence: "Never", perWeek: 0 },
   { cadence: "Weekly", perWeek: 1 },
   { cadence: "Twice a week", perWeek: 2 },
+  { cadence: "3 times a week", perWeek: 3 },
   { cadence: "Daily", perWeek: 7 },
 ];
 
@@ -248,6 +249,8 @@ export function cadencePhrase(kind: ReviewKind, cadence: Cadence): string {
   switch (cadence) {
     case "Daily":
       return `daily ${noun}s`;
+    case "3 times a week":
+      return `${noun}s 3 times a week`;
     case "Twice a week":
       return `${noun}s twice a week`;
     case "Weekly":

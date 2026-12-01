@@ -77,15 +77,15 @@ test("plan: need over the weeks before the window, defaults marked as estimates"
   assert.ok(Math.abs(plan.perWeek.careful - (24 + (2 / CADENCE_RULES.careful) * 9) / 3) < 1e-9);
   assert.equal(plan.perSession.quick, 5);
   assert.equal(plan.perSession.deep, 9);
-  // Careful need 16 a week; a dive gives 9 × 0.75 = 6.75, a quick review 3.75: a weekly dive and 3 quick → daily.
-  assert.deepEqual(plan.recommended, { quick: "Daily", deep: "Weekly" });
+  // Careful need 16 a week; a dive gives 9 × 0.75 = 6.75, a quick review 3.75: a weekly dive and 3 quick reviews.
+  assert.deepEqual(plan.recommended, { quick: "3 times a week", deep: "Weekly" });
 });
 
 test("linked: more of one kind means fewer of the other", () => {
   const plan = cadencePlan({ today: "2027-02-01", exam: exam("2027-03-01"), open: { weakSpots: 4, credit: 6 }, history: { ...noHistory, newPerWeek: 1 }, config }) as Plan;
   const withDaily = linkedCadence(plan, "quick", "Daily");
   const withWeekly = linkedCadence(plan, "quick", "Weekly");
-  const order = ["Never", "Weekly", "Twice a week", "Daily"];
+  const order = ["Never", "Weekly", "Twice a week", "3 times a week", "Daily"];
   assert.ok(order.indexOf(withDaily.careful!) <= order.indexOf(withWeekly.careful!));
   assert.equal(withDaily.careful, "Never");
   // Hopeful never asks for more than careful.
@@ -109,5 +109,5 @@ test("longer sessions need fewer of them", () => {
   const short = cadencePlan({ today: "2027-02-01", exam: exam("2027-03-01"), open: { weakSpots: 10, credit: 24 }, history: noHistory, config }) as Plan;
   const long = cadencePlan({ today: "2027-02-01", exam: exam("2027-03-01"), open: { weakSpots: 10, credit: 24 }, history: noHistory, config: { ...config, quick: { duration: "30 min", cadence: "Daily" } } }) as Plan;
   assert.deepEqual(long.recommended, { quick: "Weekly", deep: "Weekly" });
-  assert.deepEqual(short.recommended, { quick: "Daily", deep: "Weekly" });
+  assert.deepEqual(short.recommended, { quick: "3 times a week", deep: "Weekly" });
 });

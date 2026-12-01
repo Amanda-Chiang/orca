@@ -19,8 +19,10 @@ Assumed, for the owner to confirm:
   sessions of a kind in the last 28 days (credit a minute). Shown as an estimate until then.
 - The range is careful (rates × 0.75, new weak spots ÷ 0.75) to hopeful (× 1.25); the recommended
   pair covers the careful need, with a weekly dive and at least a weekly quick review.
-- Advice rounds to the existing cadences (Daily, Twice a week, Weekly, Never); there is no
-  "3 times a week". Nothing is saved until the student presses Use this and Save.
+- Advice rounds to a cadence (Daily, 3 times a week, Twice a week, Weekly, Never). "3 times a week"
+  was added for it (owner, 2026-12-01): its default days are the days before class, then spread
+  through the week (2 and 4 days after the first); without days it rolls every 2 days. Nothing is
+  saved until the student presses Use this and Save.
 
 ### List view History: assumptions (2026-11-25)
 - **Source:** owner, 2026-11-25; `src/components/course/TopicHistory.tsx`, `src/lib/mastery/history.ts`, migration

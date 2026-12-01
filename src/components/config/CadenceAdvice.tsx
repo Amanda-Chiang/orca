@@ -9,8 +9,8 @@ import { type Linked, type Plan, type ReviewKind, cadenceHistory, cadencePhrase,
 import { Button } from "@/components/ui/Button";
 import { InfoTip } from "@/components/ui/InfoTip";
 
-const SHORT: Record<Cadence, string> = { Daily: "daily", "Twice a week": "twice a week", Weekly: "weekly", "1 wk before exam": "in the exam's week", Never: "none" };
-const ORDER: readonly Cadence[] = ["Never", "Weekly", "Twice a week", "Daily"];
+const SHORT: Record<Cadence, string> = { Daily: "daily", "3 times a week": "3 times a week", "Twice a week": "twice a week", Weekly: "weekly", "1 wk before exam": "in the exam's week", Never: "none" };
+const ORDER: readonly Cadence[] = ["Never", "Weekly", "Twice a week", "3 times a week", "Daily"];
 const NOUN: Record<ReviewKind, string> = { quick: "quick reviews", deep: "dives" };
 
 /** "weekly", "weekly to twice a week": the linked cadence from hopeful to careful. */
