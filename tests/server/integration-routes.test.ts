@@ -97,3 +97,40 @@ test("GET /api/canvas/courses: Canvas answering 401 stores integration.auth-lost
     assert.equal(line?.provider, "canvas");
   });
 });
+
+/* ── Notion ── */
+
+test("POST /api/notion: Notion refusing the secret is integration.connect-failed, invalid-token, and the secret stays out", async () => {
+  const secret = "ntn_MARKERnotionSECRET1234567890";
+  const lines = await withFakes((url) => (url.startsWith("https://api.notion.com") ? Response.json({ message: "API token is invalid." }, { status: 401 }) : unexpected(url)), async () => {
+    const { POST } = await import("../../src/app/api/notion/route.ts");
+    const res = await POST(send("POST", "/api/notion", { token: secret }));
+    assert.equal(res.status, 400);
+    const rows = takeBufferedLogs();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event, "integration.connect-failed");
+    assert.equal(rows[0].provider, "notion");
+    assert.equal(rows[0].reason, "invalid-token");
+    assert.ok(!JSON.stringify(rows).includes(secret));
+  });
+  assert.equal(lines.length, 1);
+  assert.ok(!lines[0].includes(secret));
+});
+
+test("GET /api/notion/pages: Notion answering 401 stores integration.auth-lost", async () => {
+  const { encryptToken } = await import("../../src/lib/server/canvas.ts");
+  await withFakes((url) => {
+    if (url.includes("/rest/v1/notion_connections")) return url.includes("select=") ? Response.json({ token_enc: encryptToken("ntn_notionSECRET1234567890abcd") }) : new Response(null, { status: 204 });
+    if (url.includes("/rest/v1/notion_links")) return Response.json([]);
+    if (url.startsWith("https://api.notion.com")) return Response.json({ message: "API token is invalid." }, { status: 401 });
+    return unexpected(url);
+  }, async () => {
+    const { GET } = await import("../../src/app/api/notion/pages/route.ts");
+    const res = await GET(send("GET", "/api/notion/pages"));
+    assert.equal(res.status, 409);
+    const rows = takeBufferedLogs();
+    const lost = rows.find((r) => r.event === "integration.auth-lost");
+    assert.equal(lost?.provider, "notion");
+    assert.equal(rows.find((r) => r.event === "integration.list")?.reason, "auth-lost");
+  });
+});
