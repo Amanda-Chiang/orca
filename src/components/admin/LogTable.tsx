@@ -25,7 +25,7 @@ export function LogTable({ rows, users, courses }: { rows: LogRow[]; users: Map<
               {r.metadata.error && <span className="basis-full text-wisteria-deep">{firstLine(r.metadata.error.message)}</span>}
             </summary>
             <div className="mt-[8px] flex flex-col gap-[6px] text-[13px]">
-              {r.requestId && <p>Request id {r.requestId}: search it in the Vercel or Trigger.dev runtime logs.</p>}
+              {r.requestId && <p>Request id {r.requestId}</p>}
               {Object.entries(r.metadata.ids).map(([k, v]) => (
                 <p key={k}>
                   {k}: {UUID.test(v) && k === "userId" ? <Link href={`/admin/users/${v}`}>{v}</Link> : v}

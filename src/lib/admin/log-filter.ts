@@ -18,6 +18,7 @@ export interface LogFilter {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
 const LEVELS: readonly LevelFilter[] = ["all", "problems", "errors"];
 const SINCES: readonly Since[] = ["24h", "7d", "30d", "all"];
 const PROVIDERS = ["canvas", "notion", "google", "connector", "calendar-feed", "openai", "anthropic"];
@@ -39,15 +40,19 @@ export function parseLogFilter(params: Record<string, string | string[] | undefi
   const id = first(params.beforeId);
   const area = first(params.area);
   const reason = first(params.reason);
+  const areaOk = Boolean(area) && /^[a-z0-9-]+$/.test(area ?? "");
+  if (area && !areaOk) ignored.push("area");
+  const beforeOk = Boolean(at && id) && ISO.test(at ?? "") && !Number.isNaN(Date.parse(at ?? "")) && UUID.test(id ?? "");
+  if ((at || id) && !beforeOk) ignored.push("before");
   return {
     level: pick("level", LEVELS, "problems"),
     since: pick("since", SINCES, "7d"),
     user: userRaw && UUID.test(userRaw) ? userRaw : null,
     userInvalid: Boolean(userRaw) && !UUID.test(userRaw ?? ""),
-    area: area && /^[a-z0-9-]+$/.test(area) ? area : null,
+    area: areaOk ? (area as string) : null,
     provider: providerRaw && PROVIDERS.includes(providerRaw) ? providerRaw : null,
     reason: reason && reason.length > 0 ? reason : null,
-    before: at && id && !Number.isNaN(Date.parse(at)) && UUID.test(id) ? { at, logId: id } : null,
+    before: beforeOk ? { at: at as string, logId: id as string } : null,
     ignored,
   };
 }

@@ -36,3 +36,11 @@ test("user search matches name or email, partly and in any case", () => {
   assert.deepEqual(matchUsers(rows, "bob").map((r) => r.email), ["BOB@x.edu"]);
   assert.deepEqual(matchUsers(rows, "  "), []);
 });
+
+test("a malformed area or cursor is ignored and named", () => {
+  assert.deepEqual(parseLogFilter({ area: "up load" }).ignored, ["area"]);
+  assert.deepEqual(parseLogFilter({ beforeId: "00000000-0000-4000-8000-000000000001" }).ignored, ["before"]);
+  const f = parseLogFilter({ before: "2026-11-30 (x,y)", beforeId: "00000000-0000-4000-8000-000000000001" });
+  assert.equal(f.before, null);
+  assert.deepEqual(f.ignored, ["before"]);
+});
