@@ -87,6 +87,8 @@ function keep(input: Parameters<typeof buildRow>[0]): void {
   if (!verdict.store) return;
   row.metadata.meta.suppressed = verdict.suppressed;
   s.buffer.push(row);
+  // A job's error goes out now: a worker killed later (out of memory, its time limit) would lose it.
+  if (input.level === "error" && input.source === "job") void flushLogs();
 }
 
 /** Write one line, and keep it when it's a warning or an error. */

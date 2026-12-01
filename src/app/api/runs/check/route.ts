@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     // Each check can claim and hand off queued phases, so it is bounded per student.
     const rate = await rateLimit(db, student.id, "runsCheck");
     if (!rate.ok) return tooManyRequests(rate);
-    const next = await checkRuns(db, student.id);
+    const next = await checkRuns(db, student.id, { logSource: "api" });
     return reply(200, { started: next?.job.runId ?? null });
   });
 }

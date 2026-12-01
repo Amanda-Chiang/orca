@@ -46,7 +46,7 @@ export interface EventData {
   "course.settings": { changed: string[] };
   // Uploads
   "upload.start": { kind: "pdf" | "pptx" | "docx" | "text"; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean };
-  "upload.finish": { protocol: "legacy" | "staged"; pages: number | null; topics: number; objectives: number; questions: number; dropped: number; costUsd: number | null };
+  "upload.finish": { protocol: "legacy" | "staged"; pages: number | null; topics: number | null; objectives: number | null; questions: number | null; dropped: number | null; costUsd: number | null };
   "upload.fail": { protocol: "legacy" | "staged"; phase: Phase; step: ModelStep | null; attempt: number | null };
   "upload.pause": { scope: "run" | "course" };
   "upload.resume": { scope: "run" | "course" };

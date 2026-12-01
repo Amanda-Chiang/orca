@@ -29,7 +29,8 @@ type JobRef = { kind: "upload" | "top-up" | "deep-review"; ownerId: string; runI
 export function logJobOutcome(job: JobRef, outcome: JobOutcome): void {
   const base = { source: "job" as const, userId: job.ownerId, runId: job.runId, courseId: job.courseId ?? (outcome.status === "done" ? outcome.run.courseId : null), ids: job.materialId ? { materialId: job.materialId } : undefined };
   if (outcome.status === "failed") {
-    const error = new Error(outcome.error);
+    // A plain object: an Error built here would carry the logger's stack, not the job's.
+    const error = { name: "JobFailed", message: outcome.error };
     if (job.kind === "upload") logEvent("error", "upload.fail", { ...base, reason: "job-failed", error, data: { protocol: "legacy", phase: null, step: null, attempt: null } });
     else if (job.kind === "top-up") logEvent("error", "topup.fail", { ...base, reason: "job-failed", error, data: { trigger: job.trigger ?? null, step: null } });
     else logEvent("error", "dive.fail", { ...base, reason: "job-failed", error, data: { step: null } });

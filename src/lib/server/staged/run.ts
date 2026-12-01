@@ -178,9 +178,11 @@ export async function runPipelineStage(job: StageJob): Promise<void> {
       }
       const committed = await pipelineRpc<{ inserted?: number } | null>(db, "commit_questions", { ...writingLease(job, task.runId), questions: questionRows(written), dropped });
       await pipelineRpc(db, "finish", { ...job });
-      // The questions phase is the run's last. Topics and objectives were counted in the structure phase
-      // and live on the run row, not here: 0 (not read again). `dropped` is this phase's only.
-      logEvent("info", "upload.finish", { source: "job", userId: job.ownerId, courseId: task.courseId, runId: task.runId, ids: { materialId: task.materialId }, data: { protocol: "staged", pages: pages.length, topics: 0, objectives: 0, questions: committed?.inserted ?? 0, dropped: dropped.length, costUsd: null } });
+      // The questions phase is the run's last. A duplicate or late delivery never gets here: `finish`
+      // refuses a run that's already done ("Stale pipeline attempt"), so this logs once per run.
+      // Topics, objectives and every drop were counted on the run row: read once; unknown (null) if that fails.
+      const finished = await store.run(task.runId).catch(() => null);
+      logEvent("info", "upload.finish", { source: "job", userId: job.ownerId, courseId: task.courseId, runId: task.runId, ids: { materialId: task.materialId }, data: { protocol: "staged", pages: pages.length, topics: finished ? finished.topicsCreated.length : null, objectives: finished ? finished.objectivesCreated.length : null, questions: typeof committed?.inserted === "number" ? committed.inserted : null, dropped: finished ? finished.dropped.length : null, costUsd: null } });
     }
   } catch (error) {
     lost(error);

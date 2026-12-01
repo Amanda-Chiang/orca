@@ -42,9 +42,11 @@ export async function GET(request: Request) {
     const owners = await log.step("owners", () => ownersWithPendingRuns(db));
     const failures: string[] = [];
     let started = 0;
+    let killed = 0;
+    const onDead = (n: number) => { killed += n; };
     for (const ownerId of owners) {
       try {
-        if (await log.step("check", () => checkRuns(db, ownerId))) started++;
+        if (await log.step("check", () => checkRuns(db, ownerId, { logSource: "cron", onDead }))) started++;
       } catch (e) {
         // One student's trouble doesn't stop the sweep for the rest (the line's `failures` counts it).
         failures.push(e instanceof Error ? e.message : String(e));
@@ -58,8 +60,8 @@ export async function GET(request: Request) {
       failures.push(`flags: ${e instanceof Error ? e.message : String(e)}`);
     }
     failures.push(...flags.failures.map((f) => `flags ${f}`));
-    // Dead runs are failed by an update that returns nothing (failDeadRuns), so how many it killed isn't known here: 0.
-    log.milestone("cron.runs", { killed: 0, resumed: started });
+    // Each dead run has its own `run.dead` row (failDeadRuns); staged uploads' dead tasks are the database's cleanup, not counted here.
+    log.milestone("cron.runs", { killed, resumed: started });
     log.set({ students: owners.length, topUps: flags.started, failures: failures.length });
     if (failures.length) {
       log.fail(new Error(failures.join("\n")));

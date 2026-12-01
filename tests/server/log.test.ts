@@ -82,3 +82,20 @@ test("a logged error is marked, so onRequestError can skip it", () => {
   markLogged("a string");
   assert.equal(wasLogged("a string"), false, "primitives can't be marked");
 });
+
+test("a job's error row reaches the sink without an explicit flush; an api error waits for one", async () => {
+  takeBufferedLogs();
+  const stored: string[] = [];
+  setLogSink(async (rows) => void stored.push(...rows.map((r) => r.event)));
+  try {
+    quiet(() => logEvent("error", "relink.fail", { source: "api", userId: U, data: {} }));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(stored, [], "a request's rows flush after its response");
+    quiet(() => logEvent("error", "model.fail", { source: "job", userId: U, data: { model: "m", step: "generate", attempt: null } }));
+    await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(stored, ["relink.fail", "model.fail"]);
+  } finally {
+    setLogSink(null);
+    takeBufferedLogs();
+  }
+});
