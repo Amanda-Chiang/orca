@@ -26,6 +26,10 @@ export interface EventData {
   // Requests whose route has no event of its own, and the routine ones (stored only when refused or failed).
   "api.unnamed": Record<string, never>;
   "evidence.record": Record<string, never>;
+  "runs.check": Record<string, never>;
+  "topup.start": { trigger: "session" | "flag" };
+  "dive.cancel": Record<string, never>;
+  "reflect.record": Record<string, never>;
   "heartbeat.beat": Record<string, never>;
   "admin.read": Record<string, never>;
   "connector.call": Record<string, never>;
