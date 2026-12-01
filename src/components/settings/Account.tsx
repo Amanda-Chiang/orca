@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { InfoTip } from "@/components/ui/InfoTip";
 import { Select } from "@/components/ui/Select";
+import { phoneProblem } from "@/lib/auth/phone-error";
+import { errorOf, pagePattern, reportClient } from "@/lib/client-log";
 import { useOrca } from "@/lib/store";
 import { browserSupabase } from "@/lib/supabase/browser";
 
@@ -128,7 +130,12 @@ export function AccountCard() {
     setNotice(null);
     const { error } = await browserSupabase().auth.updateUser({ phone: value });
     setChangingPhone(false);
-    if (error) return setProblem(error.message);
+    if (error) {
+      const said = phoneProblem(error);
+      // Supabase's message never carries the number; the number itself is never reported.
+      reportClient({ event: "client.save-fail", route: pagePattern(window.location.pathname), error: errorOf(error), data: { operation: `account.phone.${said.kind}`, status: error.status ?? null, failedRequestId: null } });
+      return setProblem(said.message);
+    }
     setPhoneCode("");
     setNotice("We sent a confirmation code to that phone number. Enter it below to finish the change.");
   };

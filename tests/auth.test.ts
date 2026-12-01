@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isGuestOnlyPath, isPublicPath, safeNext } from "../src/lib/auth/paths.ts";
 import { SiteUrlError, linkOrigin } from "../src/lib/auth/site.ts";
+import { phoneProblem } from "../src/lib/auth/phone-error.ts";
 import { passwordProblem, validEmail } from "../src/lib/auth/validate.ts";
 import { contentSecurityPolicy } from "../src/lib/csp.ts";
 
@@ -49,4 +50,12 @@ test("emailed links come from SITE_URL; production never builds them from the Ho
   assert.throws(() => linkOrigin({ siteUrl: undefined, production: false, host: "evil.example/path", proto: null }), SiteUrlError);
   // Production without SITE_URL: no link, whatever the request says.
   assert.throws(() => linkOrigin({ siteUrl: undefined, production: true, host: "orca.example", proto: "https" }), SiteUrlError);
+});
+
+test("a phone change without an SMS provider reads as unavailable, other errors keep their message", () => {
+  assert.equal(phoneProblem({ message: "Unable to get SMS provider" }).kind, "no-sms");
+  assert.equal(phoneProblem({ message: "Phone logins are disabled", code: "phone_provider_disabled" }).kind, "no-sms");
+  assert.ok(!phoneProblem({ message: "Unable to get SMS provider" }).message.includes("SMS provider"));
+  assert.deepEqual(phoneProblem({ message: "Invalid phone number format", code: "validation_failed" }), { kind: "other", message: "Invalid phone number format" });
+  assert.equal(phoneProblem({ message: "Error sending sms OTP", code: "sms_send_failed" }).kind, "other");
 });
