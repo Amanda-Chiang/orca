@@ -105,8 +105,11 @@ test.describe("sign up", () => {
 
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/sign-in/);
+    // Signed out, the front door is the landing page; a student's page asks for a log-in again.
     await page.goto("/");
-    await expect(page).toHaveURL(/\/sign-in\?next=%2F$/);
+    await expect(page).toHaveURL(/\/about$/);
+    await page.goto("/settings");
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fsettings$/);
   });
 });
 

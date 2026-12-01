@@ -67,6 +67,8 @@ export async function proxy(request: NextRequest) {
   };
 
   if (pathname.startsWith("/api/")) return response;
+  // A signed-out visitor to the front door gets the landing page, not a log-in form.
+  if (!signedIn && pathname === "/") return redirect("/about");
   if (!signedIn && !isPublicPath(pathname)) {
     return redirect(`/sign-in?next=${encodeURIComponent(pathname + search)}`);
   }
