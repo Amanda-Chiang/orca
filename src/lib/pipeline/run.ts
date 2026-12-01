@@ -18,7 +18,7 @@ import { flaggedFor } from "./flagged.ts";
 import { struggledItemOk } from "./marked.ts";
 import type { OrcaNotes } from "./notes.ts";
 import { DIRECTIONAL, KIND_RANK, LOOP_REASON, closesLoop, pairKey } from "../course/links.ts";
-import { QUESTIONS_PER_OBJECTIVE, promptKey, writesQuestions } from "./questions.ts";
+import { QUESTIONS_PER_OBJECTIVE, promptKey, topicsOnly } from "./questions.ts";
 import { mathProblem } from "../math-text.ts";
 import { courseObjectiveWeights } from "../course/weights.ts";
 import { WARM_UP_WRITES } from "../mastery/warmup.ts";
@@ -617,10 +617,6 @@ export function uploadWritingTargets(input: RunInput, plan: Pick<UploadPlan, "ne
   const topicsNow = new Map(allTopics().map((t) => [t.id, { ...t, source: sourceOf(t.id) }]));
   const byTopic = new Map<string, { targets: WriteTarget[]; pages: Set<number> }>();
   if (input.material.heldBack) return { byTopic, topicsNow };
-  if (!writesQuestions(input.material)) {
-    dropped.push({ prompt: `Questions from ${input.material.filename}`, reason: "skipped: a syllabus lists the course's topics but doesn't teach them, so Orca mapped them and writes their questions from the lectures and notes" });
-    return { byTopic, topicsNow };
-  }
   for (const id of new Set(flags.map((f) => f.objectiveId))) {
     const o = objectiveById.get(id)!;
     if (o.review === "archived") continue;
@@ -699,6 +695,8 @@ export async function writeQuestions(
   const progress = deps.onProgress ?? (() => {});
   const dropped: PipelineRun["dropped"] = [];
   const facts = input.facts ?? materialFacts(input.pages);
+  // From a syllabus every question is general knowledge on the topic: no anchor, not course-specific.
+  const general = topicsOnly(input.material);
   /* Write */
   const targets = deps.claimWriting ? await deps.claimWriting(input) : input.targets;
   const touched = targets.map((t) => ({ o: t.objective, asked: t.existing.map((q) => q.prompt), need: t.need }));
@@ -735,7 +733,7 @@ export async function writeQuestions(
             material: { filename: input.material.filename, type: input.material.type },
             pages: input.pages,
             topic: { name: topic.name, summary: topic.summary ?? "" },
-            objectives: xs.map(({ o, asked, need }) => ({ id: o.id, name: o.name, description: o.description, origin: o.origin, need, existingPrompts: asked })),
+            objectives: xs.map(({ o, asked, need }) => ({ id: o.id, name: o.name, description: o.description, origin: general ? "inferred" : o.origin, need, existingPrompts: asked })),
             ...(input.flagged?.length ? { flagged: flaggedFor(input.flagged, new Set(xs.map((x) => x.o.id))) } : {}),
             ...(input.notes ? { notes: input.notes } : {}),
           });
@@ -749,7 +747,7 @@ export async function writeQuestions(
               continue;
             }
             if ((count.get(g.objectiveId) ?? 0) >= target.need) continue;
-            const inferred = target.o.origin === "inferred";
+            const inferred = general || target.o.origin === "inferred";
             const problem = structuralProblem(g, inferred);
             if (problem) {
               dropped.push({ prompt: shown(g.prompt, 1200), reason: problem });
@@ -810,8 +808,9 @@ export async function writeQuestions(
               figureSlide: g.figureSlide,
               q: {
                 id: newId(),
-                materialId: input.material.id,
+                ...(general ? {} : { materialId: input.material.id }),
                 objectiveId: g.objectiveId,
+                ...(general && target.o.origin !== "inferred" ? { unanchored: true as const } : {}),
                 ...(input.deep ? { deep: true } : {}),
                 kind: g.kind,
                 tier: g.tier,

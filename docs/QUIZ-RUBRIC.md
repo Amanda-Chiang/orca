@@ -83,8 +83,10 @@ from these rules (`src/lib/pipeline/prompts.ts`). No model checks generated ques
    slide isn't enough; understanding it is.
    Never test the course's paperwork either (2026-12-01): no question about which lecture, week or
    chapter covers something, what a syllabus or schedule lists, or a reading plan, and never tell
-   the student to set aside the subject's standard equations. A syllabus is never a question source
-   (`writesQuestions` in `src/lib/pipeline/questions.ts`): it maps topics; lectures and notes teach them.
+   the student to set aside the subject's standard equations. A syllabus only maps topics: questions
+   come from a lecture or notes that teach the objective, and when the syllabus is the only source,
+   a standard general-knowledge question on the topic at the course's level, with no anchor
+   (`topicsOnly` in `src/lib/pipeline/questions.ts`).
 
 ## Form
 

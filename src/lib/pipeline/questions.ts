@@ -3,15 +3,13 @@
 import type { Material } from "../data.ts";
 
 /**
- * Whether questions may be written from this material. A syllabus names topics and when they're taught
- * but teaches none of them, so questions written from it test the course's schedule ("which lecture
- * covers capacitors?") instead of the skill (2026-12-01, a dive question built from a lecture list). It
- * still maps topics and objectives. A held-back material is kept fresh for a practice test.
+ * A syllabus names the course's topics and when they're taught but teaches none of them (2026-12-01:
+ * a dive written from a lecture list asked which lecture covers capacitors). Questions are written from
+ * a lecture or notes that teach the objective when there is one; written from a syllabus, they treat it
+ * as the topic and the course's scope only: a standard question on the skill from general knowledge,
+ * with no anchor (`unanchored`), never about the syllabus itself (owner, 2026-12-01).
  */
-export const writesQuestions = (m: Pick<Material, "type" | "heldBack">): boolean => m.type !== "Syllabus" && !m.heldBack;
-
-/** Why an objective named only in the syllabus gets no questions, as the run's left-out list says it. */
-export const SYLLABUS_ONLY_REASON = "it's only named in the syllabus, which lists topics but doesn't teach them; add the lecture or notes that teach it";
+export const topicsOnly = (m: Pick<Material, "type">): boolean => m.type === "Syllabus";
 
 /**
  * The key for spotting a question the course already has: case, Unicode forms and spacing don't
