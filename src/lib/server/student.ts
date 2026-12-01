@@ -34,6 +34,7 @@ export function routePattern(request: Request): string {
   try {
     return routePatternOf(new URL(request.url).pathname);
   } catch {
+    // A request's URL always parses; "unknown" names the route if it ever doesn't.
     return "unknown";
   }
 }

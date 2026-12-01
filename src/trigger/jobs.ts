@@ -10,21 +10,32 @@ import { JOB_MAX_SECONDS, type DeepReviewJob, type MaterialJob, type TopUpJob } 
 import { runDeepReviewJob, runMaterialJob, runTopUpJob } from "@/lib/server/jobs/run";
 import { failRunFromTask, ownersWithPendingRuns, resumeNext } from "@/lib/server/jobs/start";
 import { adminClient } from "@/lib/supabase/server";
+import { flushLogs, logEvent } from "@/lib/server/log";
+import { ensureLogSink } from "@/lib/server/log-sink";
+
+ensureLogSink();
 
 /**
  * A task killed at its time limit, or one that threw past the job's own handling, never reaches the
  * job's final save: the run stayed "running" for 40 minutes and blocked the student's queue until
  * the dead-run sweep (2026-11-08). The failure hook marks it failed at once.
  */
-const failed = (job: { ownerId: string; runId: string }, error: unknown) =>
-  failRunFromTask(adminClient(), job.ownerId, job.runId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+const taskFailed = async (ownerId: string, runId: string | null, error: unknown, kind: "upload" | "top-up" | "deep-review" | "staged-upload") => {
+  logEvent("error", "job.step-fail", { source: "job", userId: ownerId, runId, reason: "task-failed", error, data: { job: kind, phase: null, step: null, attempt: null } });
+  await flushLogs();
+};
+const failed = async (job: { ownerId: string; runId: string }, error: unknown, kind: "upload" | "top-up" | "deep-review") => {
+  await taskFailed(job.ownerId, job.runId, error, kind);
+  // Silent: the line above already says the task failed, and a run left "running" is failed by the dead-run sweep.
+  await failRunFromTask(adminClient(), job.ownerId, job.runId, error instanceof Error ? error.message : String(error)).catch(() => undefined);
+};
 
 export const processMaterialTask = task({
   id: "process-material",
   retry: { maxAttempts: 1 },
   maxDuration: JOB_MAX_SECONDS.upload,
   run: (payload: MaterialJob) => runMaterialJob(payload),
-  onFailure: ({ payload, error }) => failed(payload, error),
+  onFailure: ({ payload, error }) => failed(payload, error, "upload"),
 });
 
 export const topUpTask = task({
@@ -32,7 +43,7 @@ export const topUpTask = task({
   retry: { maxAttempts: 1 },
   maxDuration: JOB_MAX_SECONDS["top-up"],
   run: (payload: TopUpJob) => runTopUpJob(payload),
-  onFailure: ({ payload, error }) => failed(payload, error),
+  onFailure: ({ payload, error }) => failed(payload, error, "top-up"),
 });
 
 export const deepReviewTask = task({
@@ -40,7 +51,7 @@ export const deepReviewTask = task({
   retry: { maxAttempts: 1 },
   maxDuration: JOB_MAX_SECONDS["deep-review"],
   run: (payload: DeepReviewJob) => runDeepReviewJob(payload),
-  onFailure: ({ payload, error }) => failed(payload, error),
+  onFailure: ({ payload, error }) => failed(payload, error, "deep-review"),
 });
 
 /**
@@ -73,7 +84,13 @@ export const stagedUploadTask = task({
   run: async (payload: import("@/lib/jobs/staged/types").StageJob) => {
     const { runPipelineStage } = await import("@/lib/server/staged/run");
     const { scheduleStages } = await import("@/lib/server/staged/schedule");
-    await runPipelineStage(payload);
-    await scheduleStages(adminClient(), payload.ownerId, "now");
+    try {
+      await runPipelineStage(payload);
+      await scheduleStages(adminClient(), payload.ownerId, "now");
+    } finally {
+      await flushLogs();
+    }
   },
+  // A stage job carries no run id (only its task's), and the staged pipeline fails its own runs: log only.
+  onFailure: ({ payload, error }) => taskFailed(payload.ownerId, null, error, "staged-upload"),
 });

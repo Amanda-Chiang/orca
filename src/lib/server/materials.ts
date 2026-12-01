@@ -269,6 +269,7 @@ export async function processUpload(db: OrcaSupabase, ownerId: string, id: strin
     return reply(200, out);
   } catch (e) {
     // Never leave it "reading": say what went wrong on the material, then let the route answer 500.
+    // Silent: the error is rethrown (the route logs it), and a material left "reading" is reclaimed after `staleReadingMs`.
     await setFailed(`Orca couldn't read this file: ${e instanceof Error ? e.message : String(e)}`).catch(() => undefined);
     throw e;
   }

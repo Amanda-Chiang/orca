@@ -143,6 +143,7 @@ export async function disconnectGoogle(db: OrcaSupabase, ownerId: string): Promi
   if (error) throw new Error(`Couldn't read the Google connection: ${error.message}`);
   if (!data) return;
   if (!data.broken_at) {
+    // Best effort: Orca's copy of the token is deleted below either way, so a failed revoke leaves nothing usable.
     await fetch(REVOKE_ENDPOINT, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: decryptToken(data.refresh_token_enc) }), signal: AbortSignal.timeout(10_000) }).catch(() => null);
   }
   const { error: deleteError } = await connections(db).delete().eq("owner_id", ownerId);

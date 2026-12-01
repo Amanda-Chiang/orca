@@ -3,6 +3,8 @@ import { catchUpFlags } from "@/lib/server/flag-top-up";
 import { checkRuns, ownersWithPendingRuns } from "@/lib/server/jobs/start";
 import { adminClient } from "@/lib/supabase/server";
 import { NO_STORE } from "@/lib/server/student";
+import { markLogged, requestLog } from "@/lib/server/log";
+import { ensureLogSink, scheduleFlush } from "@/lib/server/log-sink";
 
 /**
  * GET → the scheduled sweep (a Vercel cron job; Vercel sends `Authorization: Bearer $CRON_SECRET`):
@@ -22,28 +24,55 @@ function authorized(header: string | null, secret: string): boolean {
 }
 
 export async function GET(request: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return json(503, { error: "CRON_SECRET isn't set, so the sweep is off." });
-  if (!authorized(request.headers.get("authorization"), secret)) return json(401, { error: "Not the scheduler." });
-  const db = adminClient();
-  const owners = await ownersWithPendingRuns(db);
-  const failures: string[] = [];
-  let started = 0;
-  for (const ownerId of owners) {
-    try {
-      if (await checkRuns(db, ownerId)) started++;
-    } catch (e) {
-      // One student's trouble doesn't stop the sweep for the rest.
-      failures.push(e instanceof Error ? e.message : String(e));
-    }
-  }
-  // Then the other promise: flagged objectives still without questions get a top-up asked for (2026-11-10).
-  let flags: Awaited<ReturnType<typeof catchUpFlags>> = { courses: 0, started: 0, failures: [] };
+  ensureLogSink();
+  const log = requestLog("cron.runs", {}, { source: "cron", route: "/api/cron/runs", method: "GET" });
   try {
-    flags = await catchUpFlags(db);
+    const secret = process.env.CRON_SECRET;
+    if (!secret) {
+      log.set({ reason: "no-secret" });
+      log.end(503);
+      return json(503, { error: "CRON_SECRET isn't set, so the sweep is off." });
+    }
+    if (!authorized(request.headers.get("authorization"), secret)) {
+      log.set({ reason: "bad-secret" });
+      log.end(401);
+      return json(401, { error: "Not the scheduler." });
+    }
+    const db = adminClient();
+    const owners = await log.step("owners", () => ownersWithPendingRuns(db));
+    const failures: string[] = [];
+    let started = 0;
+    for (const ownerId of owners) {
+      try {
+        if (await log.step("check", () => checkRuns(db, ownerId))) started++;
+      } catch (e) {
+        // One student's trouble doesn't stop the sweep for the rest (the line's `failures` counts it).
+        failures.push(e instanceof Error ? e.message : String(e));
+      }
+    }
+    // Then the other promise: flagged objectives still without questions get a top-up asked for (2026-11-10).
+    let flags: Awaited<ReturnType<typeof catchUpFlags>> = { courses: 0, started: 0, failures: [] };
+    try {
+      flags = await log.step("flags", () => catchUpFlags(db));
+    } catch (e) {
+      failures.push(`flags: ${e instanceof Error ? e.message : String(e)}`);
+    }
+    failures.push(...flags.failures.map((f) => `flags ${f}`));
+    // Dead runs are failed by an update that returns nothing (failDeadRuns), so how many it killed isn't known here: 0.
+    log.milestone("cron.runs", { killed: 0, resumed: started });
+    log.set({ students: owners.length, topUps: flags.started, failures: failures.length });
+    if (failures.length) {
+      log.fail(new Error(failures.join("\n")));
+      log.set({ reason: "sweep-failures" });
+    }
+    log.end(failures.length ? 500 : 200);
+    return json(failures.length ? 500 : 200, { students: owners.length, started, flaggedCourses: flags.courses, topUps: flags.started, failures });
   } catch (e) {
-    failures.push(`flags: ${e instanceof Error ? e.message : String(e)}`);
+    log.fail(e);
+    log.end(500);
+    markLogged(e);
+    throw e;
+  } finally {
+    scheduleFlush();
   }
-  failures.push(...flags.failures.map((f) => `flags ${f}`));
-  return json(failures.length ? 500 : 200, { students: owners.length, started, flaggedCourses: flags.courses, topUps: flags.started, failures });
 }

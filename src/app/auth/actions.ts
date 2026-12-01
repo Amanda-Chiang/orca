@@ -8,6 +8,8 @@ import { SiteUrlError, linkOrigin, siteUrl } from "@/lib/auth/site";
 import { passwordProblem, validEmail } from "@/lib/auth/validate";
 import { SupabaseNotConfiguredError } from "@/lib/supabase/env";
 import { cookieClient } from "@/lib/supabase/server";
+import { logEvent } from "@/lib/server/log";
+import { ensureLogSink, scheduleFlush } from "@/lib/server/log-sink";
 
 /**
  * What a form shows after submitting: an error, or a notice (the next step, e.g. "check your email").
@@ -40,7 +42,9 @@ async function withClient(run: (client: Awaited<ReturnType<typeof cookieClient>>
   } catch (e) {
     if (e instanceof SupabaseNotConfiguredError) return { error: e.message };
     if (e instanceof SiteUrlError) {
-      console.error(`auth: ${e.message}`);
+      ensureLogSink();
+      logEvent("error", "server.error", { source: "server", reason: "site-url", error: e, data: { routeType: "action" } });
+      scheduleFlush();
       return { error: "Orca can't send email links right now (its site address isn't configured). Try again later." };
     }
     throw e;

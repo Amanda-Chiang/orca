@@ -54,6 +54,7 @@ function routeOf(request: Request): string {
     u.searchParams.delete("q");
     return u.pathname + u.search;
   } catch {
+    // A request's URL always parses; the raw one is the fallback.
     return request.url;
   }
 }

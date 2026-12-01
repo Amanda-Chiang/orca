@@ -5,6 +5,7 @@ import type { stagedUploadTask } from "@/trigger/jobs";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 import type { StageJob } from "@/lib/jobs/staged/types";
 import { pipelineRpc } from "./db";
+import { flushLogs, logEvent } from "@/lib/server/log";
 
 /** The students with an upload loop running in this server (inline jobs). */
 const LOOPS = new Map<string, { again: boolean }>();
@@ -51,7 +52,7 @@ export async function scheduleStages(db: OrcaSupabase, ownerId: string, mode: "a
             } catch (error) {
               // The database didn't answer (e.g. its connections are all taken): wait longer each
               // time, and give up after a few; the sweep and the pages' checks start it again later.
-              if (++failures >= CLAIM_TRIES) { console.error(`Upload loop for ${ownerId} stopped: ${error instanceof Error ? error.message : String(error)}`); await Promise.all(active); return; }
+              if (++failures >= CLAIM_TRIES) { logEvent("error", "job.step-fail", { source: "job", userId: ownerId, reason: "upload-loop-stopped", error, data: { job: "staged-upload", phase: null, step: null, attempt: failures } }); await flushLogs(); await Promise.all(active); return; }
               await new Promise((r) => setTimeout(r, Math.min(30_000, 2_000 * 2 ** (failures - 1))));
               break;
             }

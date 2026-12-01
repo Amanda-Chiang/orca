@@ -11,6 +11,7 @@ import { adminClient } from "@/lib/supabase/server";
 import { pageRenderer, figureRenderer } from "@/lib/server/figures";
 import { makeThumbnails } from "@/lib/server/thumbnails";
 import { stepCaller } from "@/lib/server/model";
+import { flushLogs, logEvent } from "@/lib/server/log";
 import { describeFigures, transcribePages } from "@/lib/pipeline/transcribe";
 import { type CallStep, type RunInput, runUpload, uploadWritingTargets, writeQuestions } from "@/lib/pipeline/run";
 import { applyUploadPlan } from "@/lib/pipeline/apply";
@@ -96,7 +97,7 @@ export async function runPipelineStage(job: StageJob): Promise<void> {
         const snapshot = await pipelineSnapshot(db, job.ownerId, task.courseId);
         const prep = task.checkpoint as { warnings?: Array<{ n: number; reason: string }>; markers?: string | null } | null;
         const input: RunInput = { course: snapshot.course, ...snapshot.structure, material, materials, pages, notes: loaded.notes, markers: prep?.markers ?? loaded.markers, flagged: await store.flagged(task.courseId), runId: task.runId, model: (await store.run(task.runId))!.model, now: new Date().toISOString() };
-        const plan = await runUpload(input, { call, newId: () => crypto.randomUUID(), structureOnly: true, onProgress: (progress) => { void checkpoint({ progress }).catch(() => {}); } });
+        const plan = await runUpload(input, { call, newId: () => crypto.randomUUID(), structureOnly: true, onProgress: (progress) => { void checkpoint({ progress }).catch(() => {}); /* progress is advisory; a lost lease is caught at the next awaited checkpoint */ } });
         for (const w of prep?.warnings ?? []) plan.run.dropped.push({ prompt: `Page ${w.n}`, reason: `kept the file's text: ${w.reason}` });
         const { byTopic } = uploadWritingTargets(input, plan);
         const flagged = new Set(plan.flags.map((f) => f.objectiveId));
@@ -175,13 +176,19 @@ export async function runPipelineStage(job: StageJob): Promise<void> {
           return want && o && o.review !== "archived" ? [{ objectiveId: id, desired: want }] : [];
         }));
       }
-      await pipelineRpc(db, "commit_questions", { ...writingLease(job, task.runId), questions: questionRows(written), dropped });
+      const committed = await pipelineRpc<{ inserted?: number } | null>(db, "commit_questions", { ...writingLease(job, task.runId), questions: questionRows(written), dropped });
       await pipelineRpc(db, "finish", { ...job });
+      // The questions phase is the run's last. Topics and objectives were counted in the structure phase
+      // and live on the run row, not here: 0 (not read again). `dropped` is this phase's only.
+      logEvent("info", "upload.finish", { source: "job", userId: job.ownerId, courseId: task.courseId, runId: task.runId, ids: { materialId: task.materialId }, data: { protocol: "staged", pages: pages.length, topics: 0, objectives: 0, questions: committed?.inserted ?? 0, dropped: dropped.length, costUsd: null } });
     }
   } catch (error) {
     lost(error);
     if (leaseLost) return; // another attempt owns the task now, or the sweep will requeue it
     const deferred = error instanceof PipelineDeferred || (error instanceof Error && "code" in error && error.code === "55P03");
+    const where = { source: "job" as const, userId: job.ownerId, courseId: task.courseId, runId: task.runId, ids: { materialId: task.materialId }, error };
+    if (deferred) logEvent("warn", "job.step-fail", { ...where, reason: `deferred-${error instanceof PipelineDeferred ? error.reason : "lock"}`, data: { job: "staged-upload", phase: task.phase, step: null, attempt: task.attempt } });
+    else logEvent("error", "upload.fail", { ...where, reason: "stage-failed", data: { protocol: "staged", phase: task.phase, step: null, attempt: task.attempt } });
     try { await pipelineRpc(db, "fail", { ...job, waiting: deferred, error: error instanceof Error ? error.message : String(error) }); } catch { /* stop/lease replacement won; never revive it */ }
-  } finally { clearInterval(heartbeat); }
+  } finally { clearInterval(heartbeat); await flushLogs(); }
 }
