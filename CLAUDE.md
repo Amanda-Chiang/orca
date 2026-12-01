@@ -237,6 +237,11 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   reservation (`IMAGE_TOKEN_BOUND`, `src/lib/llm-server.ts`); the last 4 provider slots are kept for grading
   (other calls stop at `ORCA_MODEL_CONCURRENCY` - 4; migration `20261124160000`). The branch's `staged_upload_limits` migration was
   renumbered `20261124105000` (it clashed with main's `.docx` one).
+- **Recommended pace** (2026-12-01, owner): a course's settings show, under the review rows, a highlighted
+  quick review + dive cadence for the next exam (`CadenceAdvice`, `data-part="cadence-advice"`), with Use this; the two
+  are linked (change one, the line gives the other as a range). Pure model in `src/lib/mastery/cadence.ts` (need in
+  mastery credit over the weeks before the exam's window, rates from the student's last 28 days or labelled defaults);
+  inside the window it defers to the cram plan. Assumptions in `docs/TO-DISCUSS.md`.
 - **Upload toasts** (2026-11-08, `src/components/layout/UploadToasts.tsx`, mounted in `providers.tsx`): an upload
   that finishes (done or failed) while the app is open, from any tab or device, pops a toast unless the student is on
   that course's uploads; uploads of one course finishing while its toast is up share it. One upload's toast opens

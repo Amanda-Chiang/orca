@@ -6,6 +6,22 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Recommended pace before an exam: assumptions (2026-12-01)
+
+Course settings show a recommended quick review and dive cadence for the next exam, linked so
+changing one gives the other (`src/lib/mastery/cadence.ts`, `src/components/config/CadenceAdvice.tsx`).
+Assumed, for the owner to confirm:
+- The goal is to clear the exam's weak spots before its 7-day window opens (cram mode plans that week).
+- Work is counted in mastery credit: a learning or mixed-up weak spot needs the rest of the 3 credits
+  (at least 1), a fading one a check (1); each new weak spot needs 3.
+- Defaults until there's history: 2 new weak spots a week, 0.5 credit a minute of quick review and
+  0.3 a minute of dive. Measured instead after 14 days of evidence (new weak spots) and 3 finished
+  sessions of a kind in the last 28 days (credit a minute). Shown as an estimate until then.
+- The range is careful (rates × 0.75, new weak spots ÷ 0.75) to hopeful (× 1.25); the recommended
+  pair covers the careful need, with a weekly dive and at least a weekly quick review.
+- Advice rounds to the existing cadences (Daily, Twice a week, Weekly, Never); there is no
+  "3 times a week". Nothing is saved until the student presses Use this and Save.
+
 ### List view History: assumptions (2026-11-25)
 - **Source:** owner, 2026-11-25; `src/components/course/TopicHistory.tsx`, `src/lib/mastery/history.ts`, migration
   `20261125090000_answer_grader_note.sql`.
