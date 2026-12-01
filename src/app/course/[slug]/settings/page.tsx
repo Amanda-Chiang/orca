@@ -13,6 +13,7 @@ import { ConfigRow, REVIEW_LABELS } from "@/components/config/ConfigRow";
 import { NotesForOrca } from "@/components/config/NotesForOrca";
 import { ClassMeetings, FromGoogleCalendar, meetingProblem } from "@/components/config/ClassMeetings";
 import { ReviewDays } from "@/components/config/ReviewDays";
+import { CadenceAdvice } from "@/components/config/CadenceAdvice";
 import { DeleteCourse } from "@/components/config/DeleteCourse";
 import { classCadence } from "@/lib/mastery/review-days";
 import { fadeUp, stagger } from "@/lib/motion";
@@ -42,6 +43,8 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
   const [problem, setProblem] = useState<string | null>(null);
   /** The student changed the quick review's cadence by hand on this page: class times stop moving it. */
   const [quickSetByHand, setQuickSetByHand] = useState(false);
+  /** The review the student last changed: the pace advice gives the other one. */
+  const [changedKind, setChangedKind] = useState<"quick" | "deep">("quick");
 
   if (!course) {
     return (
@@ -119,6 +122,7 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
                       row={config[key]}
                       onChange={(row) => {
                         if (key === "quick" && row.cadence !== config.quick.cadence) setQuickSetByHand(true);
+                        if (key !== "exam") setChangedKind(key);
                         changeConfig({ ...config, [key]: row });
                       }}
                     />
@@ -142,6 +146,15 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
                   </div>
                 ))}
               </motion.div>
+              <CadenceAdvice
+                courseId={course.id}
+                config={config}
+                changed={changedKind}
+                onUse={(pair) => {
+                  setQuickSetByHand(true);
+                  changeConfig({ ...config, quick: { ...config.quick, cadence: pair.quick }, deep: { ...config.deep, cadence: pair.deep } });
+                }}
+              />
               {!inheritsConfig && <Button size="sm" variant="ghost" className="self-start" onClick={() => change({ config: null })}>Use master review settings</Button>}
             </Card>
           </motion.div>

@@ -62,7 +62,7 @@ export interface Course {
   trail?: string;
 }
 
-export type Cadence = "Daily" | "Twice a week" | "Weekly" | "1 wk before exam" | "Never";
+export type Cadence = "Daily" | "3 times a week" | "Twice a week" | "Weekly" | "1 wk before exam" | "Never";
 export type Duration = "5 min" | "10 min" | "15 min" | "30 min" | "1 hour" | "3 hours" | "10 hours";
 
 export interface ReviewRow {
@@ -87,7 +87,7 @@ export interface ClassMeeting {
 }
 
 /**
- * When a course meets, and on which weekdays its "Twice a week" or "Weekly" quick review and dive
+ * When a course meets, and on which weekdays its "3 times a week", "Twice a week" or "Weekly" quick review and dive
  * fall. Days null: the day before class (see `reviewWeekdays`). Course-only; never inherited.
  */
 export interface CourseSchedule {

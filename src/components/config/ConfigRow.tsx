@@ -7,7 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { fadeUp } from "@/lib/motion";
 
 export const DURATIONS: readonly Duration[] = ["5 min", "10 min", "15 min", "30 min", "1 hour", "3 hours", "10 hours"];
-export const CADENCES: readonly Cadence[] = ["Daily", "Twice a week", "Weekly", "1 wk before exam"];
+export const CADENCES: readonly Cadence[] = ["Daily", "3 times a week", "Twice a week", "Weekly", "1 wk before exam"];
 
 export const REVIEW_LABELS = { quick: "Quick review", deep: "Dive in", exam: "Exam review" } as const;
 

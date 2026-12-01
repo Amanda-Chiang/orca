@@ -187,6 +187,9 @@ test("review days default to the day before the week's first classes; a pick win
   assert.deepEqual(reviewWeekdays("Weekly", null, [{ day: 2, start: "09:00", end: "10:00" }]), [1]);
   assert.equal(reviewWeekdays("Weekly", null, []), null);
   assert.equal(reviewWeekdays("Daily", [1], tueThu.meetings), null, "daily isn't on weekdays");
+  assert.deepEqual(reviewWeekdays("3 times a week", null, tueThu.meetings), [1, 3, 5], "the days before class, then spread: Monday, Wednesday, Friday");
+  assert.deepEqual(reviewWeekdays("3 times a week", null, [{ day: 2, start: "09:00", end: "10:00" }]), [1, 3, 5], "a once-a-week class: the day before, 2 and 4 days later");
+  assert.deepEqual(reviewWeekdays("3 times a week", [0, 2, 4, 6], tueThu.meetings), [2, 4, 6], "the latest three picks");
 });
 
 test("a quick review following the class is twice a week, however often it meets", () => {
