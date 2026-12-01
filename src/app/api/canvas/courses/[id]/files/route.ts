@@ -1,6 +1,7 @@
 import { CanvasError } from "@/lib/canvas/client";
 import { clientFor, listCanvasFiles } from "@/lib/server/canvas";
 import { logEvent } from "@/lib/server/log";
+import { scheduleFlush } from "@/lib/server/log-sink";
 import { rateLimit, tooManyRequests } from "@/lib/server/rate-limit";
 import { forStudent, reply } from "@/lib/server/student";
 import { timezoneOf } from "@/lib/server/usage";
@@ -17,6 +18,7 @@ export async function GET(request: Request, context: RouteContext<"/api/canvas/c
   // Answered before sign-in, as before (moving it would turn a signed-out caller's 400 into a 401), so its row has no user.
   if (!/^\d{1,12}$/.test(id)) {
     logEvent("warn", "integration.list", { source: "api", provider: "canvas", status: 400, reason: "invalid", route: "/api/canvas/courses/[id]/files", method: "GET", data: {} });
+    scheduleFlush();
     return reply(400, { error: "Say which Canvas course." });
   }
   return forStudent(request, { event: "integration.list", route: "/api/canvas/courses/[id]/files" }, async (student, db, log) => {

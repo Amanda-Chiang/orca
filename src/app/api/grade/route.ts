@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       return reply(400, { error: "Send { questionId, response }: a question id and an answer." });
     }
     log.set({ questionId: parsed.data.questionId });
-    const out = await log.step("grade", () => gradeAnswer(db, student.id, parsed.data.questionId, parsed.data.response));
+    const out = await log.step("grade", () => gradeAnswer(db, student.id, parsed.data.questionId, parsed.data.response, "api", request.headers.get("x-request-id")));
     if (out.reason) log.set({ reason: out.reason });
     const retryAfter = "retryAfterSeconds" in out.body ? out.body.retryAfterSeconds : undefined;
     return retryAfter ? Response.json(out.body, { status: out.status, headers: { "cache-control": "no-store", "retry-after": String(retryAfter) } }) : reply(out.status, out.body);

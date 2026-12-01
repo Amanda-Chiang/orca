@@ -10,7 +10,7 @@ import { courseNames, logSummary, logs, users } from "@/lib/server/admin-queries
 /** /admin/logs: the app's log (2026-11-30), filtered by the URL. Admins only; anyone else sees the app's 404. */
 export const dynamic = "force-dynamic";
 
-const AREAS = ["upload", "job", "model", "auth", "course", "integration", "connector", "client", "admin", "evidence", "server"];
+const AREAS = ["upload", "job", "model", "auth", "course", "material", "run", "topup", "dive", "session", "cram", "exam", "grade", "evidence", "integration", "calendar-feed", "connector", "client", "admin", "server"];
 
 export default async function AdminLogsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
@@ -19,6 +19,8 @@ export default async function AdminLogsPage({ searchParams }: { searchParams: Pr
   const [summary, page, people] = await Promise.all([logSummary(db), logs(db, f), users(db, "joined")]);
   const names = new Map(people.map((u) => [u.id, u.name ?? u.email ?? u.id]));
   const courses = await courseNames(db, page.rows.flatMap((r) => (r.courseId ? [r.courseId] : [])));
+  // A well-formed id that names no account: said plainly, not an empty log that looks like a quiet user.
+  const noSuchUser = f.userInvalid || (f.user !== null && !names.has(f.user));
   const picked = f.user ? { id: f.user, label: names.get(f.user) ?? "Unknown user" } : null;
   const chip = (label: string, href: string, on: boolean) => (
     <Link key={label} href={href} aria-current={on ? "true" : undefined} className={on ? "rounded-[10px] bg-prussian px-[10px] py-[4px] text-[14px] text-parchment" : "rounded-[10px] border-2 border-alice-deep bg-alice px-[10px] py-[4px] text-[14px]"}>
@@ -45,7 +47,7 @@ export default async function AdminLogsPage({ searchParams }: { searchParams: Pr
           {f.provider && chip(`${f.provider} ×`, filterHref(f, { provider: null }), true)}
           {f.reason && chip(`${f.reason} ×`, filterHref(f, { reason: null }), true)}
         </div>
-        {f.userInvalid ? <p data-part="log-no-user">No such user.</p> : <LogTable rows={page.rows} users={names} courses={courses} />}
+        {noSuchUser ? <p data-part="log-no-user">No such user.</p> : <LogTable rows={page.rows} users={names} courses={courses} />}
         <div className="flex gap-[12px] text-[14px]">
           {f.before && <Link href={filterHref(f, { before: null })}>Newest</Link>}
           {page.older && <Link data-part="log-older" href={filterHref(f, { before: page.older })}>Older</Link>}

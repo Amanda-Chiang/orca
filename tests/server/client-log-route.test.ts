@@ -26,11 +26,13 @@ test("a server-only event and a malformed body are refused with 400", async () =
     assert.equal((await post({ event: "client.crash", route: 7, error: { name: "Error", message: marker, stack: null } })).status, 400, "a wrong type");
     assert.equal((await post({ event: "course.create", route: `/${marker}`, courseId: student, data: { via: "canvas" } })).status, 400, "a browser milestone only says via app");
     assert.equal((await post({ event: "client.crash", route: `/course/${student}?q=${marker}`, error: { name: "Error", message: "x", stack: null } })).status, 400, "a concrete URL as the route");
+    assert.equal((await post({ event: "client.save-fail", route: "/settings", error: { name: "Error", message: "x", stack: null }, data: { operation: `saved ${marker} words` } })).status, 400, "an operation that isn't a code");
+    assert.equal((await post({ event: "session.finish", route: "/session/[slug]", courseId: student, sessionId: `${marker} ${"x".repeat(80)}`, data: { mode: "quick", correct: 1, total: 1, seconds: 3 } })).status, 400, "a session id that isn't a code");
     const rows = takeBufferedLogs();
-    assert.equal(rows.length, 4, "one stored row per refused post");
+    assert.equal(rows.length, 6, "one stored row per refused post");
     for (const r of rows) assert.equal(r.reason, "invalid");
     assert.ok(!JSON.stringify(rows).includes(marker), "no stored row holds what the body said");
-    assert.equal(lines.length, 4, "one stdout line per refused post");
+    assert.equal(lines.length, 6, "one stdout line per refused post");
     assert.ok(!lines.some((l) => l.includes(marker)), "no stdout line holds what the body said");
   } finally {
     console.warn = warnWas;

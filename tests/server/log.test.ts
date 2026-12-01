@@ -78,6 +78,21 @@ test("a route's milestone default is stored on success only once milestone() nam
   assert.equal(rows[0].metadata.data?.pages, 3);
 });
 
+test("a field JSON can't write (BigInt, circular) never throws into the caller; the row (ids and codes only) is still kept", () => {
+  takeBufferedLogs();
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  quiet(() => {
+    const log = requestLog("evidence.record", { studentId: U });
+    log.set({ n: BigInt(10), circular });
+    assert.doesNotThrow(() => log.end(404));
+    assert.doesNotThrow(() => logLine("warn", "pipeline.x", { n: BigInt(10) }));
+    assert.doesNotThrow(() => logEvent("warn", "relink.fail", { source: "api", userId: U, data: { n: BigInt(10) } as never }));
+  });
+  const rows = takeBufferedLogs();
+  assert.deepEqual(rows.map((r) => r.event), ["evidence.record", "pipeline.x"], "a row whose data JSON can't write is dropped, not buffered to fail its batch");
+});
+
 test("a failing sink writes one persist-failed line, throws nothing and stores nothing", async () => {
   takeBufferedLogs();
   const errors: string[] = [];

@@ -19,16 +19,18 @@ const route = z
   .refine((r) => !/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?=\/|$)/i.test(r), "a route has no id in it");
 const error = z.object({ name: z.string(), message: z.string(), stack: z.string().nullable().default(null) });
 const nullableInt = z.number().int().nullable();
+/** A code the browser names (an operation, a session id such as a uuid or "connector:2026-11-30"): never free text. */
+const code = z.string().regex(/^[a-zA-Z0-9_:.-]{1,64}$/, "a code");
 const Body = z.discriminatedUnion("event", [
-  z.object({ event: z.literal("client.crash"), route, error, data: z.object({ digest: z.string().optional() }).default({}) }),
-  z.object({ event: z.literal("client.save-fail"), route, error, data: z.object({ operation: z.string().min(1), status: nullableInt.default(null), failedRequestId: uuid.nullable().default(null) }) }),
-  z.object({ event: z.literal("client.load-fail"), route, error, data: z.object({ what: z.string().min(1), status: nullableInt.default(null) }) }),
+  z.object({ event: z.literal("client.crash"), route, error, data: z.object({ digest: code.optional() }).default({}) }),
+  z.object({ event: z.literal("client.save-fail"), route, error, data: z.object({ operation: code, status: nullableInt.default(null), failedRequestId: uuid.nullable().default(null) }) }),
+  z.object({ event: z.literal("client.load-fail"), route, error, data: z.object({ what: code, status: nullableInt.default(null) }) }),
   z.object({ event: z.literal("course.create"), route, courseId: uuid, data: z.object({ via: z.literal("app") }) }),
   z.object({ event: z.literal("course.settings"), route, courseId: uuid, data: z.object({ changed: z.array(z.string().regex(/^[a-zA-Z]+$/)).min(1) }) }),
   z.object({ event: z.literal("exam.set"), route, courseId: uuid, examId: uuid, data: z.object({ via: z.literal("app"), cramming: z.boolean(), removed: z.boolean() }) }),
   z.object({ event: z.literal("cram.enter"), route, courseId: uuid, examId: uuid, data: z.object({ via: z.literal("app"), days: nullableInt, hoursTotal: z.number().nullable(), materials: nullableInt }) }),
   z.object({ event: z.literal("cram.stop"), route, courseId: uuid, examId: uuid, data: z.object({ via: z.literal("app"), daysIn: nullableInt }) }),
-  z.object({ event: z.literal("session.finish"), route, courseId: uuid, sessionId: z.string().min(1), data: z.object({ mode: z.string().min(1), correct: z.number().int().min(0), total: z.number().int().min(0), seconds: z.number().min(0) }) }),
+  z.object({ event: z.literal("session.finish"), route, courseId: uuid, sessionId: code, data: z.object({ mode: code, correct: z.number().int().min(0), total: z.number().int().min(0), seconds: z.number().min(0) }) }),
 ]);
 
 export async function POST(request: Request) {

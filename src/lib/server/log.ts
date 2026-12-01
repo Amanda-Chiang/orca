@@ -70,22 +70,37 @@ export function persistFailed(rows: AppLogRow[], e: unknown): void {
   write("error", "log.persist-failed", { events: rows.map((r) => r.event), rows: rows.length, ...errorFields(e) });
 }
 
+/** Logging never throws into its caller: a field JSON can't write (a BigInt, a circular value) costs the line, said in one plain line. */
 function write(level: Level, event: string, fields: LogFields): string {
   const at = new Date().toISOString();
-  const line = JSON.stringify({ at, level, event, ...fields });
-  if (level === "error") console.error(line);
-  else if (level === "warn") console.warn(line);
-  else console.log(line);
+  try {
+    const line = JSON.stringify({ at, level, event, ...fields });
+    if (level === "error") console.error(line);
+    else if (level === "warn") console.warn(line);
+    else console.log(line);
+  } catch (e) {
+    try { console.error(JSON.stringify({ at, level: "error", event: "log.write-failed", lost: event, ...errorFields(e) })); } catch { /* nothing left to say */ }
+  }
   return at;
 }
 
 function keep(input: Parameters<typeof buildRow>[0]): void {
+  try {
+    keepRow(input);
+  } catch (e) {
+    write("error", "log.persist-failed", { events: [input.event], rows: 1, ...errorFields(e) });
+  }
+}
+
+function keepRow(input: Parameters<typeof buildRow>[0]): void {
   if (!shouldStore(input)) return;
   const s = state();
   const row = buildRow(input, () => crypto.randomUUID());
   const verdict = s.guard.admit(row, Date.parse(input.at));
   if (!verdict.store) return;
   row.metadata.meta.suppressed = verdict.suppressed;
+  // A row JSON can't write would fail the whole batch's insert: it throws here instead (caught in keep).
+  JSON.stringify(row);
   s.buffer.push(row);
   // A job's error goes out now: a worker killed later (out of memory, its time limit) would lose it.
   if (input.level === "error" && input.source === "job") void flushLogs();

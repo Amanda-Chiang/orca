@@ -72,7 +72,7 @@ export async function signIn(_: AuthState, data: FormData): Promise<AuthState> {
       logEvent("warn", "auth.sign-in-failed", { source: "server", route: "/sign-in", userId: null, reason: "unconfirmed", data: {} });
       return { error: "Confirm your email first: open the link we sent you.", resend: { email, sent: false } };
     }
-    logEvent("warn", "auth.sign-in-failed", { source: "server", route: "/sign-in", userId: null, reason: "invalid-credentials", data: {} });
+    logEvent("warn", "auth.sign-in-failed", { source: "server", route: "/sign-in", userId: null, reason: error.status !== undefined && (error.status >= 500 || error.status === 429) ? "auth-error" : "invalid-credentials", data: {} });
     return { error: "Invalid email or password." };
   });
   await flushLogs();

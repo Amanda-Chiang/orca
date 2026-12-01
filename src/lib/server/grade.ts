@@ -56,7 +56,8 @@ function strongFlags(db: OrcaSupabase, ownerId: string, now = new Date()): Promi
 /** Where a grading's log rows come from: the app's /api/grade, or the connector's check_answer. */
 export type GradeCaller = "api" | "connector";
 
-export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId: string, response: string, caller: GradeCaller = "api"): Promise<GradeReply> {
+/** `requestId`: the request's x-request-id, so a failure's row joins the route's line. */
+export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId: string, response: string, caller: GradeCaller = "api", requestId: string | null = null): Promise<GradeReply> {
   const answer = cleanAnswer(response);
   if (!answer) return { status: 400, body: { error: "Type an answer first." }, reason: "empty-answer" };
   const config = gradeConfig();
@@ -104,7 +105,7 @@ export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId:
   } catch (e) {
     if (e instanceof LlmError) {
       // The quiz (or Claude) self-marks this answer instead.
-      logEvent("error", "grade.fail", { ...where, userId: ownerId, ids: { questionId }, provider: config.provider === "anthropic" ? "anthropic" : "openai", reason: "model-error", error: e, data: { model: config.model } });
+      logEvent("error", "grade.fail", { ...where, requestId, userId: ownerId, ids: { questionId }, provider: config.provider === "anthropic" ? "anthropic" : "openai", reason: "model-error", error: e, data: { model: config.model } });
       return { status: e.status >= 500 ? 502 : e.status, body: { error: e.message }, reason: "model-error" };
     }
     // The staged pipeline's model allowance (provider slots or a budget) is full right now.
