@@ -15,7 +15,7 @@ import { masteryPercent, reviewPhrase } from "@/lib/mastery/percent";
 import { todoHref } from "@/components/layout/Sidebar";
 import { Feedback } from "@/components/quiz/Feedback";
 import { ResultBanner } from "@/components/quiz/ResultBanner";
-import { IconClose } from "@/components/icons";
+import { IconBack, IconClose } from "@/components/icons";
 import { Screen } from "@/components/layout/Screen";
 import { AnswerOption, type AnswerState } from "@/components/ui/AnswerOption";
 import { MathText } from "@/components/ui/MathText";
@@ -32,6 +32,7 @@ import { RateAnswered, RateUnanswered } from "./RateQuestion";
 import { shuffleChoices } from "@/lib/shuffle-choices";
 import { FeedbackPrompt } from "@/components/feedback/FeedbackPrompt";
 import { QuizEnd } from "@/components/quiz/QuizEnd";
+import { type PastAnswer, PastQuestion } from "@/components/quiz/PastQuestion";
 import { Pill } from "@/components/review/parts";
 import { fadeUp, stagger } from "@/lib/motion";
 import { askableQuestions } from "@/lib/askable";
@@ -41,6 +42,8 @@ import { RetryPrompt, SpotMistake } from "@/components/quiz/AfterMiss";
 import type { ErrorType } from "@/lib/mastery/types";
 
 const LETTERS = "ABCDEFGH";
+/** How long after a solution opens Enter waits before it moves on (the Continue button works at once). */
+const SOLUTION_HOLD_MS = 1000;
 
 /** One question in a run, with the topic it's filed under and any lines to show above it ("Seen before", why it's due). */
 export interface RunnerItem {
@@ -108,6 +111,13 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   const [retryPick, setRetryPick] = useState<number | null>(null);
   const [retryGrade, setRetryGrade] = useState<GradeResult | null>(null);
   const [spotPick, setSpotPick] = useState<ErrorType | "unknown" | null>(null);
+  /** The answered questions behind this one, as they stood when the student moved on, and the one being looked at again (Back; read-only). */
+  const [past, setPast] = useState<PastAnswer[]>([]);
+  const [viewing, setViewing] = useState<number | null>(null);
+  /** What the student answered on this question, for Back. */
+  const answered = useRef<string | null>(null);
+  /** When this question's solution opened: Enter doesn't move on in the first moment, so a double press can't skip it. */
+  const solutionAt = useRef(0);
   /** Objectives that already got a sibling question this session (one each). */
   const siblinged = useRef(new Set<string>());
   /** The objective's display percent before the answer was recorded (Figma: Your mastery, 60% → 52%). */
@@ -264,6 +274,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     setChecked(true);
     const ok = selected === item.question.answer;
     const retry = !ok && canRetry(item.question);
+    answered.current = item.question.options[selected] ?? null;
     if (ok) setCorrect((c) => c + 1);
     else setMissed((m) => [...m, item]);
     setStage(ok ? "solution" : retry ? "retry" : "spot");
@@ -293,6 +304,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
       if (!item || checked) return;
       setGrade(result);
       setChecked(true);
+      answered.current = response ?? null;
       const miss = result.outcome !== "correct";
       if (!miss) setCorrect((c) => c + 1);
       else setMissed((m) => [...m, item]);
@@ -427,6 +439,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     setRetryPick(null);
     setRetryGrade(null);
     setSpotPick(null);
+    answered.current = null;
   }, []);
 
   /**
@@ -463,7 +476,25 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
 
   const advance = useCallback(() => {
     if (!item) return;
-    if (!checked) {
+    if (checked) {
+      const asked = item.question;
+      const shown: Outcome = asked.kind === "Short answer" ? (grade?.outcome ?? "incorrect") : selected === asked.answer ? "correct" : "incorrect";
+      // Built here, not in the updater: clearAnswer below empties `answered` before React runs it.
+      const snapshot: PastAnswer = {
+        question: asked,
+        position: index + 1,
+        selected: asked.kind === "Short answer" ? null : selected,
+        retryPick: retryGrade !== null ? retryPick : null,
+        response: asked.kind === "Short answer" ? answered.current : null,
+        grade,
+        outcome: shown,
+        objectiveName: objective?.name ?? asked.topic,
+        before,
+        after: masteryPercent(objectiveState),
+        reviewLine: reviewPhrase(objectiveState, new Date(nowMs), dayKey),
+      };
+      setPast((xs) => [...xs, snapshot]);
+    } else {
       // Skipped: offered again in "review missed", but no answer is recorded and it isn't scored.
       setMissed((m) => [...m, item]);
       setSkipped((n) => n + 1);
@@ -476,7 +507,11 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     setIndex((i) => i + 1);
     clearAnswer();
     bodyRef.current?.scrollTo({ top: 0 });
-  }, [checked, index, total, item, clearAnswer]);
+  }, [checked, index, total, item, clearAnswer, grade, selected, retryGrade, retryPick, objective, before, objectiveState, nowMs, dayKey]);
+
+  useEffect(() => {
+    if (checked && stage === "solution") solutionAt.current = Date.now();
+  }, [checked, stage]);
 
   // Keyboard: 1–4 / A–D pick an answer, Enter checks then continues.
   useEffect(() => {
@@ -485,8 +520,26 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      // Looking back at an answered question: ← goes further back, Enter / → / Esc come forward again.
+      if (viewing !== null) {
+        if (e.key === "ArrowLeft") setViewing(Math.max(0, viewing - 1));
+        else if (e.key === "Enter" || e.key === "ArrowRight" || e.key === "Escape") setViewing(viewing + 1 < past.length ? viewing + 1 : null);
+        else return;
+        e.preventDefault();
+        return;
+      }
+      if (e.key === "ArrowLeft" && past.length > 0) {
+        e.preventDefault();
+        setViewing(past.length - 1);
+        return;
+      }
       const retrying = checked && stage === "retry";
       if (e.key === "Enter") {
+        // A held or doubled Enter doesn't skip a solution that has only just opened.
+        if (checked && stage === "solution" && (e.repeat || Date.now() - solutionAt.current < SOLUTION_HOLD_MS)) {
+          e.preventDefault();
+          return;
+        }
         if (q.kind === "Short answer" && (!checked || retrying)) return; // the input owns Enter until graded
         if (checked && stage === "spot") return; // pick what went wrong, or Skip
         e.preventDefault();
@@ -506,7 +559,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [finished, checked, selected, stage, q, check, checkRetry, advance]);
+  }, [finished, checked, selected, stage, q, check, checkRetry, advance, viewing, past.length]);
 
   const restart = (set: RunnerItem[]) => {
     setSubset(set);
@@ -516,6 +569,8 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     setUngraded(0);
     setSkipped(0);
     setMissed([]);
+    setPast([]);
+    setViewing(null);
     setFinished(false);
     setSeconds(0);
     startedAt.current = Date.now();
@@ -569,11 +624,23 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
 
   return (
     <Screen bg="parchment" className="h-screen-below-bar max-h-screen-below-bar">
-      <ResultBanner outcome={checked ? banner.outcome : null} line={banner.line} nonce={banner.nonce} />
+      <ResultBanner outcome={checked && viewing === null ? banner.outcome : null} line={banner.line} nonce={banner.nonce} />
       <header className="flex shrink-0 items-center gap-[24px] px-[40px] pt-[28px]">
         <RoundButton size={48} label="Exit quiz" onClick={() => goBack(router, backHref)}>
           <IconClose size={20} />
         </RoundButton>
+        {past.length > 0 && (
+          <RoundButton
+            size={48}
+            label="Previous question"
+            data-part="quiz-back"
+            disabled={viewing === 0}
+            className="disabled:opacity-40"
+            onClick={() => setViewing((v) => (v === null ? past.length - 1 : Math.max(0, v - 1)))}
+          >
+            <IconBack size={22} />
+          </RoundButton>
+        )}
         <div className="max-w-[880px] flex-1">
           <ProgressBar value={(index + (checked ? 1 : 0)) / total} label="Quiz progress" />
         </div>
@@ -584,6 +651,9 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
 
       <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-[100px] pb-[24px] pt-[32px]">
         <AnimatePresence mode="wait">
+          {viewing !== null && past[viewing] ? (
+            <PastQuestion key={`past-${viewing}`} past={past[viewing]} />
+          ) : (
           <motion.div key={q.id} variants={stagger(0.05, 0.07)} initial="hidden" animate="show" exit="exit" className="flex max-w-[800px] flex-col">
             {liveObjectiveOf(q, catalogue ?? {})?.review === "proposed" && (
               <motion.div variants={fadeUp} className="mb-[10px] flex">
@@ -686,9 +756,20 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
               />
             )}
           </motion.div>
+          )}
         </AnimatePresence>
       </div>
 
+      {viewing !== null ? (
+        <footer className="flex shrink-0 items-center justify-between border-t-2 border-alice bg-parchment px-[100px] py-[16px]" data-part="past-footer">
+          <span className="text-[15px] font-medium text-wisteria-deep">
+            Question {past[viewing]?.position} · answered
+          </span>
+          <Button size="sm" onClick={() => setViewing(null)} data-part="quiz-back-return">
+            Back to question {index + 1}
+          </Button>
+        </footer>
+      ) : (
       <footer className="flex shrink-0 items-center justify-between border-t-2 border-alice bg-parchment px-[100px] py-[16px]">
         {retrying ? (
           <Button variant="ghost" size="sm" onClick={giveUpRetry} data-part="show-solution">
@@ -763,6 +844,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
           </span>
         )}
       </footer>
+      )}
     </Screen>
   );
 }
