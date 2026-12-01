@@ -9,7 +9,7 @@
  */
 import katex from "katex";
 
-export type MathPiece = { kind: "text"; value: string } | { kind: "math"; value: string; display: boolean };
+export type MathPiece = { kind: "text"; value: string } | { kind: "math"; value: string; display: boolean; bare?: true };
 
 const OPEN = /\\\(|\\\[/g;
 
@@ -33,6 +33,33 @@ export function splitMath(text: string): MathPiece[] {
   buf += text.slice(at);
   if (buf) out.push({ kind: "text", value: buf });
   return out;
+}
+
+/**
+ * A number or word with LaTeX superscripts or subscripts in braces, written without delimiters
+ * (`s^{-1}`, `ω_{0}`, `10^{-8}`, `x_{i}^{2}`): the writing steps sometimes drop the `\\( \\)`.
+ * Braces keep it from catching code (`my_var`) or plain carets (`2^3`).
+ */
+const BARE = /[\p{L}\p{N}]+(?:[\^_]\{[^{}\\]{1,40}\})+/gu;
+
+/**
+ * `splitMath`, then each text piece's bare superscripts and subscripts as math pieces marked
+ * `bare`, for display only: what was stored is still checked by `mathProblem` as written, and a
+ * bare piece that doesn't render is shown as the original text.
+ */
+export function splitMathForDisplay(text: string): MathPiece[] {
+  return splitMath(text).flatMap((p): MathPiece[] => {
+    if (p.kind === "math") return [p];
+    const out: MathPiece[] = [];
+    let at = 0;
+    for (const m of p.value.matchAll(BARE)) {
+      if (m.index > at) out.push({ kind: "text", value: p.value.slice(at, m.index) });
+      out.push({ kind: "math", value: m[0], display: false, bare: true });
+      at = m.index + m[0].length;
+    }
+    if (at < p.value.length) out.push({ kind: "text", value: p.value.slice(at) });
+    return out;
+  });
 }
 
 /** Whether the text has any math to render; plain text skips KaTeX entirely. */
