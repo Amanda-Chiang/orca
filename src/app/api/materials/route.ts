@@ -49,6 +49,7 @@ export async function POST(request: Request) {
     }
     // No daily upload limit (owner, 2026-11-24): the pages and tokens a day bound the model work.
     const started = await log.step("start", () => startUpload(db, student.id, parsed.data));
+    // startUpload answers with a message only (no code), so an admission refusal is told by its text.
     if (started.status >= 400) log.set({ reason: started.status === 404 && "error" in started.body && /admission/.test(started.body.error) ? "no-admission" : started.status === 429 ? "admission-cancelled" : uploadRefusal(started.status) });
     else if ("material" in started.body) log.set({ materialId: started.body.material.id });
     else if ("duplicate" in started.body) log.set({ materialId: started.body.duplicate.id, duplicate: true });

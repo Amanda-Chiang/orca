@@ -49,20 +49,20 @@ export interface EventData {
   "course.delete": { jobsStopped: number };
   "course.settings": { changed: string[] };
   // Uploads
-  "upload.start": { kind: "pdf" | "pptx" | "docx" | "text"; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean };
+  "upload.start": { kind: "pdf" | "pptx" | "docx" | "text" | null; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean };
   "upload.finish": { protocol: "legacy" | "staged"; pages: number | null; topics: number | null; objectives: number | null; questions: number | null; dropped: number | null; costUsd: number | null };
   "upload.fail": { protocol: "legacy" | "staged"; phase: Phase; step: ModelStep | null; attempt: number | null };
   "upload.pause": { scope: "run" | "course" };
   "upload.resume": { scope: "run" | "course" };
   "upload.stop": { scope: "run" | "course" };
   "upload.retry": { scope: "run" | "course" };
-  "material.remove": { archivedObjectives: number; archivedTopics: number };
+  "material.remove": { archivedObjectives: number | null; archivedTopics: number | null };
   "material.rename": Record<string, never>;
   // Jobs
   "job.step-fail": { job: Job; phase: Phase; step: ModelStep | null; attempt: number | null };
   "topup.finish": { trigger: "session" | "flag" | "connector" | null; objectives: number; questions: number };
   "topup.fail": { trigger: "session" | "flag" | "connector" | null; step: ModelStep | null };
-  "dive.start": { scope: "course" | "topic"; questionsAsked: number };
+  "dive.start": { scope: "course" | "topic" | null; questionsAsked: number };
   "dive.finish": { questions: number };
   "dive.fail": { step: ModelStep | null };
   "relink.finish": { links: number };

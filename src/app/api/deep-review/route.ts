@@ -32,12 +32,8 @@ export async function POST(request: Request) {
       return reply(404, { error: "No such course." });
     }
     log.set({ state: out.state, runId: out.runId });
-    if (out.state !== "running") {
-      // The request doesn't name a topic: a dive over one topic's objectives (a topic's play button) is a topic dive.
-      const { data: rows, error } = await db.from("objectives").select("topic_id").eq("owner_id", student.id).eq("course_id", parsed.data.courseId).in("id", parsed.data.objectiveIds);
-      if (error) throw new Error(`Couldn't read the dive's objectives: ${error.message}`);
-      log.milestone("dive.start", { scope: new Set(rows.map((r) => r.topic_id)).size === 1 ? "topic" : "course", questionsAsked: deepQuestionCount(parsed.data.minutes) });
-    }
+    // The request carries no topic id, so the scope isn't known here: null.
+    if (out.state !== "running") log.milestone("dive.start", { scope: null, questionsAsked: deepQuestionCount(parsed.data.minutes) });
     return reply(out.state === "started" ? 202 : 200, out);
   });
 }

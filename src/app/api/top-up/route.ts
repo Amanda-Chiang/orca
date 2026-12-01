@@ -31,7 +31,8 @@ export async function POST(request: Request) {
     }
     const { courseId, sessionId } = parsed.data;
     log.set({ courseId });
-    log.milestone("topup.start", { trigger: sessionId === undefined ? "flag" : "session" });
+    log.event("topup.start");
+    log.set({ trigger: sessionId === undefined ? "flag" : "session" });
     let objectiveIds = parsed.data.objectiveIds;
     if (sessionId === undefined) {
       // Questions only for flagged objectives: a client can't ask for anything else this way.

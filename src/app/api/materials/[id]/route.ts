@@ -18,7 +18,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
     log.set({ materialId: id });
     const out = await log.step("remove", () => removeMaterial(db, student.id, id));
     if ("error" in out.body) log.set({ reason: out.status === 404 ? "no-material" : out.status === 409 ? "conflict" : "error" });
-    else log.milestone("material.remove", { archivedObjectives: out.body.archivedObjectives ?? 0, archivedTopics: 0 }, { materialId: id });
+    else log.milestone("material.remove", { archivedObjectives: out.body.archivedObjectives ?? null, archivedTopics: null }, { materialId: id });
     return NextResponse.json(out.body, { status: out.status });
   });
 }
