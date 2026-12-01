@@ -12,7 +12,9 @@ import { startUploadJob } from "@/lib/server/jobs/start";
 import { BUCKET, processUpload, startUpload } from "@/lib/server/materials";
 import { singleton } from "@/lib/server/staged/admission";
 import { pipelineRpc, stagedPipeline } from "@/lib/server/staged/db";
+import type { RequestLog } from "@/lib/server/log";
 import { reply } from "@/lib/server/student";
+import { uploadRefusal } from "@/lib/server/upload-reply";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 import { sanitize } from "@/lib/untrusted/sanitize";
 
@@ -39,19 +41,32 @@ export const TOO_BIG = "That file is too big for Orca.";
 export const NOT_READABLE = "Orca reads PDFs, slide decks (.pptx) and Word files (.docx). That Drive file is something else.";
 
 /** `fetchFile` answers the file, or a Response to send instead (a refusal). */
-export async function addFetchedFile(db: OrcaSupabase, ownerId: string, meta: FileMeta, fallbackName: string, fetchFile: () => Promise<FetchedFile | Response>): Promise<Response> {
+/** `logging`: the request's line, which gets the refusal's reason (unless `fetchFile` set one) and, once the file is read, the upload.start milestone. */
+export async function addFetchedFile(db: OrcaSupabase, ownerId: string, meta: FileMeta, fallbackName: string, fetchFile: () => Promise<FetchedFile | Response>, logging: { log: RequestLog; via: "google" | "drive" }): Promise<Response> {
+  const { log } = logging;
+  log.provider("google");
+  log.set({ courseId: meta.courseId });
   const admissionId = stagedPipeline() ? crypto.randomUUID() : undefined;
   if (admissionId) await singleton(db, ownerId, meta.courseId, admissionId, fallbackName, "google");
   let attached = false;
   try {
     const got = await fetchFile();
-    if (got instanceof Response) return got;
+    // The fetcher sets its own reason before it answers with a Response.
+    if (got instanceof Response) {
+      return got;
+    }
     const { bytes } = got;
-    if (bytes.byteLength > LIMITS.uploadBytes) return reply(413, { error: TOO_BIG });
+    if (bytes.byteLength > LIMITS.uploadBytes) {
+      log.set({ reason: "too-large" });
+      return reply(413, { error: TOO_BIG });
+    }
     const rawName = got.name ?? fallbackName;
     const mime = got.mime.split(";")[0].trim().toLowerCase();
     const kind = uploadKind(rawName, mime) ?? got.assumeKind;
-    if (!kind) return reply(422, { error: NOT_READABLE });
+    if (!kind) {
+      log.set({ reason: "unsupported-type" });
+      return reply(422, { error: NOT_READABLE });
+    }
     const filename = (sanitize(rawName, 255).text.trim() || fallbackName).slice(0, 255);
     const hash = createHash("sha256").update(bytes).digest("hex");
     const started = await startUpload(db, ownerId, {
@@ -70,16 +85,31 @@ export async function addFetchedFile(db: OrcaSupabase, ownerId: string, meta: Fi
     });
     if (started.status === 200 && "duplicate" in started.body) {
       attached = true;
+      log.set({ duplicate: true, materialId: started.body.duplicate.id });
       return reply(200, { ...started.body, generation: await startUploadJob(db, ownerId, started.body.duplicate.id, admissionId) });
     }
-    if (started.status !== 201 || !("upload" in started.body)) return reply(started.status, started.body);
+    if (started.status !== 201 || !("upload" in started.body)) {
+      log.set({ reason: uploadRefusal(started.status) });
+      return reply(started.status, started.body);
+    }
     const { material, upload } = started.body;
     const put = await db.storage.from(BUCKET).upload(upload.path, bytes, { contentType: UPLOAD_MIMES[kind], upsert: true });
-    if (put.error) return reply(500, { error: "Orca couldn't store that file." });
+    if (put.error) {
+      log.set({ reason: "storage-failed" });
+      return reply(500, { error: "Orca couldn't store that file." });
+    }
+    log.set({ materialId: material.id });
     const processed = await processUpload(db, ownerId, material.id);
-    if (processed.status !== 200) return reply(processed.status, processed.body);
+    if (processed.status !== 200) {
+      log.set({ reason: uploadRefusal(processed.status) });
+      return reply(processed.status, processed.body);
+    }
     attached = true;
-    if ("duplicate" in processed.body) return reply(200, { ...processed.body, generation: await startUploadJob(db, ownerId, processed.body.duplicate.id, admissionId) });
+    if ("duplicate" in processed.body) {
+      log.set({ duplicate: true });
+      return reply(200, { ...processed.body, generation: await startUploadJob(db, ownerId, processed.body.duplicate.id, admissionId) });
+    }
+    if ("pages" in processed.body) log.milestone("upload.start", { kind, via: logging.via, materialType: meta.type, pages: processed.body.pages.length, bytes: bytes.byteLength, heldBack: meta.heldBack ?? heldBackByDefault(meta.type), handwritten: meta.handwritten ?? false }, { materialId: material.id });
     return reply(201, { ...processed.body, generation: await startUploadJob(db, ownerId, material.id, admissionId) });
   } finally {
     if (admissionId && !attached) await pipelineRpc(db, "ingestion", { ownerId, itemId: admissionId, action: "fail", error: "The file could not be added. Try again." });
