@@ -13,8 +13,11 @@ const COLUMNS = [
   { label: "User", width: "w-[150px]" },
   { label: "Course", width: "w-[150px]" },
   { label: "Status · Reason", width: "w-[190px]" },
-  { label: "ms", width: "w-[70px]", num: true },
+  { label: "Duration", width: "w-[90px]", num: true },
 ] as const;
+
+/** How long the request took; job steps, browser reports and one-off events have none. */
+const duration = (ms: number | null | undefined) => (ms == null ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 const Cut = ({ children }: { children: string }) => <span title={children}>{children}</span>;
 
@@ -67,16 +70,20 @@ export function LogTable({ rows, users, courses }: { rows: LogRow[]; users: Map<
                     )}
                   </span>,
                   <Cut key="p">{r.provider ?? ""}</Cut>,
-                  r.userId ? (
-                    <Link key="u" href={`/admin/users/${r.userId}`} title={users.get(r.userId) ?? "deleted"} className="underline-offset-2 hover:underline">
-                      {users.get(r.userId) ?? "deleted"}
+                  r.userId && users.has(r.userId) ? (
+                    <Link key="u" href={`/admin/users/${r.userId}`} title={users.get(r.userId)} className="underline-offset-2 hover:underline">
+                      {users.get(r.userId)}
                     </Link>
+                  ) : r.userId ? (
+                    <span key="u" title={r.userId} className="text-wisteria-deep">
+                      Account deleted
+                    </span>
                   ) : (
                     "—"
                   ),
                   <Cut key="c">{courseText}</Cut>,
                   <Cut key="s">{status}</Cut>,
-                  r.metadata.request?.ms ?? "",
+                  duration(r.metadata.request?.ms),
                 ]}
                 detail={
                   <div className="flex flex-col gap-[6px] text-[13px]">
