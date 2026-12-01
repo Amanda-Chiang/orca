@@ -74,7 +74,7 @@ test.describe("scheduling", () => {
     await answerAll(page, true);
 
     await expect(page.getByText("You answered 6 of 6 correctly.")).toBeVisible();
-    await expect(page.locator('[data-part="top-up"]')).toHaveText("No AI is connected, so Orca can't write new questions.");
+    await expect(page.locator('[data-part="top-up"]')).toHaveCount(0);
     const { results, evidence: all } = await stored(page, student);
     const evidence = all.filter((e) => e.kind === "answer");
     expect(results.map((r) => r.mode)).toEqual(["quick"]);
@@ -238,7 +238,8 @@ test.describe("scheduling", () => {
 
     await page.goto(`/quiz/${COURSE}/${F.booleanAlgebra}`);
     await answerAll(page, true);
-    await expect(page.locator('[data-part="top-up"]')).toHaveText("2 new questions written and checked for next time.", { timeout: 30_000 });
+    // The end card says only that questions are being written; the run's result is read back below.
+    await expect.poll(async () => (await stored(page, student)).runs.map((r) => r.status), { timeout: 30_000 }).toEqual(["done"]);
     // A job on the server wrote them, from the stored page, through the fake API.
     expect(await fakeCalls()).toEqual(["generate"]);
     const s = await stored(page, student);
