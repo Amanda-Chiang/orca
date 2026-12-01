@@ -89,8 +89,11 @@ export interface EventData {
   "integration.token-replaced": Record<string, never>;
   "integration.auth-lost": { feature: Feature };
   "integration.import": { items: number; remaining: number; canvasCourseId?: string; exams?: number; entries?: number };
+  "integration.list": Record<string, never>;
+  "integration.connect-start": { feature: Feature };
   "integration.session": { client: ConnectorClient };
   "connector.tool-fail": { tool: string; outcome: "refused" | "threw" };
+  "calendar-feed.fetch": Record<string, never>;
   "calendar-feed.fail": Record<string, never>;
   // Admin
   "admin.denied": { signedIn: boolean };

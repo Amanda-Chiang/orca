@@ -19,23 +19,39 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "integration.connect", route: "/api/canvas" }, async (student, db, log) => {
+    log.provider("canvas");
     const parsed = Body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Enter the Canvas site and an access token." });
-    const rate = await rateLimit(db, student.id, "canvasConnect");
-    if (!rate.ok) return tooManyRequests(rate);
+    if (!parsed.success) {
+      log.set({ reason: "invalid" });
+      return reply(400, { error: "Enter the Canvas site and an access token." });
+    }
+    const rate = await log.step("rate", () => rateLimit(db, student.id, "canvasConnect"));
+    if (!rate.ok) {
+      log.set({ reason: "rate-limited" });
+      return tooManyRequests(rate);
+    }
     try {
-      return reply(201, await saveConnection(db, student.id, parsed.data.baseUrl, parsed.data.token));
+      const saved = await log.step("canvas", () => saveConnection(db, student.id, parsed.data.baseUrl, parsed.data.token));
+      log.milestone("integration.connect", { feature: null });
+      return reply(201, saved);
     } catch (e) {
-      if (e instanceof CanvasError) return reply(e.status === 401 ? 400 : e.status === 400 ? 400 : 502, { error: e.status === 401 ? "Canvas didn't accept that token. Make a new one in Canvas → Account → Settings." : e.message });
+      if (e instanceof CanvasError) {
+        // 401: Canvas refused the token; 400: the site's address or the token's shape; anything else: Canvas couldn't be reached.
+        log.event("integration.connect-failed");
+        log.set({ reason: e.status === 401 ? "invalid-token" : e.status === 400 ? "invalid" : "unreachable", canvasStatus: e.status });
+        return reply(e.status === 401 ? 400 : e.status === 400 ? 400 : 502, { error: e.status === 401 ? "Canvas didn't accept that token. Make a new one in Canvas → Account → Settings." : e.message });
+      }
       throw e;
     }
   });
 }
 
 export async function DELETE(request: Request) {
-  return forStudent(request, async (student, db) => {
-    await revokeConnection(db, student.id);
+  return forStudent(request, { event: "integration.disconnect", route: "/api/canvas" }, async (student, db, log) => {
+    log.provider("canvas");
+    await log.step("revoke", () => revokeConnection(db, student.id));
+    log.milestone("integration.disconnect", { feature: null });
     return reply(200, { disconnected: true });
   });
 }
