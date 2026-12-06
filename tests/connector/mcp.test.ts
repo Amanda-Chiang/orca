@@ -640,7 +640,7 @@ test("course_state carries the plan, coverage and top errors, and the instructio
   assert.match(INSTRUCTIONS, /plan\.days is the schedule/);
   assert.match(INSTRUCTIONS, /Then show the schedule so the student sees where they are, from plan\.days/, "a cram session shows the days ahead after the plan line and the calendar questions");
   assert.match(INSTRUCTIONS, /no past days/);
-  assert.match(INSTRUCTIONS, /inline visual where your client can render one, else as a table/);
+  assert.match(INSTRUCTIONS, /as a plain table, not a drawn visual/);
   assert.match(INSTRUCTIONS, /around the events the student is attending/);
   assert.match(INSTRUCTIONS, /cram page in Orca/);
   const tool = TOOLS.find((t) => t.name === "set_exam");

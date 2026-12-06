@@ -74,8 +74,8 @@ export const INSTRUCTIONS =
   "ask about each one, one short line each, in plain words: 'You have <title> from <start> to <end>. Are you " +
   "attending?' Nothing more: no advice or opinion about going, no apology. Yes: plan today's study around it. No: " +
   "that time is free for study. Don't record the answers anywhere. Then show the schedule so the student sees " +
-  "where they are, from plan.days: today and each day after it to the day before the exam, no past days. Draw it " +
-  "as an inline visual where your client can render one, else as a table, one row a day: the day (the weekday as " +
+  "where they are, from plan.days: today and each day after it to the day before the exam, no past days. Write it " +
+  "as a plain table, not a drawn visual (it takes too long to render), one row a day: the day (the weekday as " +
   "plan.line writes it, today marked), its hours, and its topics in order by their names in plan.topics with " +
   "their minutes ('Practice test: <name>, <minutes> min' first on a day with a mock; 'day off' at 0 hours); " +
   "today's row places its blocks around the events the student is attending. Then one line: what you record " +
