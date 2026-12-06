@@ -638,6 +638,11 @@ test("course_state carries the plan, coverage and top errors, and the instructio
   assert.match(INSTRUCTIONS, /topErrors/);
   assert.match(INSTRUCTIONS, /day-of, or plan\.daysLeft is 1 or less/);
   assert.match(INSTRUCTIONS, /plan\.days is the schedule/);
+  assert.match(INSTRUCTIONS, /Then show the schedule so the student sees where they are, from plan\.days/, "a cram session shows the days ahead after the plan line and the calendar questions");
+  assert.match(INSTRUCTIONS, /no past days/);
+  assert.match(INSTRUCTIONS, /as a plain table, not a drawn visual/);
+  assert.match(INSTRUCTIONS, /around the events the student is attending/);
+  assert.match(INSTRUCTIONS, /cram page in Orca/);
   const tool = TOOLS.find((t) => t.name === "set_exam");
   assert.ok(tool);
   const scope = (tool.inputSchema.properties as Record<string, { properties?: Record<string, unknown> }>).scope;
