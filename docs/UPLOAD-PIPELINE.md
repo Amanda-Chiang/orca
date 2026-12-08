@@ -53,6 +53,14 @@ There is no per-student cap on calls at once (removed 2026-11-24: four made a st
 defer each other mid-reading; migration `20261124105000`). Owner days use the student's timezone; global dollars use UTC. Page charges
 are idempotent. Usage retains the attempt's admission time across midnight.
 
+A reservation takes no row locks (since 2026-12-08, migration `20261208090000`): it checks the task
+is live with a plain read (`private.pipeline_task_live`), so a long holder of the course row (a
+structure commit, `save_structure`, a checkpoint) can't stall it. It waits at most 2 s for the
+student's or the global advisory lock and then answers `busy`; the worker treats `busy`, a lock
+timeout and a statement timeout as a deferral (`call-admission.ts`), never as a failed step. Before
+this, a stalled reservation failed uploads with "Pipeline reserve_call: canceling statement due to
+statement timeout". The structure-revision trigger bumps a course once per transaction.
+
 Known usage settles the reservation. So does a request the provider answered with an error status
 (4xx other than 408, and 5xx/overloaded) or one that never connected (refused, unknown host): none
 generated anything. Only a timeout or a connection lost mid-reply retains an unknown-usage hold for
