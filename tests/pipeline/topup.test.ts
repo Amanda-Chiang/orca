@@ -88,6 +88,7 @@ const generated = (objectiveId: string, prompt: string, exact: string): Generate
   rubric: null,
   explanation: "Because.",
   optionNotes: null,
+  hints: null,
   anchor: { locator: "slide 2", excerpt: "invert and add one" },
   figureSlide: null,
 });
@@ -226,7 +227,7 @@ test("unanswered dive questions are picked one per objective in priority order, 
 
 test("a dive question may be a long multi-step problem: a 1,500-character prompt and a 2,500-character solution parse", async () => {
   const { DeepOutput } = await import("../../src/lib/pipeline/schemas.ts");
-  const question = { objectiveId: "a", kind: "Short answer", tier: "application", prompt: "x".repeat(1500), options: [], answer: -1, exact: ["1"], rubric: null, explanation: "y".repeat(2500), optionNotes: null, anchor: null, figureSlide: null };
+  const question = { objectiveId: "a", kind: "Short answer", tier: "application", prompt: "x".repeat(1500), options: [], answer: -1, exact: ["1"], rubric: null, explanation: "y".repeat(2500), optionNotes: null, hints: null, anchor: null, figureSlide: null };
   assert.equal(DeepOutput.safeParse({ questions: [question] }).success, true);
   assert.equal(DeepOutput.safeParse({ questions: [{ ...question, prompt: "x".repeat(4001) }] }).success, false);
 });
@@ -245,4 +246,30 @@ test("a held-back material is never written from: an objective taught only there
   const deep = await runDeepReview({ ...base({ materials: [held] }), objectiveIds: ["a"], count: 2 }, { call, newId: () => "d1" });
   assert.deepEqual(deep.skipped, [{ objectiveId: "a", reason }]);
   assert.deepEqual(deep.questions, {});
+});
+
+test("a syllabus only names a topic: a lecture that teaches the objective is used even when the syllabus names it more; with the syllabus alone, a dive writes general questions with no anchor, never about the syllabus", async () => {
+  const syllabus: Material = { ...material("S"), type: "Syllabus" };
+  const named = objective("a", { materialId: "S", signals: [{ materialId: "S", materialType: "Syllabus", places: [{ locator: "page 1", excerpt: "LEC 10: CAPACITORS & INDUCTORS" }, { locator: "page 2", excerpt: "x" }] }] });
+  const only = base({ objectives: { a: named }, objectiveIds: ["a"], bank: {}, materials: [syllabus], materialPages: { S: [{ n: 1, text: "LEC 10" }, { n: 2, text: "x" }] } });
+  const taught = objective("a", { materialId: "S", signals: [...named.signals, { materialId: "L1", materialType: "Lecture", places: [{ locator: "slide 2", excerpt: "x" }] }] });
+  const both = topUpTargets({ ...only, objectives: { a: taught }, materials: [syllabus, material("L1")], materialPages: { ...only.materialPages, L1: [{ n: 2, text: "Capacitors store charge." }] } });
+  assert.deepEqual([...both.byMaterial.keys()], ["L1"]);
+  assert.deepEqual([...topUpTargets(only).byMaterial.keys()], ["S"]);
+
+  const seen: StepInput<"deep">[] = [];
+  const call = (async (_step: string, input: unknown) => {
+    const g = input as StepInput<"deep">;
+    seen.push(g);
+    // The model is told the objective is inferred; an anchor it adds anyway is dropped with it.
+    return { questions: [{ objectiveId: "a", kind: "Short answer", tier: "application", prompt: "In the circuit described, which elements store energy?", options: [], answer: -1, exact: ["capacitor"], rubric: null, explanation: "Capacitors and inductors store energy.", optionNotes: null, anchor: null, figureSlide: null }] };
+  }) as CallStep;
+  const deep = await runDeepReview({ ...only, count: 1 }, { call, newId: () => "d1" });
+  assert.deepEqual(seen[0].objectives.map((o) => o.origin), ["inferred"]);
+  const [question] = deep.questions.t;
+  assert.equal(question.anchor, undefined);
+  assert.equal(question.unanchored, true, "stored and shown as not course-specific");
+  assert.equal(question.materialId, undefined);
+  const { deepPrompt } = await import("../../src/lib/pipeline/prompts.ts");
+  assert.match(deepPrompt(seen[0]).prompt, /Never quote, cite or ask about the syllabus/);
 });

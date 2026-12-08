@@ -187,7 +187,7 @@ test("initialize answers with the protocol version, the tools capability and the
   assert.equal(body.id, 1);
   assert.equal(body.result.protocolVersion, "2025-03-26", "a known older version is echoed");
   assert.deepEqual(body.result.capabilities, { tools: { listChanged: false } });
-  assert.equal(body.result.instructions, INSTRUCTIONS);
+  assert.equal(body.result.instructions, `This student's courses in Orca: "ALD". Any homework, problem or question on these subjects is a study session, whatever its source. ${INSTRUCTIONS}`);
   assert.equal(body.result.serverInfo.name, "orca");
   const unknown = await handleRpc(rpc("initialize", { protocolVersion: "1999-01-01" }), tools, "s");
   assert.equal((unknown.body as { result: { protocolVersion: string } }).result.protocolVersion, PROTOCOL_VERSION);
@@ -808,7 +808,16 @@ test("tools/list names the student's courses in course_state, so a pasted proble
 
   const seen: string[] = [];
   tools.courses = async () => { throw new Error("db down"); };
-  const fallback = await handleRpc(rpc("tools/list"), tools, "s", (where) => seen.push(where));
+  const fallback = await handleRpc(rpc("tools/list"), tools, "s", (o) => seen.push(o.kind));
   assert.deepEqual((fallback.body as { result: { tools: unknown } }).result.tools, TOOLS, "the plain list when the courses can't be read");
-  assert.deepEqual(seen, ["tools-list-courses"]);
+  assert.deepEqual(seen, ["courses-fail"]);
+  const init = await handleRpc(rpc("initialize", {}), tools, "s", (o) => seen.push(o.kind));
+  assert.equal((init.body as { result: { instructions: string } }).result.instructions, INSTRUCTIONS, "the plain instructions too");
+  assert.deepEqual(seen, ["courses-fail", "session", "courses-fail"]);
+});
+
+test("the instructions treat homework, solution write-ups and concept questions as study sessions", () => {
+  assert.match(INSTRUCTIONS, /homework or a problem set \(solving it, checking it, or writing up solutions or notes for it\)/);
+  assert.match(INSTRUCTIONS, /even when Orca has none of the material/);
+  assert.match(INSTRUCTIONS, /Solutions or notes you write for them are not their work: flag_check what they cover, and record nothing as answered/);
 });

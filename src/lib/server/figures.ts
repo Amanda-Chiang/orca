@@ -11,6 +11,7 @@ import { openPdfPages, type PdfPages } from "@/lib/material/render-page";
 import { openPdf, type OpenPdf } from "@/lib/material/render-slide";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 import { BUCKET } from "./materials";
+import { logEvent } from "./log";
 
 /** Draws a material's page as a JPEG data URL (null when its file can't be used); `close` frees the open files. */
 export type PageRender = ((material: Material, page: number) => Promise<string | null>) & { close(): Promise<void> };
@@ -74,9 +75,10 @@ class StoredPdfs {
     this.pages.clear();
     await Promise.all(opened.map(async ([id, d]) => {
       try {
+        // A file that never opened has nothing to close (its open failure reached the caller that drew from it).
         await (await d.catch(() => null))?.close();
       } catch (e) {
-        console.error(`Couldn't close the PDF of material ${id}: ${e instanceof Error ? e.message : String(e)}`);
+        logEvent("warn", "job.step-fail", { source: "job", userId: this.ownerId, ids: { materialId: id }, reason: "pdf-close", error: e, data: { job: "upload", phase: null, step: null, attempt: null } });
       }
     }));
   }

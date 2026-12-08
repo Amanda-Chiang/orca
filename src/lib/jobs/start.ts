@@ -18,6 +18,8 @@
  */
 import type { BudgetVerdict } from "./budget.ts";
 import type { OrcaSupabase } from "../supabase/server.ts";
+import type { Source } from "../logs/events.ts";
+import { logEvent } from "../server/log.ts";
 
 /** A job's payload. `ownerId` is the student the route verified; every query is scoped to it. */
 export interface MaterialJob {
@@ -80,6 +82,10 @@ export interface StartDeps {
   budget?: (ownerId: string, pages: number) => Promise<BudgetVerdict>;
   now?: () => Date;
   newId?: () => string;
+  /** Who's checking, for the `run.dead` rows (default "job"; the sweep says "cron"). */
+  logSource?: Source;
+  /** Told how many runs `failDeadRuns` just failed (the sweep counts them). */
+  onDead?: (count: number) => void;
 }
 
 /** What happened to the questions for an upload. */
@@ -114,15 +120,23 @@ const UNIQUE_VIOLATION = "23505";
 /** Mark the student's dead runs failed: running (claimed) for longer than their job could run. */
 async function failDeadRuns(deps: StartDeps, ownerId: string): Promise<void> {
   const now = (deps.now?.() ?? new Date()).getTime();
+  // The rows each update changed (a read of what it already writes), so every death is logged and counted.
+  const dead: { id: string; kind: string; started_at: string | null }[] = [];
   for (const kind of ["upload", "top-up", "deep-review"] as const) {
     const running = deps.db.from("pipeline_runs").update({ status: "failed", error: DEAD_ERROR[kind], progress: null }).eq("owner_id", ownerId).eq("kind", kind).eq("status", "running");
     const queued = deps.db.from("pipeline_runs").update({ status: "failed", error: NEVER_STARTED[kind], progress: null }).eq("owner_id", ownerId).eq("kind", kind).eq("status", "queued");
     if (deps.protocol === 2) { running.or("protocol_version.eq.1,kind.neq.upload"); queued.or("protocol_version.eq.1,kind.neq.upload"); }
-    const { error } = await running.lt("started_at", new Date(now - DEAD_RUN_MS[kind]).toISOString());
+    const { data: died, error } = await running.lt("started_at", new Date(now - DEAD_RUN_MS[kind]).toISOString()).select("id, kind, started_at");
     if (error) throw new Error(`Couldn't check earlier runs: ${error.message}`);
-    const { error: dropped } = await queued.lt("started_at", new Date(now - HANDOFF_MS).toISOString());
+    const { data: lost, error: dropped } = await queued.lt("started_at", new Date(now - HANDOFF_MS).toISOString()).select("id, kind, started_at");
     if (dropped) throw new Error(`Couldn't check the student's earlier runs: ${dropped.message}`);
+    dead.push(...(died ?? []), ...(lost ?? []));
   }
+  for (const run of dead) {
+    const started = run.started_at ? Date.parse(run.started_at) : NaN;
+    logEvent("error", "run.dead", { source: deps.logSource ?? "job", userId: ownerId, runId: run.id, reason: "dead", data: { job: run.kind as "upload" | "top-up" | "deep-review", minutesRunning: Number.isFinite(started) ? Math.round((now - started) / 60_000) : null } });
+  }
+  if (dead.length) deps.onDead?.(dead.length);
 }
 
 /**

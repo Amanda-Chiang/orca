@@ -17,7 +17,8 @@ select is(
      from pg_tables t
     where t.schemaname = 'public'
       -- Service-only singleton and task/course-owned children inherit ownership through FKs.
-      and t.tablename not in ('pipeline_control','pipeline_results','pipeline_warmups','pipeline_writer_results')
+      -- app_logs is service-only and keeps rows after an account goes, so user_id is nullable, no FK.
+      and t.tablename not in ('pipeline_control','pipeline_results','pipeline_warmups','pipeline_writer_results','app_logs')
       and not exists (
         select 1 from information_schema.columns c
          where c.table_schema = 'public' and c.table_name = t.tablename

@@ -15,9 +15,16 @@ export const maxDuration = 300;
 const Body = z.object({ runId: z.uuid() });
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "upload.stop", route: "/api/runs/stop" }, async (student, db, log) => {
     const parsed = Body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Say which upload (runId) to stop." });
-    return reply(200, { stopped: await stopRun(db, student.id, parsed.data.runId) });
+    if (!parsed.success) {
+      log.set({ reason: "invalid" });
+      return reply(400, { error: "Say which upload (runId) to stop." });
+    }
+    log.set({ runId: parsed.data.runId });
+    const stopped = await log.step("stop", () => stopRun(db, student.id, parsed.data.runId));
+    log.set({ stopped });
+    if (stopped) log.milestone("upload.stop", { scope: "run" });
+    return reply(200, { stopped });
   });
 }

@@ -12,9 +12,13 @@ export const runtime = "nodejs";
 const Body = z.object({ courseId: z.uuid() });
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student) => {
+  return forStudent(request, { event: "dive.cancel", route: "/api/deep-review/cancel" }, async (student, _db, log) => {
     const parsed = Body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Send the course." });
+    if (!parsed.success) {
+      log.set({ reason: "invalid" });
+      return reply(400, { error: "Send the course." });
+    }
+    log.set({ courseId: parsed.data.courseId });
     // Runs are the server's to write (students can read them, not change them).
     const { data, error } = await adminClient()
       .from("pipeline_runs")
@@ -25,6 +29,7 @@ export async function POST(request: Request) {
       .in("status", ["queued", "waiting", "running"])
       .select("id");
     if (error) throw new Error(`Couldn't cancel the dive: ${error.message}`);
+    log.set({ cancelled: data.length });
     return reply(200, { cancelled: data.length });
   });
 }

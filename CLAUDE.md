@@ -213,6 +213,15 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   (`add_questions`); validated like every generated string (`optionNoteFields` in `src/lib/pipeline/run.ts`). A
   malformed set costs only the notes in the pipeline (`pipeline.option-notes-dropped` log line; not the run's dropped
   list, which the upload card shows as "left out") and is refused with its reason from Claude. Older questions have none.
+- **Hints** (2026-12-01, owner): questions carry up to three `hints` (`questions.hints`, migration `20261201090000`),
+  written in the same call as the question (the formula or rule to start from, then the next step, the last close to the
+  answer). The quiz's Hint button (`QuestionHints`, `data-part="hint"`) opens them one at a time before answering, and
+  the answer after any of them is sent as `help: "hint"` (half credit under rules v4; no rules change). A bad set costs
+  only the hints in the pipeline (`hintsProblem`, `pipeline.hints-dropped`) and is refused from Claude (`add_questions`).
+  Older questions get hints, and choice questions their wrong-option notes, from `npm run backfill:question-help`
+  (`src/lib/pipeline/backfill-help.ts`, one call per 10 questions of a course, metered as `top-up` / step
+  `backfill-help`; counts only unless `--apply`; fills only empty columns, so it can be rerun). Run it against
+  production once the migration is deployed (hosted env vars as in the script's header).
 - **Your progress and the study timer** (2026-11-22, branch `study-time`): `/progress` (nav item "Your progress", a link in
   the home stats popover) adds up every minute studied: finished sessions in Orca, Claude's connector stretches and
   logged sittings, and the study timer, counted once where they overlap in a course (`src/lib/course/study-time.ts`);
@@ -237,6 +246,12 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   reservation (`IMAGE_TOKEN_BOUND`, `src/lib/llm-server.ts`); the last 4 provider slots are kept for grading
   (other calls stop at `ORCA_MODEL_CONCURRENCY` - 4; migration `20261124160000`). The branch's `staged_upload_limits` migration was
   renumbered `20261124105000` (it clashed with main's `.docx` one).
+- **Recommended pace** (2026-12-01, owner): a course's settings show, under the review rows, a highlighted
+  quick review + dive cadence for the next exam (`CadenceAdvice`, `data-part="cadence-advice"`), with Use this; the two
+  are linked (change one, the line gives the other as a range). Pure model in `src/lib/mastery/cadence.ts` (need in
+  mastery credit over the weeks before the exam's window, rates from the student's last 28 days or labelled defaults);
+  inside the window it defers to the cram plan. A "3 times a week" cadence came with it (on weekdays like
+  Twice a week, `PER_WEEK` in `review-days.ts`). Assumptions in `docs/TO-DISCUSS.md`.
 - **Upload toasts** (2026-11-08, `src/components/layout/UploadToasts.tsx`, mounted in `providers.tsx`): an upload
   that finishes (done or failed) while the app is open, from any tab or device, pops a toast unless the student is on
   that course's uploads; uploads of one course finishing while its toast is up share it. One upload's toast opens
@@ -669,8 +684,14 @@ All 11 Figma screens are built. Where things live:
   `spentByDay`), and each topic a `covered` state (untouched / in-progress from `touchedObjectiveIds`, evidence since
   `budget.since` / done); the page shows them as a column per day (`cram-schedule` > `cram-day-col[data-day]`) and a chip
   on each topic row (`cram-topic[data-covered]`), per the contract's schedule addendum. The rubric grader names an `errorType` from the fixed list
-  (`src/lib/grading.ts`). The token is minted in Settings → Claude connector (`/api/connector`; only its sha256 is
-  stored, `connector_tokens`, migration `20261104090000`) and pasted into Claude as a custom connector with no sign-in:
+  (`src/lib/grading.ts`). Tokens are minted in Settings → AI connector (`/api/connector`; only their sha256 is
+  stored, `connector_tokens`, migration `20261104090000`) and pasted into Claude or ChatGPT as a custom connector with no sign-in.
+  **Since 2026-11-30 (owner; spec `docs/superpowers/specs/2026-11-30-connector-links-design.md`, branch `connector-links`):**
+  any number of links per student, each named by the student (1–40 characters, unique among their active links, case
+  ignored; links made before are "Unnamed"), listed by name in the tile (it scrolls inside), renamed or disconnected one
+  at a time (`/api/connector/[id]`; `src/lib/server/connector/links.ts`). Disconnect is a soft delete
+  (`disconnected_at`, migration `20261130090000`): a disconnected hash never signs in, the row stays. The MCP route logs
+  `connector.call` with the link's id. Rolling the code back past that migration is unsafe (roll forward). Either way,
   the URL is the secret, so the proper OAuth route is still to do (`docs/SETUP-HOSTED.md` §8). The protocol module is
   pure and tested with a fake `ConnectorTools` (`tests/connector/`); the Supabase-backed tools only read and write the
   token's student. Open cram-mode questions are in `docs/TO-DISCUSS.md` (2026-11-10).
@@ -691,6 +712,7 @@ All 11 Figma screens are built. Where things live:
   (`api.ts`: classification, file picking, Link pagination; `client.ts`: bearer client with injectable fetch, downloads
   follow the signed redirect without the token) is tested in `tests/canvas/`; migration `20261104100000`, pgTAP 16.
   Token auth only; OAuth needs a developer key from the university's Canvas admins (`docs/SETUP-HOSTED.md` §9).
+- `src/lib/logs/`, `src/lib/server/log.ts` + `log-sink.ts`, `src/app/admin/logs/` — **the app's log** (2026-11-30, owner): warn and error lines and milestones are stored in `app_logs` and read in the admin view's Logs tab (`/admin/logs`) and "Recent logs" on `/admin/users/[id]`.
 - `src/lib/server/admin.ts` + `admin-queries.ts`, `src/app/admin/`, `src/app/api/admin/*` — **the admin view**
   (2026-11-10, owner-only, read-only): `/admin` (tiles and the users table), `/admin/users` (sortable by spend and
   last active), `/admin/users/[id]` (courses, uploads with run status and cost, spend by step and by day, sessions,
@@ -872,7 +894,7 @@ now, so that part needs rethinking before it's planned.
     on (course, objective, question, run, material);
   - the outcome: `status`, and for every refusal or failure a short stable `reason` code (`no-course`,
     `conflict-structure`, `error`), so one cause can be counted across students; a thrown error adds
-    `errorFields(e)` (class and a bounded message);
+    `errorFields(e)` (class, message and stack, whole (owner, 2026-11-30));
   - where the time went: `ms` total and `log.step("name", …)` around each awaited database, Storage,
     model or network call (`ms_<name>`).
   Levels: `info` success, `warn` an expected refusal (4xx, a deferral), `error` a 5xx or a failure
@@ -882,6 +904,15 @@ now, so that part needs rethinking before it's planned.
   asserts the line's `reason` on one refusal and that the student's words aren't in it
   (`tests/server/evidence-route.test.ts`). Errors shown to the student say what happened and what to
   do; the log line says why.
+  Since 2026-11-30 a line worth keeping is also a row in `app_logs` (spec
+  `docs/superpowers/specs/2026-11-30-admin-logs-design.md`): every `warn` and `error`, and the
+  milestones in `src/lib/logs/events.ts` (`MILESTONES`). `forStudent(request, { event, route }, …)`
+  and `forAdmin` open the line, so a route names its event and pattern there and calls
+  `log.milestone(event, data)` on success; jobs and one-off events use `logEvent`. `data` and `ids`
+  are typed per event and hold ids, codes and counts only; error messages and stacks are kept whole
+  (owner, 2026-11-30: the one exception to "never what the student wrote"). The browser reports
+  crashes, failed saves and the milestones it saves itself through `POST /api/client-log`. Rows are
+  read in the admin view's Logs tab (`/admin/logs`) and kept forever.
 - **Tests: read `docs/TESTING.md` before writing one.** In short: pick the lowest layer that sees the bug
   (unit, pgTAP, `check:routes`/`check:connector`, Playwright); add a step to the flow the change belongs
   to instead of a one-off test; cover signed out, another student, one bad input, doing it twice and the

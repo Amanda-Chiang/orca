@@ -23,10 +23,16 @@ export const maxDuration = 300;
 const Body = z.object({ courseId: z.uuid(), sessionId: z.string().min(1).max(100).optional(), objectiveIds: z.array(z.uuid()).max(200) });
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "topup.start", route: "/api/top-up" }, async (student, db, log) => {
     const parsed = Body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Send the course, the session and its objectives." });
+    if (!parsed.success) {
+      log.set({ reason: "invalid", fields: [...new Set(parsed.error.issues.map((i) => String(i.path[0] ?? "body")))] });
+      return reply(400, { error: "Send the course, the session and its objectives." });
+    }
     const { courseId, sessionId } = parsed.data;
+    log.set({ courseId });
+    log.event("topup.start");
+    log.set({ trigger: sessionId === undefined ? "flag" : "session" });
     let objectiveIds = parsed.data.objectiveIds;
     if (sessionId === undefined) {
       // Questions only for flagged objectives: a client can't ask for anything else this way.
@@ -34,12 +40,22 @@ export async function POST(request: Request) {
       if (error) throw new Error(`Couldn't read the struggle flags: ${error.message}`);
       const flagged = new Set(data.map((r) => r.objective_id));
       objectiveIds = objectiveIds.filter((id) => flagged.has(id));
-      if (!objectiveIds.length) return reply(200, { state: "nothing" });
+      if (!objectiveIds.length) {
+        log.set({ state: "nothing" });
+        return reply(200, { state: "nothing" });
+      }
     }
     const rate = await rateLimit(db, student.id, "topUp");
-    if (!rate.ok) return tooManyRequests(rate);
-    const out = sessionId === undefined ? await startFlagTopUpJob(db, student.id, { courseId, objectiveIds }) : await startTopUpJob(db, student.id, { courseId, sessionId, objectiveIds });
-    if (out.state === "no-session") return reply(404, { error: "No such finished session." });
+    if (!rate.ok) {
+      log.set({ reason: "rate-limited" });
+      return tooManyRequests(rate);
+    }
+    const out = await log.step("start", async () => (sessionId === undefined ? await startFlagTopUpJob(db, student.id, { courseId, objectiveIds }) : await startTopUpJob(db, student.id, { courseId, sessionId, objectiveIds })));
+    log.set({ state: out.state, ...("runId" in out && out.runId ? { runId: out.runId } : {}) });
+    if (out.state === "no-session") {
+      log.set({ reason: "no-session" });
+      return reply(404, { error: "No such finished session." });
+    }
     return reply(out.state === "started" ? 202 : 200, out);
   });
 }

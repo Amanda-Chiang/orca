@@ -23,12 +23,23 @@ const requestSchema = z.object({
 }).refine((value) => Boolean(value.text || value.url), { message: "Paste some text or enter a public AI chat link." });
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "upload.start", route: "/api/materials/text" }, async (student, db, log) => {
     const parsed = requestSchema.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Paste some text or enter a public AI chat link." });
+    if (!parsed.success) {
+      log.set({ reason: "invalid", fields: [...new Set(parsed.error.issues.map((i) => String(i.path[0] ?? "body")))] });
+      return reply(400, { error: "Paste some text or enter a public AI chat link." });
+    }
+    log.set({ courseId: parsed.data.courseId });
     // Kept hidden for a practice test when asked, else by type (contract section 5, hold-back).
-    const out = await addTextMaterial(db, student.id, { ...parsed.data, heldBack: parsed.data.heldBack ?? heldBackByDefault(parsed.data.type) });
-    if (out.status === 429) return tooManyRequests(out.verdict);
+    const heldBack = parsed.data.heldBack ?? heldBackByDefault(parsed.data.type);
+    const out = await log.step("add", () => addTextMaterial(db, student.id, { ...parsed.data, heldBack }));
+    if (out.status === 429) {
+      log.set({ reason: "rate-limited" });
+      return tooManyRequests(out.verdict);
+    }
+    if (out.status === 201) log.milestone("upload.start", { kind: "text", via: parsed.data.url ? "web" : "paste", materialType: out.body.material.type, pages: out.body.pages.length, bytes: null, heldBack, handwritten: false }, { materialId: out.body.material.id });
+    else if (out.status === 200) log.set({ duplicate: true, materialId: out.body.duplicate.id });
+    else log.set({ reason: out.status === 404 ? "no-course" : out.status === 413 ? "too-large" : out.status === 400 ? "not-chat-link" : out.status === 422 ? "unreadable" : "error" });
     return reply(out.status, out.body);
   });
 }

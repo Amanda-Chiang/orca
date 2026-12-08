@@ -6,6 +6,24 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Recommended pace before an exam: assumptions (2026-12-01)
+
+Course settings show a recommended quick review and dive cadence for the next exam, linked so
+changing one gives the other (`src/lib/mastery/cadence.ts`, `src/components/config/CadenceAdvice.tsx`).
+Assumed, for the owner to confirm:
+- The goal is to clear the exam's weak spots before its 7-day window opens (cram mode plans that week).
+- Work is counted in mastery credit: a learning or mixed-up weak spot needs the rest of the 3 credits
+  (at least 1), a fading one a check (1); each new weak spot needs 3.
+- Defaults until there's history: 2 new weak spots a week, 0.5 credit a minute of quick review and
+  0.3 a minute of dive. Measured instead after 14 days of evidence (new weak spots) and 3 finished
+  sessions of a kind in the last 28 days (credit a minute). Shown as an estimate until then.
+- The range is careful (rates × 0.75, new weak spots ÷ 0.75) to hopeful (× 1.25); the recommended
+  pair covers the careful need, with a weekly dive and at least a weekly quick review.
+- Advice rounds to a cadence (Daily, 3 times a week, Twice a week, Weekly, Never). "3 times a week"
+  was added for it (owner, 2026-12-01): its default days are the days before class, then spread
+  through the week (2 and 4 days after the first); without days it rolls every 2 days. Nothing is
+  saved until the student presses Use this and Save.
+
 ### List view History: assumptions (2026-11-25)
 - **Source:** owner, 2026-11-25; `src/components/course/TopicHistory.tsx`, `src/lib/mastery/history.ts`, migration
   `20261125090000_answer_grader_note.sql`.
@@ -531,6 +549,14 @@ faithful); or ask students to upload decks as PDFs (File → Save as PDF) when t
 - **Meeting times are stored but unused.** Nothing is timed by the hour, and classes don't show on
   the calendar. Showing them is open.
 - **Daily and the exam cadence ignore class days.** The exam review row has no day picker.
+
+## Admin logs (2026-11-30)
+
+- Full error messages and stacks can quote student data (decision 5); rows are kept forever
+  (decision 2). A student's erasure request would need a manual delete from `app_logs`.
+- Crashes on signed-out pages (sign-in, sign-up) aren't recorded.
+- **(browser)** milestones are reported by the student's own browser after its save; a tampered
+  client can misreport its own account's milestones (not anyone else's) or leave them out.
 
 ## Watch
 

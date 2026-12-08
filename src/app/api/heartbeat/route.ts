@@ -11,13 +11,22 @@ import { forStudent, reply } from "@/lib/server/student";
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "heartbeat.beat", route: "/api/heartbeat" }, async (student, db, log) => {
     const verdict = await rateLimit(db, student.id, "heartbeat");
-    if (!verdict.ok) return tooManyRequests(verdict);
+    if (!verdict.ok) {
+      log.set({ reason: "rate-limited" });
+      return tooManyRequests(verdict);
+    }
     const { error } = await db.from("profiles").update({ last_active_at: new Date().toISOString() }).eq("owner_id", student.id);
-    if (error) return reply(500, { error: "Orca couldn't record the heartbeat." });
+    if (error) {
+      log.set({ reason: "profile-update-failed" });
+      return reply(500, { error: "Orca couldn't record the heartbeat." });
+    }
     const marked = await db.rpc("touch_activity", { p_owner: student.id });
-    if (marked.error) return reply(500, { error: "Orca couldn't record the heartbeat." });
+    if (marked.error) {
+      log.set({ reason: "activity-failed" });
+      return reply(500, { error: "Orca couldn't record the heartbeat." });
+    }
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   });
 }

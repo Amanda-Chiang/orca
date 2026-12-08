@@ -6,7 +6,7 @@ import { NewerRulesError, type SnapshotStore, VersionConflictError, recordEvent 
 import type { AnswerEvent, EvidenceEvent } from "@/lib/mastery/types";
 import { topUpAfterFlag } from "@/lib/server/flag-top-up";
 import { RecordError, readCourseStructure, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
-import { type RequestLog, errorFields, requestLog } from "@/lib/server/log";
+import type { RequestLog } from "@/lib/server/log";
 import { forStudent, reply } from "@/lib/server/student";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
@@ -15,7 +15,8 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
  * step (the only way evidence is written; plan decision 3).
  *
  * An answer: { kind: "answer", id, courseId, questionId, outcome, grader, source, sessionId,
- * response?, graderNote?, errorType? } (the last two for rubric-graded answers only). The
+ * response?, graderNote?, errorType?, help? } (graderNote and errorType for rubric-graded answers
+ * only; help "hint" when the student opened the question's hints first, which halves the credit). The
  * browser grades choice and exact answers and sends the outcome (decision 13: an edited request can
  * only inflate the student's own record). Prose grading moves server-side in Task 8.
  * A struggle flag (kind "confusion"): { kind, id, courseId, objectiveId, flagSource, materialId?,
@@ -52,6 +53,9 @@ const Answer = z.object({
     .strict()
     .optional(),
   errorType: z.enum(ERROR_TYPES).optional(),
+  // The student opened one of the question's hints before answering (owner, 2026-12-01): half credit, as a
+  // connector hint. Only lowers the student's own credit, so it needs no check against the question.
+  help: z.literal("hint").optional(),
 }).refine((b) => (b.graderNote === undefined && b.errorType === undefined) || b.grader === "rubric", "Only a rubric-graded answer carries the grader's note.");
 const Confusion = z
   .object({
@@ -73,20 +77,9 @@ const Mark = z.object({ kind: z.literal("mark"), id: uuid, courseId: uuid, objec
 const Body = z.union([Answer, Confusion, Mark]);
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
-    // One line per request (src/lib/server/log.ts): who, what, the outcome, a reason for every
-    // refusal or failure, and where the time went. Never the student's words.
-    const log = requestLog("evidence.record", { studentId: student.id });
-    try {
-      const res = await record(request, student.id, db, log);
-      log.end(res.status);
-      return res;
-    } catch (e) {
-      log.set({ reason: "error", ...errorFields(e) });
-      log.end(500);
-      throw e;
-    }
-  });
+  // One line per request (src/lib/server/log.ts), opened by forStudent: who, what, the outcome, a
+  // reason for every refusal or failure, and where the time went. Never the student's words.
+  return forStudent(request, { event: "evidence.record", route: "/api/evidence" }, (student, db, log) => record(request, student.id, db, log));
 }
 
 /** Every SnapshotStore call timed into the request's log line (`ms_view`, `ms_snapshot`, …). */
@@ -160,6 +153,7 @@ async function record(request: Request, studentId: string, db: OrcaSupabase, log
       ...(body.response ? { response: body.response } : {}),
       ...(body.errorType ? { errorType: body.errorType } : {}),
       ...(body.graderNote ? { graderNote: body.graderNote } : {}),
+      ...(body.help ? { help: body.help } : {}),
     };
   } else if (body.kind === "mark") {
     const objective = objectiveRow(body.objectiveId);

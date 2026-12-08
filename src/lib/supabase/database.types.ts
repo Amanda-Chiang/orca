@@ -31,6 +31,19 @@ export type Database = {
                   Relationships: [
                     
                   ]
+                },"app_logs": {
+                  Row: {
+                    "at": string,"course_id": string | null,"event": string,"level": string,"log_id": string,"metadata": NonNullable<Json>,"provider": string | null,"reason": string | null,"request_id": string | null,"run_id": string | null,"source": string,"status": number | null,"user_id": string | null
+                  }
+                  Insert: {
+                    "at"?: string,"course_id"?: string | null,"event": string,"level": string,"log_id"?: string,"metadata"?: NonNullable<Json>,"provider"?: string | null,"reason"?: string | null,"request_id"?: string | null,"run_id"?: string | null,"source": string,"status"?: number | null,"user_id"?: string | null
+                  }
+                  Update: {
+                    "at"?: string,"course_id"?: string | null,"event"?: string,"level"?: string,"log_id"?: string,"metadata"?: NonNullable<Json>,"provider"?: string | null,"reason"?: string | null,"request_id"?: string | null,"run_id"?: string | null,"source"?: string,"status"?: number | null,"user_id"?: string | null
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"calendar_events": {
                   Row: {
                     "course_id": string | null,"created_at": string,"date": string,"id": string,"kind": string,"material_id": string | null,"owner_id": string,"title": string
@@ -84,13 +97,13 @@ isOneToOne: false
                   ]
                 },"connector_tokens": {
                   Row: {
-                    "created_at": string,"last_used_at": string | null,"owner_id": string,"token_hash": string
+                    "created_at": string,"disconnected_at": string | null,"id": string,"last_used_at": string | null,"name": string,"owner_id": string,"token_hash": string
                   }
                   Insert: {
-                    "created_at"?: string,"last_used_at"?: string | null,"owner_id": string,"token_hash": string
+                    "created_at"?: string,"disconnected_at"?: string | null,"id"?: string,"last_used_at"?: string | null,"name": string,"owner_id": string,"token_hash": string
                   }
                   Update: {
-                    "created_at"?: string,"last_used_at"?: string | null,"owner_id"?: string,"token_hash"?: string
+                    "created_at"?: string,"disconnected_at"?: string | null,"id"?: string,"last_used_at"?: string | null,"name"?: string,"owner_id"?: string,"token_hash"?: string
                   }
                   Relationships: [
                     
@@ -682,13 +695,13 @@ isOneToOne: false
                   ]
                 },"questions": {
                   Row: {
-                    "anchor": Json | null,"answer": number,"course_id": string,"created_at": string,"deep": boolean,"exact": (string)[] | null,"explanation": string,"figure": Json | null,"id": string,"kind": string,"material_id": string | null,"objective_id": string,"option_notes": (string)[] | null,"options": (string)[],"owner_id": string,"prompt": string,"rubric": Json | null,"sort_order": number,"source": string,"table": Json | null,"tier": string | null,"topic_id": string,"topic_name": string,"unanchored": boolean
+                    "anchor": Json | null,"answer": number,"course_id": string,"created_at": string,"deep": boolean,"exact": (string)[] | null,"explanation": string,"figure": Json | null,"hints": (string)[] | null,"id": string,"kind": string,"material_id": string | null,"objective_id": string,"option_notes": (string)[] | null,"options": (string)[],"owner_id": string,"prompt": string,"rubric": Json | null,"sort_order": number,"source": string,"table": Json | null,"tier": string | null,"topic_id": string,"topic_name": string,"unanchored": boolean
                   }
                   Insert: {
-                    "anchor"?: Json | null,"answer": number,"course_id": string,"created_at"?: string,"deep"?: boolean,"exact"?: (string)[] | null,"explanation": string,"figure"?: Json | null,"id": string,"kind": string,"material_id"?: string | null,"objective_id": string,"option_notes"?: (string)[] | null,"options"?: (string)[],"owner_id"?: string,"prompt": string,"rubric"?: Json | null,"sort_order": number,"source"?: string,"table"?: Json | null,"tier"?: string | null,"topic_id": string,"topic_name": string,"unanchored"?: boolean
+                    "anchor"?: Json | null,"answer": number,"course_id": string,"created_at"?: string,"deep"?: boolean,"exact"?: (string)[] | null,"explanation": string,"figure"?: Json | null,"hints"?: (string)[] | null,"id": string,"kind": string,"material_id"?: string | null,"objective_id": string,"option_notes"?: (string)[] | null,"options"?: (string)[],"owner_id"?: string,"prompt": string,"rubric"?: Json | null,"sort_order": number,"source"?: string,"table"?: Json | null,"tier"?: string | null,"topic_id": string,"topic_name": string,"unanchored"?: boolean
                   }
                   Update: {
-                    "anchor"?: Json | null,"answer"?: number,"course_id"?: string,"created_at"?: string,"deep"?: boolean,"exact"?: (string)[] | null,"explanation"?: string,"figure"?: Json | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"objective_id"?: string,"option_notes"?: (string)[] | null,"options"?: (string)[],"owner_id"?: string,"prompt"?: string,"rubric"?: Json | null,"sort_order"?: number,"source"?: string,"table"?: Json | null,"tier"?: string | null,"topic_id"?: string,"topic_name"?: string,"unanchored"?: boolean
+                    "anchor"?: Json | null,"answer"?: number,"course_id"?: string,"created_at"?: string,"deep"?: boolean,"exact"?: (string)[] | null,"explanation"?: string,"figure"?: Json | null,"hints"?: (string)[] | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"objective_id"?: string,"option_notes"?: (string)[] | null,"options"?: (string)[],"owner_id"?: string,"prompt"?: string,"rubric"?: Json | null,"sort_order"?: number,"source"?: string,"table"?: Json | null,"tier"?: string | null,"topic_id"?: string,"topic_name"?: string,"unanchored"?: boolean
                   }
                   Relationships: [
                     {
@@ -910,6 +923,9 @@ isOneToOne: false
                            },
 "admin_feedback_counts":
 { Args: Record<PropertyKey, never>; Returns: Json
+                           },
+"admin_log_summary":
+{ Args: { "p_now"?: string }; Returns: Json
                            },
 "admin_overview":
 { Args: Record<PropertyKey, never>; Returns: Json

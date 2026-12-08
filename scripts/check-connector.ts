@@ -3,7 +3,8 @@
  * against Supabase and the fake model, in flows rather than one call at a time. The same endpoint
  * serves Claude and ChatGPT (both speak MCP over HTTP), so a ChatGPT-style client is a flow too.
  *
- * 1. The link: minted, only its hash stored, replaced, revoked (the Settings card's API).
+ * 1. The links: named, several at once, only hashes stored, renamed, disconnected one at a time (a soft
+ *    delete), another student's refused, a disconnected name reused (the Settings card's API).
  * 2. A course built from the chat: Claude creates it (set_course), records when it meets and the student's
  *    preferences (set_preferences), reads both Notes for Orca back from course_state, renames it, pastes the student's notes (add_material), Orca's upload job
  *    builds topics and objectives and writes warm-up questions; Claude asks one, the student misses it,
@@ -42,8 +43,9 @@ async function tool(path: string, name: string, args: Record<string, unknown>): 
   return { status: r.status, isError: result?.isError ?? true, value: result ? JSON.parse(result.content[0].text) : r.body };
 }
 
-async function mintLink(student: Student): Promise<string> {
-  const minted = await api("/api/connector", { method: "POST", token: student.token, body: {} });
+let linkNo = 0;
+async function mintLink(student: Student, name = `Link ${++linkNo}`): Promise<string> {
+  const minted = await api("/api/connector", { method: "POST", token: student.token, body: { name } });
   if (minted.status !== 201) throw new Error(`Setup: couldn't mint a connector link: ${JSON.stringify(minted)}`);
   return new URL(body<{ url: string }>(minted).url).pathname;
 }
@@ -80,22 +82,91 @@ const NOTES = [
   `Karnaugh maps group adjacent ones in powers of two; don't-cares may join a group. ${"Worked K-map groupings. ".repeat(300)}`,
 ].join("\n");
 
-async function linkLifecycle(A: Student): Promise<string> {
-  section("1. The connector link (Settings → Claude connector)");
-  const before = await api("/api/connector", { token: A.token });
-  check("not connected at first", body<{ connected: boolean }>(before).connected === false, before);
-  const first = await mintLink(A);
-  const token = first.split("/").pop()!;
-  const stored = await rows(`connector_tokens?owner_id=eq.${A.id}&select=*`);
-  check("a link is minted; only a hash of its token is stored", stored.length === 1 && !JSON.stringify(stored).includes(token), stored.length);
-  check("Settings now says connected", body<{ connected: boolean }>(await api("/api/connector", { token: A.token })).connected === true, "");
-  const init = await rpc(first, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude", version: "1" } });
+interface LinkLine { id: string; name: string; createdAt: string; lastUsedAt: string | null }
+const listed = async (S: Student) => body<{ connected: boolean; links: LinkLine[] }>(await api("/api/connector", { token: S.token }));
+const make = (S: Student, name: unknown) => api("/api/connector", { method: "POST", token: S.token, body: { name } });
+
+async function linkLifecycle(A: Student, B: Student): Promise<string> {
+  section("1. The connector links (Settings → AI connector): named, any number, each disconnected on its own");
+  const before = await listed(A);
+  check("not connected at first", before.connected === false && before.links.length === 0, before);
+
+  // Two named links, one per app; both work.
+  const claudeMade = await make(A, "Claude");
+  const claude = body<{ link: LinkLine; url: string }>(claudeMade);
+  const chatgpt = body<{ link: LinkLine; url: string }>(await make(A, "  ChatGPT "));
+  const claudePath = new URL(claude.url).pathname;
+  const chatgptPath = new URL(chatgpt.url).pathname;
+  check("a link is made with its name (201)", claudeMade.status === 201 && claude.link.name === "Claude", claudeMade);
+  check("a name is stored trimmed", chatgpt.link.name === "ChatGPT", chatgpt.link);
+  const stored = await rows<{ token_hash: string }>(`connector_tokens?owner_id=eq.${A.id}&select=*`);
+  check("only hashes of the tokens are stored", stored.length === 2 && ![claudePath, chatgptPath].some((p) => JSON.stringify(stored).includes(p.split("/").pop()!)), stored.length);
+  const both = await listed(A);
+  check("Settings lists both, newest first, by name and never by URL", both.connected && both.links.map((l) => l.name).join() === "ChatGPT,Claude" && !JSON.stringify(both).includes("/api/mcp/"), both);
+  const init = await rpc(claudePath, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude", version: "1" } });
   check("Claude's handshake: initialize answers with Orca's instructions", init.status === 200 && typeof body<{ result: { instructions?: string } }>(init).result.instructions === "string", init);
-  const second = await mintLink(A);
-  check("a new link stops the old one at once (401)", (await rpc(first, "tools/list")).status === 401, "");
-  check("and the new one works", (await rpc(second, "tools/list")).status === 200, "");
-  await api("/api/connector", { method: "DELETE", token: A.token });
-  check("Disconnect revokes it (401)", (await rpc(second, "tools/list")).status === 401, "");
+  check("and the other link works too", (await rpc(chatgptPath, "tools/list")).status === 200, "");
+
+  // Bad names.
+  check("a second link called claude (any case) is refused (409)", (await make(A, "claude")).status === 409, "");
+  check("a blank name is refused (400)", (await make(A, "   ")).status === 400, "");
+  check("a 41-character name is refused (400)", (await make(A, "x".repeat(41))).status === 400, "");
+  check("no name is refused (400)", (await api("/api/connector", { method: "POST", token: A.token, body: {} })).status === 400, "");
+
+  // Rename.
+  const renamed = await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: "ChatGPT work" } });
+  check("a link can be renamed", renamed.status === 200 && body<{ link: LinkLine }>(renamed).link.name === "ChatGPT work", renamed);
+  check("renaming to another link's name is refused (409)", (await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: "CLAUDE" } })).status === 409, "");
+  check("a renamed link still works", (await rpc(chatgptPath, "ping")).status === 200, "");
+  const recased = await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: "chatgpt WORK" } });
+  check("a link can take its own name in new casing (it doesn't clash with itself)", recased.status === 200 && body<{ link: LinkLine }>(recased).link.name === "chatgpt WORK", recased);
+  const back = await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: "ChatGPT work" } });
+  check("and back", back.status === 200, back);
+  check("a name null or a number is refused (400)", (await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", token: A.token, body: { name: null } })).status === 400 && (await make(A, 42)).status === 400, "");
+  check("a name of invisible characters only is refused (400)", (await make(A, "\u200b\u3164")).status === 400, "");
+  const emoji = await make(A, "🐋 Orca chat");
+  check("a name with emoji and accents is kept as typed", emoji.status === 201 && body<{ link: LinkLine }>(emoji).link.name === "🐋 Orca chat", emoji);
+  await api(`/api/connector/${body<{ link: LinkLine }>(emoji).link.id}`, { method: "DELETE", token: A.token });
+
+  // Last used moves only on the link called.
+  const usedBefore = (await listed(A)).links.find((l) => l.id === claude.link.id)!.lastUsedAt;
+  await new Promise((r) => setTimeout(r, 20));
+  await rpc(chatgptPath, "ping");
+  const after = (await listed(A)).links;
+  check("calling one link moves only its last used", after.find((l) => l.id === claude.link.id)!.lastUsedAt === usedBefore && after.find((l) => l.id === chatgpt.link.id)!.lastUsedAt !== null, after);
+
+  // Another student can't touch A's links.
+  check("another student can't rename A's link (404)", (await api(`/api/connector/${claude.link.id}`, { method: "PATCH", token: B.token, body: { name: "Mine" } })).status === 404, "");
+  check("another student can't disconnect A's link (404)", (await api(`/api/connector/${claude.link.id}`, { method: "DELETE", token: B.token })).status === 404, "");
+  check("and A's links are as they were", (await listed(A)).links.map((l) => l.name).join() === "ChatGPT work,Claude" && (await rpc(claudePath, "ping")).status === 200, "");
+  check("another student's list doesn't show A's links", (await listed(B)).links.length === 0, "");
+
+  // Disconnect one: it stops, the other keeps working; the row stays, hidden.
+  const gone = await api(`/api/connector/${claude.link.id}`, { method: "DELETE", token: A.token });
+  check("Disconnect answers 200", gone.status === 200, gone);
+  check("the disconnected link stops at once (401)", (await rpc(claudePath, "tools/list")).status === 401, "");
+  check("the other link keeps working", (await rpc(chatgptPath, "tools/list")).status === 200, "");
+  check("Settings no longer lists it", (await listed(A)).links.map((l) => l.name).join() === "ChatGPT work", "");
+  const kept = await rows<{ disconnected_at: string | null }>(`connector_tokens?id=eq.${claude.link.id}&select=disconnected_at`);
+  check("the row is kept, stamped disconnected (soft delete)", kept.length === 1 && kept[0].disconnected_at !== null, kept);
+  check("disconnecting it again is a 404", (await api(`/api/connector/${claude.link.id}`, { method: "DELETE", token: A.token })).status === 404, "");
+  check("renaming a disconnected link is a 404", (await api(`/api/connector/${claude.link.id}`, { method: "PATCH", token: A.token, body: { name: "Back" } })).status === 404, "");
+  check("a link id that isn't an id is a 404", (await api("/api/connector/not-an-id", { method: "DELETE", token: A.token })).status === 404, "");
+
+  // The name is free again; the old link stays dead.
+  const again = await make(A, "Claude");
+  const againPath = new URL(body<{ url: string }>(again).url).pathname;
+  check("a new link can take a disconnected link's name", again.status === 201 && (await rpc(againPath, "ping")).status === 200, again);
+  check("and the old link with that name still doesn't work", (await rpc(claudePath, "ping")).status === 401, "");
+
+  // Signed out.
+  check("signed out: the list, making, renaming and disconnecting are 401", (await api("/api/connector")).status === 401 && (await api("/api/connector", { method: "POST", body: { name: "X" } })).status === 401 && (await api(`/api/connector/${chatgpt.link.id}`, { method: "PATCH", body: { name: "X" } })).status === 401 && (await api(`/api/connector/${chatgpt.link.id}`, { method: "DELETE" })).status === 401, "");
+
+  // Disconnect every link: not connected, none works.
+  for (const l of (await listed(A)).links) await api(`/api/connector/${l.id}`, { method: "DELETE", token: A.token });
+  const none = await listed(A);
+  check("with every link disconnected, Settings says not connected", none.connected === false && none.links.length === 0, none);
+  check("and none of the links works", (await rpc(chatgptPath, "ping")).status === 401 && (await rpc(againPath, "ping")).status === 401, "");
   check("an unknown link is a 401", (await rpc(`/api/mcp/${randomUUID()}`, "tools/list")).status === 401, "");
   return mintLink(A);
 }
@@ -135,6 +206,24 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const [afterEdit] = await rows<{ name: string; slug: string; schedule: unknown; orca_notes: string | null }>(`courses?id=eq.${courseId}&select=name,slug,schedule,orca_notes`);
   check("set_course renames the course and keeps its slug", !renamed.isError && afterEdit?.name === "Advanced Logic Design" && afterEdit.slug === "logic-design", afterEdit);
   check("null clears the schedule and the course's notes", !cleared.isError && afterEdit?.schedule === null && afterEdit.orca_notes === null, afterEdit);
+
+  // The log (2026-11-30): the course made from the chat, and an exam set, crammed, stopped and removed, each a milestone row.
+  type LogRow = { event: string; source: string; provider: string | null; course_id: string | null; metadata: { data?: Record<string, unknown>; ids?: Record<string, string> } };
+  const logRows = (event: string) => rows<LogRow>(`app_logs?user_id=eq.${A.id}&event=eq.${event}&select=event,source,provider,course_id,metadata&order=at`);
+  const createdLog = await until("the course.create row", () => logRows("course.create"), (r) => r.length > 0, 15_000);
+  check("set_course's new course is a course.create row from the connector", createdLog.length === 1 && createdLog[0].course_id === courseId && createdLog[0].source === "connector" && createdLog[0].provider === "connector" && createdLog[0].metadata.data?.via === "connector", createdLog);
+  const examDate = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
+  const setExam = await tool(link, "set_exam", { courseId, title: "Midterm", date: examDate, topicIds: [], cramming: true });
+  const examId: string | undefined = setExam.value?.id;
+  const stopped = await tool(link, "set_exam", { courseId, examId, cramming: false });
+  const removedExam = await tool(link, "set_exam", { courseId, examId, remove: true });
+  check("set_exam sets, stops and removes the exam", !setExam.isError && !stopped.isError && !removedExam.isError, { setExam: setExam.value, stopped: stopped.value, removedExam: removedExam.value });
+  const enterLog = await until("the cram.enter row", () => logRows("cram.enter"), (r) => r.length > 0, 15_000);
+  const stopLog = await until("the cram.stop row", () => logRows("cram.stop"), (r) => r.length > 0, 15_000);
+  const examLog = await until("the exam.set row", () => logRows("exam.set"), (r) => r.length > 0, 15_000);
+  check("a new cramming exam is cram.enter, from the connector, with its exam id", enterLog.length === 1 && enterLog[0].metadata.data?.via === "connector" && enterLog[0].metadata.data?.days === 10 && enterLog[0].metadata.ids?.examId === examId, enterLog);
+  check("cramming false is cram.stop", stopLog.length === 1 && stopLog[0].metadata.data?.via === "connector" && stopLog[0].metadata.ids?.examId === examId, stopLog);
+  check("remove is exam.set with removed true", examLog.length === 1 && examLog[0].metadata.data?.removed === true && examLog[0].metadata.data?.cramming === false, examLog);
   await fakeScenario(modelUrl, { extract: NOTES_EXTRACT, perObjective: 2 });
 
   // The student pastes their notes into the chat; Claude hands them to Orca.
@@ -309,7 +398,7 @@ async function main() {
     const A = await createUser("a");
     const B = await createUser("b");
     const C = await createUser("c");
-    const link = await linkLifecycle(A);
+    const link = await linkLifecycle(A, B);
     const built = await courseFromTheChat(A, link, modelUrl);
     await anotherStudentsLink(A, B, built.courseId, built.objectiveIds);
     await chatgptStyleClient(C);

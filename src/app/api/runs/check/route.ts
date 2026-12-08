@@ -13,11 +13,15 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "runs.check", route: "/api/runs/check" }, async (student, db, log) => {
     // Each check can claim and hand off queued phases, so it is bounded per student.
     const rate = await rateLimit(db, student.id, "runsCheck");
-    if (!rate.ok) return tooManyRequests(rate);
-    const next = await checkRuns(db, student.id);
+    if (!rate.ok) {
+      log.set({ reason: "rate-limited" });
+      return tooManyRequests(rate);
+    }
+    const next = await log.step("check", () => checkRuns(db, student.id, { logSource: "api" }));
+    if (next) log.set({ runId: next.job.runId });
     return reply(200, { started: next?.job.runId ?? null });
   });
 }

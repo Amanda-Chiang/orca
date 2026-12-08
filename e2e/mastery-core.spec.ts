@@ -56,6 +56,13 @@ test.describe("a course with uploaded questions", () => {
     await expect(page.getByText("Not quite.", { exact: true })).toBeVisible();
     await pastMiss(page);
     await page.getByRole("button", { name: "Continue" }).click();
+    // Back shows the answered question again, read-only: the answer and its solution, then back to this one.
+    await page.locator("[data-part=quiz-back]").click();
+    await expect(page.locator("[data-part=past-response]")).toContainText("nope");
+    await expect(page.locator("[data-part=past-question] [data-part=feedback]")).toBeVisible();
+    await expect(page.getByPlaceholder("Type your answer")).toHaveCount(0);
+    await page.locator("[data-part=quiz-back-return]").click();
+    await expect(page.getByText(/^2 \/ \d+$/)).toBeVisible();
     await answerShort(page, "a + c");
     await expect(page.getByText("Correct.")).toBeVisible();
 
@@ -179,5 +186,48 @@ test.describe("notes on wrong options", () => {
     await expect(page.getByText(/Couldn't save/)).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("data-saving", "0");
     await expect(line).toHaveText(/^0% → 0% mastered/);
+  });
+});
+
+/**
+ * Hints (owner, 2026-12-01): a question with hints offers them one at a time before answering, and an
+ * answer given after one is saved as helped (help "hint", half credit). A question without hints has
+ * no Hint button.
+ */
+test.describe("hints", () => {
+  const id = ids("hinted");
+  const hints = ["Two's complement: invert every bit, then add one.", "Invert 0101 first."];
+  const mc: QuizQuestion = {
+    id: id.hinted, kind: "Multiple choice", tier: "retrieval", topic: "Two's Complement", prompt: "Which 4-bit pattern is −5?",
+    options: ["0101", "1011", "0110", "1111"], answer: 1, hints,
+    explanation: "Invert 0101 to 1010, then add one: 1011.", anchor: { locator: "slide 7", excerpt: "fixture" }, objectiveId: F.convert,
+  };
+  const bank = FIXTURE_STATE.questionBank[F.course];
+  const seed = (student: Student, q: QuizQuestion) =>
+    seedState(student, { ...FIXTURE_STATE, evidence: [struggled(F.course, F.twosComplement, F.convert, daysAgo(1))], questionBank: { [F.course]: { ...bank, [F.twosComplement]: [...bank[F.twosComplement].filter((x) => x.objectiveId !== F.convert), q] } } });
+
+  test("open one at a time; the answer after them is saved as helped", async ({ page, student }) => {
+    await seed(student, mc);
+    await page.goto(`/session/${SLUG}?kind=quick`);
+    const texts = page.locator("[data-part=hint-text]");
+    await expect(texts).toHaveCount(0);
+    await page.locator("[data-part=hint]").click();
+    await expect(texts).toHaveCount(1);
+    await expect(texts.nth(0)).toContainText(hints[0]);
+    await page.locator("[data-part=hint]").click();
+    await expect(texts).toHaveCount(2);
+    await expect(page.locator("[data-part=hint]")).toHaveCount(0);
+    await page.locator("button", { hasText: "1011" }).click();
+    await page.getByRole("button", { name: "Check" }).click();
+    const state = await stored(page, student);
+    const answer = state.evidence.find((e) => e.kind === "answer" && e.questionId === id.hinted);
+    expect(answer && "help" in answer ? answer.help : undefined).toBe("hint");
+  });
+
+  test("a question without hints has no Hint button", async ({ page, student }) => {
+    await seed(student, { ...mc, hints: undefined });
+    await page.goto(`/session/${SLUG}?kind=quick`);
+    await expect(page.locator("[data-part=question-prompt]")).toBeVisible();
+    await expect(page.locator("[data-part=hint]")).toHaveCount(0);
   });
 });

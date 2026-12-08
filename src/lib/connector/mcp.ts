@@ -57,11 +57,16 @@ export const INSTRUCTIONS =
   "Orca keeps this student's courses: what each exam covers, every learning objective and how well " +
   "the student can do it, a bank of questions from their course material, and a vault of past and " +
   "practice exams kept for a practice test. Orca stores, counts and schedules; you teach. Run a " +
-  "study session like this. 0) Any question about a course is a study session, even with no course named (a " +
-  "pasted problem, 'explain this', a why): call course_state (summary) before answering and pick the " +
-  "course; with no matching course, answer without Orca and don't ask. Teach, then flag_check the " +
-  "objectives touched: asked about means to be checked, not weak; lost, or the same question twice, is a " +
-  "miss (log_evidence). After teaching something new or after a miss, offer one next step, a quick check " +
+  "study session like this. 0) Anything to do with one of the student's courses is a study session " +
+  "that Orca tracks, even with no course named and even when Orca has none of the material: homework or a " +
+  "problem set (solving it, checking it, or writing up solutions or notes for it), a practice, pasted or " +
+  "made-up problem, a concept question ('explain this', a why), exam prep. At the first such message, " +
+  "even one that only sets the work up ('I'll send the photos next'), call course_state (summary) once per " +
+  "chat, before you reply, and pick the course; with no matching course, answer without Orca " +
+  "and don't ask. Then, as the work goes: flag_check the objectives touched (asked about means to be " +
+  "checked, not weak); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
+  "worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not " +
+  "their work: flag_check what they cover, and record nothing as answered. After teaching something new or after a miss, offer one next step, a quick check " +
   "from the bank (next_questions for that topic) or a practice problem of that kind (log_problem on a " +
   "mapped exam, else log_evidence), but not mid-problem and not while a cram plan runs, since the plan " +
   "schedules practice. 1) Call course_state first (detail summary for a check-in, full when " +
@@ -511,6 +516,8 @@ export interface AddQuestion {
   explanation: string;
   /** A choice question: one note per option, same order, "" for the right one; for a wrong one, the belief behind it and what corrects it. */
   optionNotes?: string[];
+  /** Up to 3 hints the student opens one at a time before answering: the formula or rule to start from first, the last close to the answer. */
+  hints?: string[];
   /** Where in the material it comes from; materialId (a live material) becomes the question's. */
   anchor?: { locator: string; excerpt: string; materialId?: string };
 }
@@ -646,6 +653,7 @@ const QUESTION_KINDS = ["Multiple choice", "True or false", "Short answer"] as c
 const SHORT_CHARS = 240;
 /** A wrong option's note (OPTION_NOTE in src/lib/pipeline/schemas.ts). */
 const OPTION_NOTE_CHARS = 400;
+const HINT_CHARS = 240;
 const TEXT_CHARS = 1200;
 /** A problem as the student saw it (evidence_events.problem). */
 const PROBLEM_CHARS = 4000;
@@ -1047,6 +1055,7 @@ export const TOOLS = [
               },
               explanation: { type: "string", maxLength: TEXT_CHARS },
               optionNotes: { type: "array", items: { type: "string", maxLength: OPTION_NOTE_CHARS }, maxItems: 4, description: "Choice questions: one note per option, in the same order: \"\" for the right one; for each wrong one, to a student who picked it, the belief behind it and the fact that corrects it. Omit for short answer." },
+              hints: { type: "array", items: { type: "string", maxLength: HINT_CHARS }, maxItems: 3, description: "Optional, 1 to 3 hints in order, shown one at a time when the student asks before answering: the first names the formula or rule to start from, the next the step after it, the last gets close without giving the answer. Math in \\( \\). An answer after a hint counts for half credit." },
               anchor: {
                 type: "object",
                 description: "Where in the material it comes from (from material_for).",
@@ -1360,6 +1369,7 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
   if (raw.answer !== undefined && (typeof raw.answer !== "number" || !Number.isInteger(raw.answer) || raw.answer < 0 || raw.answer > 3)) return { error: `${at}.answer is the index of the right option, 0 to 3.` };
   if (raw.exact !== undefined && !isStringList(raw.exact, 12, 120, 12)) return { error: `${at}.exact is up to 12 accepted spellings of at most 120 characters.` };
   if (raw.optionNotes !== undefined && !isStringList(raw.optionNotes, 4, OPTION_NOTE_CHARS, 4)) return { error: `${at}.optionNotes is one note per option (up to 4), each at most ${OPTION_NOTE_CHARS} characters.` };
+  if (raw.hints !== undefined && !isStringList(raw.hints, 3, HINT_CHARS, 3)) return { error: `${at}.hints is up to 3 hints, each at most ${HINT_CHARS} characters.` };
   let rubric: Rubric | undefined;
   if (raw.rubric !== undefined) {
     const r = raw.rubric;
@@ -1394,46 +1404,64 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
       ...(rubric !== undefined ? { rubric } : {}),
       explanation: raw.explanation,
       ...(raw.optionNotes !== undefined ? { optionNotes: raw.optionNotes } : {}),
+      ...(raw.hints !== undefined ? { hints: raw.hints } : {}),
       ...(anchor !== undefined ? { anchor } : {}),
     },
   };
 }
 
+/** What the route logs about a message (2026-11-30): a client opening a session, a tool failing. */
+export type RpcObservation =
+  | { kind: "session"; client: unknown }
+  | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown }
+  | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown };
+type Observe = (o: RpcObservation) => void;
+const ignore: Observe = () => {};
+
 const LISTED_COURSES_MAX = 12;
 
 /**
- * The tool list with the student's course names in course_state's description. Clients show Claude the
- * tool descriptions but not always the server's instructions, and with many connectors only a search of
- * them: a pasted circuits problem matches "Circuit Analysis" where it matches nothing in a generic text.
- * Names are the student's own words, so each is cut to one line and quoted. If the courses can't be read,
- * the plain list goes out (course_state still lists them).
+ * The student's course names as one sentence, for course_state's description and the instructions.
+ * Clients show Claude the tool descriptions but not always the server's instructions, and with many
+ * connectors only tool names until it searches: a circuits problem matches "Circuit Analysis" where it
+ * matches nothing in a generic text (tested 2026-12-08 against Claude Code with tool search). Names are
+ * the student's own words, so each is cut to one line and quoted. Null when there are none or they can't
+ * be read (then the plain text goes out; course_state still lists them).
  */
-export async function toolsFor(tools: ConnectorTools, onError?: (e: unknown) => void): Promise<ReadonlyArray<(typeof TOOLS)[number]>> {
+async function coursesLine(tools: ConnectorTools, onError: (e: unknown) => void): Promise<string | null> {
   let names: string[];
   try {
     names = (await tools.courses())
       .map((c) => c.name.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, COURSE_NAME_MAX))
       .filter((n) => n.length > 0);
   } catch (e) {
-    onError?.(e);
-    return TOOLS;
+    onError(e);
+    return null;
   }
-  if (names.length === 0) return TOOLS;
+  if (names.length === 0) return null;
   const shown = names.slice(0, LISTED_COURSES_MAX).map((n) => JSON.stringify(n)).join(", ");
   const more = names.length > LISTED_COURSES_MAX ? ` and ${names.length - LISTED_COURSES_MAX} more` : "";
-  return TOOLS.map((t) =>
-    t.name === "course_state"
-      ? { ...t, description: `This student's courses in Orca: ${shown}${more}. Any problem or question on these subjects is a study session, whatever its source. ${t.description}` }
-      : t,
-  );
+  return `This student's courses in Orca: ${shown}${more}. Any homework, problem or question on these subjects is a study session, whatever its source.`;
+}
+
+/** The tool list with the student's course names leading course_state's description. */
+export async function toolsFor(tools: ConnectorTools, onError: (e: unknown) => void = () => {}): Promise<ReadonlyArray<(typeof TOOLS)[number]>> {
+  const line = await coursesLine(tools, onError);
+  if (line === null) return TOOLS;
+  return TOOLS.map((t) => (t.name === "course_state" ? { ...t, description: `${line} ${t.description}` } : t));
+}
+
+/** The instructions with the student's course names before the session script. */
+export async function instructionsFor(tools: ConnectorTools, onError: (e: unknown) => void = () => {}): Promise<string> {
+  const line = await coursesLine(tools, onError);
+  return line === null ? INSTRUCTIONS : `${line} ${INSTRUCTIONS}`;
 }
 
 /**
  * Answer one JSON-RPC message. `session` names the chat for evidence (`sessionId`): the route passes
- * a stable value per connection where it has one, else the day. `onError` hears failures the reply
- * hides (the course names left out of tools/list).
+ * a stable value per connection where it has one, else the day.
  */
-export async function handleRpc(raw: unknown, tools: ConnectorTools, session: string, onError?: (where: string, e: unknown) => void): Promise<RpcReply> {
+export async function handleRpc(raw: unknown, tools: ConnectorTools, session: string, observe: Observe = ignore): Promise<RpcReply> {
   if (!isObject(raw) || raw.jsonrpc !== "2.0" || typeof raw.method !== "string") {
     return failure(null, -32600, "Send one JSON-RPC 2.0 request.", 400);
   }
@@ -1443,12 +1471,13 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
 
   switch (req.method) {
     case "initialize": {
+      observe({ kind: "session", client: isObject(params.clientInfo) ? params.clientInfo.name : undefined });
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : PROTOCOL_VERSION;
       return result(req.id, {
         protocolVersion: KNOWN_VERSIONS.has(asked) ? asked : PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions: INSTRUCTIONS,
+        instructions: await instructionsFor(tools, (error) => observe({ kind: "courses-fail", step: "initialize", error })),
       });
     }
     case "notifications/initialized":
@@ -1458,17 +1487,21 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
     case "ping":
       return result(req.id, {});
     case "tools/list":
-      return result(req.id, { tools: await toolsFor(tools, (e) => onError?.("tools-list-courses", e)) });
+      return result(req.id, { tools: await toolsFor(tools, (error) => observe({ kind: "courses-fail", step: "tools/list", error })) });
     case "tools/call":
       if (isNotification) return { status: 202, body: null };
-      return result(req.id, await callTool(params, tools, session));
+      {
+        const out = await callTool(params, tools, session, observe);
+        if (out.isError && !out.threw) observe({ kind: "tool-fail", tool: params.name, outcome: "refused" });
+        return result(req.id, { content: out.content, isError: out.isError });
+      }
     default:
       if (isNotification) return { status: 202, body: null };
       return failure(req.id, -32601, `Orca doesn't have "${req.method}".`);
   }
 }
 
-async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string) {
+async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string, observe: Observe): Promise<{ content: { type: string; text: string }[]; isError: boolean; threw?: boolean }> {
   const name = params.name;
   const args = isObject(params.arguments) ? params.arguments : {};
   try {
@@ -1766,6 +1799,7 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
     }
   } catch (e) {
     // A tool that threw is reported to Claude as the tool's failure, not a protocol error.
-    return toolText({ error: e instanceof Error ? e.message : "Orca couldn't do that." }, true);
+    observe({ kind: "tool-fail", tool: name, outcome: "threw", error: e });
+    return { ...toolText({ error: e instanceof Error ? e.message : "Orca couldn't do that." }, true), threw: true };
   }
 }

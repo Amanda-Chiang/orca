@@ -1,4 +1,4 @@
-import { expect, test, F, seedFixtureCourse, stored } from "./fixture";
+import { admin, expect, test, F, FIXTURE_STATE, fixtureFlags, seedFixtureCourse, seedState, stored } from "./fixture";
 
 /** Notes for Orca: one for every class (Settings) and one per class (the course's settings), each saved through its own route. */
 test("a course's Notes for Orca save through its settings API, only on Save", async ({ page, student }) => {
@@ -107,4 +107,29 @@ test("a course can be deleted from its settings, after a confirmation", async ({
   expect((await stored(page, student)).courses.map((c) => c.id)).not.toContain(F.course);
   await page.goto("/course/logic-e2e");
   await expect(page.getByText("We couldn't find that island.")).toBeVisible();
+});
+
+/** The recommended pace (owner, 2026-12-01): quick reviews and dives linked, so changing one gives the other. */
+test("course settings recommend a pace for the next exam, and changing one review moves the other", async ({ page, student }) => {
+  await seedState(student, { ...FIXTURE_STATE, evidence: fixtureFlags() });
+  const inDays = (n: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const seeded = await admin().from("exams").insert({ id: crypto.randomUUID(), owner_id: student.id, course_id: F.course, title: "Midterm", date: inDays(28), topic_ids: [], cramming: false, scope: null });
+  if (seeded.error) throw new Error(`Couldn't seed the exam: ${seeded.error.message}`);
+  await page.goto("/course/logic-e2e/settings");
+  const advice = page.locator("[data-part=cadence-advice]");
+  await expect(advice.locator("[data-part=cadence-recommended]")).toHaveText(/^Recommended: .+ and .+$/);
+  await page.getByRole("combobox", { name: "Dive in duration" }).selectOption("30 min");
+  await page.getByRole("combobox", { name: "Dive in cadence" }).selectOption("Never");
+  await expect(advice.locator("[data-part=cadence-linked]")).toHaveText(/^With no dives: quick reviews /);
+  await page.screenshot({ path: "test-results/cadence-advice.png" });
+  await advice.locator("[data-part=cadence-use]").click();
+  await expect(advice.locator("[data-part=cadence-use]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status", { name: "Saved" })).toBeVisible();
+  const s = await stored(page, student);
+  expect(s.configs[F.course].deep.cadence).not.toBe("Never");
 });

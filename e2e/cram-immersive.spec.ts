@@ -154,7 +154,7 @@ test("a cram started from Claude: the app goes dark, a dive into an exam topic c
   await seedState(student, FIXTURE_STATE);
   await seedPages(student, { [F.material]: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({ n, text: `Slide ${n}: logic.` })) });
   await page.goto("/");
-  const minted = await page.request.post("/api/connector");
+  const minted = await page.request.post("/api/connector", { data: { name: "Claude" } });
   const url = ((await minted.json()) as { url: string }).url;
 
   await test.step("Claude sets the exam and starts the cram", async () => {

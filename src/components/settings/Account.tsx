@@ -81,16 +81,13 @@ export function SignOutButton() {
   );
 }
 
-/** The Account section: name and sea buddy on top, then the sign-in contacts (email and phone, each changed only once confirmed). */
+/** The Account section: name and sea buddy on top, then the sign-in email (changed only once confirmed). The phone field was removed 2026-12-01: nothing used it and no SMS provider is set up. */
 export function AccountCard() {
   const { hydrated } = useOrca();
   const [email, setEmail] = useState<string | null>(null);
-  const [phone, setPhone] = useState<string | null>(null);
   const [confirmedEmail, setConfirmedEmail] = useState("");
-  const [phoneCode, setPhoneCode] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [changingEmail, setChangingEmail] = useState(false);
-  const [changingPhone, setChangingPhone] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
@@ -101,7 +98,6 @@ export function AccountCard() {
       if (!auth.user) return setProblem("Couldn't read your account.");
       setEmail(auth.user.email ?? "");
       setConfirmedEmail(auth.user.email ?? "");
-      setPhone(auth.user.phone ?? "");
     })();
     return () => {
       live = false;
@@ -120,31 +116,6 @@ export function AccountCard() {
     setNotice("Check your current and new inboxes to confirm the email change. Your email stays the same until it is confirmed.");
   };
 
-  const requestPhoneChange = async () => {
-    const value = phone?.trim() ?? "";
-    if (!value) return setProblem("Enter a phone number with its country code, for example +12125551212.");
-    setChangingPhone(true);
-    setProblem(null);
-    setNotice(null);
-    const { error } = await browserSupabase().auth.updateUser({ phone: value });
-    setChangingPhone(false);
-    if (error) return setProblem(error.message);
-    setPhoneCode("");
-    setNotice("We sent a confirmation code to that phone number. Enter it below to finish the change.");
-  };
-
-  const confirmPhoneChange = async () => {
-    const value = phone?.trim() ?? "";
-    if (!value || !phoneCode.trim()) return setProblem("Enter the phone number and confirmation code.");
-    setChangingPhone(true);
-    setProblem(null);
-    const { error } = await browserSupabase().auth.verifyOtp({ phone: value, token: phoneCode.trim(), type: "phone_change" });
-    setChangingPhone(false);
-    if (error) return setProblem(error.message);
-    setPhoneCode("");
-    setNotice("Phone number confirmed.");
-  };
-
   return (
     <Card className="flex flex-col gap-[14px] px-[28px] pb-[24px] pt-[22px]" data-part="account">
       <ProfileFields />
@@ -160,22 +131,6 @@ export function AccountCard() {
               </div>
             </label>
             <span className="text-[12px] leading-snug text-wisteria-deep">Changing email requires confirmation from your inbox before it takes effect.</span>
-          </div>
-          <div className="flex flex-col gap-[8px]">
-            <label className="flex flex-col gap-[5px] text-[14px] font-bold text-prussian">
-              Phone number
-              <div className="flex gap-[8px]">
-                <input value={phone ?? ""} onChange={(e) => { setPhone(e.target.value); setPhoneCode(""); setNotice(null); }} type="tel" autoComplete="tel" aria-label="Phone number" placeholder="Add phone number" className="min-w-0 flex-1 rounded-[10px] border-2 border-alice-deep bg-parchment px-[10px] py-[8px] text-[14px] font-medium text-prussian outline-none placeholder:text-wisteria-deep focus:border-wisteria" />
-                <Button size="sm" onClick={() => void requestPhoneChange()} disabled={changingPhone || !phone?.trim()}>Send code</Button>
-              </div>
-            </label>
-            {notice?.startsWith("We sent") && (
-              <div className="flex gap-[8px]">
-                <input value={phoneCode} onChange={(e) => setPhoneCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" placeholder="Confirmation code" className="min-w-0 flex-1 rounded-[10px] border-2 border-alice-deep bg-parchment px-[10px] py-[8px] text-[14px] font-medium outline-none focus:border-wisteria" />
-                <Button size="sm" onClick={() => void confirmPhoneChange()} disabled={changingPhone || !phoneCode.trim()}>Confirm</Button>
-              </div>
-            )}
-            <span className="text-[12px] leading-snug text-wisteria-deep">A confirmation code is required before a new phone number is saved.</span>
           </div>
         </>
       )}

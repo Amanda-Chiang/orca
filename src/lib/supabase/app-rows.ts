@@ -49,7 +49,7 @@ const jsonValue = (v: object) => v as NonNullable<Json>;
 
 /* ── Course settings (read and written whole; checked on both sides) ── */
 
-const ReviewRowSchema = z.object({ duration: z.enum(["5 min", "10 min", "15 min", "30 min", "1 hour", "3 hours", "10 hours"]), cadence: z.enum(["Daily", "Twice a week", "Weekly", "1 wk before exam", "Never"]) });
+const ReviewRowSchema = z.object({ duration: z.enum(["5 min", "10 min", "15 min", "30 min", "1 hour", "3 hours", "10 hours"]), cadence: z.enum(["Daily", "3 times a week", "Twice a week", "Weekly", "1 wk before exam", "Never"]) });
 export const ReviewConfigSchema = z.object({ quick: ReviewRowSchema, deep: ReviewRowSchema, exam: ReviewRowSchema });
 
 const WeekdaySchema = z.literal([0, 1, 2, 3, 4, 5, 6]);
@@ -195,6 +195,7 @@ export function questionToRow(q: QuizQuestion, topicId: string, sortOrder: numbe
     rubric: json(q.rubric ?? null),
     explanation: q.explanation,
     option_notes: q.optionNotes ?? null,
+    hints: q.hints ?? null,
     anchor: json(q.anchor ?? null),
     figure: json(q.figure ?? null),
     material_id: q.materialId ?? null,
@@ -218,6 +219,7 @@ export function questionFromRow(r: Row<"questions">): QuizQuestion {
     ...(r.rubric !== null ? { rubric: r.rubric as unknown as AnswerRubric } : {}),
     explanation: r.explanation,
     ...(r.option_notes !== null ? { optionNotes: r.option_notes } : {}),
+    ...(r.hints !== null ? { hints: r.hints } : {}),
     ...(r.anchor !== null ? { anchor: r.anchor as unknown as NonNullable<QuizQuestion["anchor"]> } : {}),
     ...(r.figure !== null ? { figure: r.figure as unknown as NonNullable<QuizQuestion["figure"]> } : {}),
     ...(r.material_id !== null ? { materialId: r.material_id } : {}),
