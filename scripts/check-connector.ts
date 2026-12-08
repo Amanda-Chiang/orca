@@ -377,6 +377,8 @@ async function chatgptStyleClient(C: Student) {
   const unknownTool = await tool(link, "delete_everything", {});
   check("an unknown tool is refused", unknownTool.isError, unknownTool.value);
   const empty = await createCourse(C, "Empty course");
+  const relisted = body<{ result: { tools: Array<{ name: string; description: string }> } }>(await rpc(link, "tools/list")).result?.tools ?? [];
+  check("tools/list names the student's courses in course_state (a pasted problem finds its course)", relisted.find((t) => t.name === "course_state")?.description.includes('"Empty course"') === true, relisted.find((t) => t.name === "course_state")?.description.slice(0, 200));
   const nothing = await tool(link, "next_questions", { courseId: empty, write: false });
   check("next_questions on a course with nothing says why, never an empty list alone", !nothing.isError && (nothing.value.questions ?? []).length === 0 && typeof (nothing.value.reason ?? nothing.value.pending?.reason) === "string", nothing.value);
 

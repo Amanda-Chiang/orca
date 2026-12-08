@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { type RpcObservation, handleRpc } from "../../src/lib/connector/mcp.ts";
 
-const tools = {} as never; // no tool is reached by these calls except the throwing one below
+const tools = { courses: async () => [] } as never; // initialize reads the course names; nothing else is reached except the throwing one below
 
 test("initialize reports the client; an unknown tool is a refused tool failure", async () => {
   const seen: RpcObservation[] = [];
