@@ -104,6 +104,7 @@ export interface EventData {
   "integration.connect-start": { feature: Feature };
   "integration.session": { client: ConnectorClient };
   "connector.tool-fail": { tool: string; outcome: "refused" | "threw" };
+  "connector.tools-list": { step: "initialize" | "tools/list" };
   "calendar-feed.fetch": Record<string, never>;
   "calendar-feed.fail": Record<string, never>;
   // Admin

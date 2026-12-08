@@ -65,7 +65,9 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
     const studentId = student.id;
     const linkId = student.linkId;
     const reply = await log.step("rpc", () => handleRpc(raw, connectorTools(db, studentId), session, (o) => {
-      if (o.kind === "session") {
+      if (o.kind === "courses-fail") {
+        logEvent("error", "connector.tools-list", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: "courses", error: o.error, data: { step: o.step } });
+      } else if (o.kind === "session") {
         logEvent("info", "integration.session", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, data: { client: connectorClient(o.client) } });
       } else {
         const tool = (CONNECTOR_TOOLS as readonly unknown[]).includes(o.tool) ? String(o.tool) : "unknown";

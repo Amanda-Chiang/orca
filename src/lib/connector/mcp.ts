@@ -57,11 +57,16 @@ export const INSTRUCTIONS =
   "Orca keeps this student's courses: what each exam covers, every learning objective and how well " +
   "the student can do it, a bank of questions from their course material, and a vault of past and " +
   "practice exams kept for a practice test. Orca stores, counts and schedules; you teach. Run a " +
-  "study session like this. 0) Any question about a course is a study session, even with no course named (a " +
-  "pasted problem, 'explain this', a why): call course_state (summary) before answering and pick the " +
-  "course; with no matching course, answer without Orca and don't ask. Teach, then flag_check the " +
-  "objectives touched: asked about means to be checked, not weak; lost, or the same question twice, is a " +
-  "miss (log_evidence). After teaching something new or after a miss, offer one next step, a quick check " +
+  "study session like this. 0) Anything to do with one of the student's courses is a study session " +
+  "that Orca tracks, even with no course named and even when Orca has none of the material: homework or a " +
+  "problem set (solving it, checking it, or writing up solutions or notes for it), a practice, pasted or " +
+  "made-up problem, a concept question ('explain this', a why), exam prep. At the first such message, " +
+  "even one that only sets the work up ('I'll send the photos next'), call course_state (summary) once per " +
+  "chat, before you reply, and pick the course; with no matching course, answer without Orca " +
+  "and don't ask. Then, as the work goes: flag_check the objectives touched (asked about means to be " +
+  "checked, not weak); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
+  "worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not " +
+  "their work: flag_check what they cover, and record nothing as answered. After teaching something new or after a miss, offer one next step, a quick check " +
   "from the bank (next_questions for that topic) or a practice problem of that kind (log_problem on a " +
   "mapped exam, else log_evidence), but not mid-problem and not while a cram plan runs, since the plan " +
   "schedules practice. 1) Call course_state first (detail summary for a check-in, full when " +
@@ -663,12 +668,16 @@ export const TOOLS = [
   {
     name: "course_state",
     description:
-      "The student's courses, or one course in full: its exams and what each covers, its topics, every " +
+      "Call this before answering any problem or concept question on a subject the student studies (a " +
+      "practice problem, a pasted or made-up one, 'explain this', a why), even when no course is named and " +
+      "even when it isn't from their homework or anything uploaded to Orca: it says which of the student's " +
+      "courses the subject belongs to, so the work counts toward their mastery (then flag_check or " +
+      "log_evidence what was touched). " +
+      "Returns the student's courses, or one course in full: its exams and what each covers, its topics, every " +
       "learning objective with Orca's status for it (unseen = not flagged, verified, check-due, learning, " +
       "mixed-up, mastered, fading, retired) and predicted recall, and which objectives are due now. Orca " +
       "only schedules weak points: objectives the student struggled with, missed or asked to be checked " +
-      "on. Call this first, also when the student only pastes a problem or asks for an explanation: it says " +
-      "which course it belongs to, and the student's Notes for Orca to follow (notes). check_answer and record_answer already return each objective's new status, so " +
+      "on. It also carries the student's Notes for Orca to follow (notes). check_answer and record_answer already return each objective's new status, so " +
       "there's no need to call it after every answer; detail summary is a cheap check-in (topics with " +
       "counts, each exam's scope by its size, what's due, exam focus, budget, what's being written), full " +
       "lists every objective with the materials it's taught in, the course's materials and each exam's full scope. While an " +
@@ -1404,9 +1413,49 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
 /** What the route logs about a message (2026-11-30): a client opening a session, a tool failing. */
 export type RpcObservation =
   | { kind: "session"; client: unknown }
-  | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown };
+  | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown }
+  | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown };
 type Observe = (o: RpcObservation) => void;
 const ignore: Observe = () => {};
+
+const LISTED_COURSES_MAX = 12;
+
+/**
+ * The student's course names as one sentence, for course_state's description and the instructions.
+ * Clients show Claude the tool descriptions but not always the server's instructions, and with many
+ * connectors only tool names until it searches: a circuits problem matches "Circuit Analysis" where it
+ * matches nothing in a generic text (tested 2026-12-08 against Claude Code with tool search). Names are
+ * the student's own words, so each is cut to one line and quoted. Null when there are none or they can't
+ * be read (then the plain text goes out; course_state still lists them).
+ */
+async function coursesLine(tools: ConnectorTools, onError: (e: unknown) => void): Promise<string | null> {
+  let names: string[];
+  try {
+    names = (await tools.courses())
+      .map((c) => c.name.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, COURSE_NAME_MAX))
+      .filter((n) => n.length > 0);
+  } catch (e) {
+    onError(e);
+    return null;
+  }
+  if (names.length === 0) return null;
+  const shown = names.slice(0, LISTED_COURSES_MAX).map((n) => JSON.stringify(n)).join(", ");
+  const more = names.length > LISTED_COURSES_MAX ? ` and ${names.length - LISTED_COURSES_MAX} more` : "";
+  return `This student's courses in Orca: ${shown}${more}. Any homework, problem or question on these subjects is a study session, whatever its source.`;
+}
+
+/** The tool list with the student's course names leading course_state's description. */
+export async function toolsFor(tools: ConnectorTools, onError: (e: unknown) => void = () => {}): Promise<ReadonlyArray<(typeof TOOLS)[number]>> {
+  const line = await coursesLine(tools, onError);
+  if (line === null) return TOOLS;
+  return TOOLS.map((t) => (t.name === "course_state" ? { ...t, description: `${line} ${t.description}` } : t));
+}
+
+/** The instructions with the student's course names before the session script. */
+export async function instructionsFor(tools: ConnectorTools, onError: (e: unknown) => void = () => {}): Promise<string> {
+  const line = await coursesLine(tools, onError);
+  return line === null ? INSTRUCTIONS : `${line} ${INSTRUCTIONS}`;
+}
 
 /**
  * Answer one JSON-RPC message. `session` names the chat for evidence (`sessionId`): the route passes
@@ -1428,7 +1477,7 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
         protocolVersion: KNOWN_VERSIONS.has(asked) ? asked : PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions: INSTRUCTIONS,
+        instructions: await instructionsFor(tools, (error) => observe({ kind: "courses-fail", step: "initialize", error })),
       });
     }
     case "notifications/initialized":
@@ -1438,7 +1487,7 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
     case "ping":
       return result(req.id, {});
     case "tools/list":
-      return result(req.id, { tools: TOOLS });
+      return result(req.id, { tools: await toolsFor(tools, (error) => observe({ kind: "courses-fail", step: "tools/list", error })) });
     case "tools/call":
       if (isNotification) return { status: 202, body: null };
       {
