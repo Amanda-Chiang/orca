@@ -247,9 +247,24 @@ where f.rating = 'down' order by f.created_at desc limit 50;
    ChatGPT) and copy the link (shown once; afterwards Settings lists only its name). One link per app,
    so each can be disconnected on its own; there's no limit on how many.
 2. In Claude (web or desktop): Settings → Connectors → **Add custom connector**. Name it Orca, paste
-   the link as the URL, leave authentication off, save. In ChatGPT: Settings → Connectors → turn on
-   developer mode → **Create**, paste the link as the MCP server URL, no authentication.
-3. In a chat, turn the Orca connector on and say what you're studying for. The AI calls
+   the link as the URL, leave authentication off, save.
+3. In ChatGPT (since late 2026 custom MCP servers are plugins and Developer mode is gone; OpenAI's help
+   article "Connecting custom MCP servers in ChatGPT"):
+   1. Open https://chatgpt.com/plugins in a web browser. It doesn't work in the mobile app, and
+      OpenAI's pages don't mention the desktop app.
+   2. Click **+**, then **Add custom MCP server**.
+   3. Name it Orca. The description is optional.
+   4. Under **Connection**, paste the Orca link as the server URL.
+   5. For authentication, choose **No authentication**.
+   6. Tick **I understand and want to continue** on the risk warning.
+   7. Click **Create as a plugin**, check the tools it found, then install the plugin. You'll find it
+      under your personal plugins.
+   8. In a chat, type **@** and pick Orca. The pick applies to that message only; write actions ask
+      for confirmation by default.
+
+   OpenAI's article lists Business, Enterprise and Edu for custom MCP servers; whether personal Plus
+   and Pro accounts can add one isn't confirmed there.
+4. In a chat, turn the Orca connector on and say what you're studying for. The AI calls
    `course_state` on its own; approve its tool calls the first time. The tools are listed in
    `src/lib/connector/mcp.ts` (`TOOLS`).
 
