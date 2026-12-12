@@ -34,19 +34,20 @@ export async function vaultMaterial(db: OrcaSupabase, ownerId: string, courseId:
 
   const from = options.fromPage ?? 1;
   const [{ data: pages, error: pagesError }, { count, error: countError }] = await Promise.all([
-    db.from("material_pages").select("n, text").eq("owner_id", ownerId).eq("material_id", materialId).gte("n", from).order("n").limit(VAULT_PAGES_PER_CALL),
+    // One more than a call returns, to know whether more follow: numbers may skip (material sent page by page), so the count can't say.
+    db.from("material_pages").select("n, text").eq("owner_id", ownerId).eq("material_id", materialId).gte("n", from).order("n").limit(VAULT_PAGES_PER_CALL + 1),
     db.from("material_pages").select("n", { count: "exact", head: true }).eq("owner_id", ownerId).eq("material_id", materialId),
   ]);
   if (pagesError || countError) throw new Error(`Couldn't read the material's pages: ${(pagesError ?? countError)!.message}`);
   const totalPages = count ?? 0;
-  const out = (pages ?? []).map((p) => ({ n: p.n, text: p.text.length > VAULT_PAGE_CHARS ? `${p.text.slice(0, VAULT_PAGE_CHARS)} […]` : p.text }));
-  const last = out.length ? out[out.length - 1].n : from - 1;
+  const out = (pages ?? []).slice(0, VAULT_PAGES_PER_CALL).map((p) => ({ n: p.n, text: p.text.length > VAULT_PAGE_CHARS ? `${p.text.slice(0, VAULT_PAGE_CHARS)} […]` : p.text }));
+  const more = (pages ?? []).length > VAULT_PAGES_PER_CALL;
   return {
     materialId,
     filename: material.filename,
     type: material.type as MaterialType,
     pages: out,
-    ...(out.length === VAULT_PAGES_PER_CALL && last < totalPages ? { nextPage: last + 1 } : {}),
+    ...(more ? { nextPage: out[out.length - 1].n + 1 } : {}),
     totalPages,
     doNotReveal: true,
     note: options.forMock ? "The student is sitting this timed: give the problems as written, no hints, then grade it and record each problem with log_evidence." : DO_NOT_REVEAL,

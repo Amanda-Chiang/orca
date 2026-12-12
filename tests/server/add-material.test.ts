@@ -29,7 +29,7 @@ test("the upload link is the add-material page under the site's origin with the 
 test("add_material with file true hands back the link from SITE_URL (its origin only), or says why it can't", async () => {
   await withSiteUrl("https://orca.example/some/path", async () => {
     assert.deepEqual(await addMaterial(db() as never, OWNER, COURSE, { type: "Past exam", holdBack: true, file: true }), { uploadLink: "https://orca.example/add-material?course=ald&type=Past+exam&holdBack=1" });
-    assert.deepEqual(await addMaterial(db() as never, "someone-else", COURSE, { type: "Past exam", holdBack: true, file: true }), { error: "No such course." });
+    assert.deepEqual(await addMaterial(db() as never, "someone-else", COURSE, { type: "Past exam", holdBack: true, file: true }), { error: "No such course.", code: "no-course" });
   });
   await withSiteUrl(undefined, async () => {
     const before = process.env.NODE_ENV;

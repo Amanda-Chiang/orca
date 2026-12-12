@@ -71,7 +71,8 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
         logEvent("info", "integration.session", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, data: { client: connectorClient(o.client) } });
       } else {
         const tool = (CONNECTOR_TOOLS as readonly unknown[]).includes(o.tool) ? String(o.tool) : "unknown";
-        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: o.outcome, error: o.error, data: { tool, outcome: o.outcome } });
+        // A refusal's own code (add_material's `pages-order`, `paged-text`) when the tool gives one, else "refused".
+        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: o.code ?? o.outcome, error: o.error, data: { tool, outcome: o.outcome } });
       }
     }));
     if (reply.status >= 400) log.set({ reason: "bad-rpc" });

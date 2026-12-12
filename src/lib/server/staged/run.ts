@@ -13,7 +13,7 @@ import { makeThumbnails } from "@/lib/server/thumbnails";
 import { stepCaller } from "@/lib/server/model";
 import { flushLogs, logEvent } from "@/lib/server/log";
 import { describeFigures, transcribePages } from "@/lib/pipeline/transcribe";
-import { type CallStep, type RunInput, runUpload, uploadWritingTargets, writeQuestions } from "@/lib/pipeline/run";
+import { type CallStep, type RunInput, missingPageRefusals, runUpload, uploadWritingTargets, writeQuestions } from "@/lib/pipeline/run";
 import { applyUploadPlan } from "@/lib/pipeline/apply";
 import { pagesFor } from "@/lib/pipeline/topup";
 import { structureRows } from "@/lib/supabase/app-rows";
@@ -182,7 +182,7 @@ export async function runPipelineStage(job: StageJob): Promise<void> {
       // refuses a run that's already done ("Stale pipeline attempt"), so this logs once per run.
       // Topics, objectives and every drop were counted on the run row: read once; unknown (null) if that fails.
       const finished = await store.run(task.runId).catch(() => null);
-      logEvent("info", "upload.finish", { source: "job", userId: job.ownerId, courseId: task.courseId, runId: task.runId, ids: { materialId: task.materialId }, data: { protocol: "staged", pages: pages.length, topics: finished ? finished.topicsCreated.length : null, objectives: finished ? finished.objectivesCreated.length : null, questions: typeof committed?.inserted === "number" ? committed.inserted : null, dropped: finished ? finished.dropped.length : null, costUsd: null } });
+      logEvent("info", "upload.finish", { source: "job", userId: job.ownerId, courseId: task.courseId, runId: task.runId, ids: { materialId: task.materialId }, data: { protocol: "staged", pages: pages.length, topics: finished ? finished.topicsCreated.length : null, objectives: finished ? finished.objectivesCreated.length : null, questions: typeof committed?.inserted === "number" ? committed.inserted : null, dropped: finished ? finished.dropped.length : null, missingPages: finished ? missingPageRefusals(finished.dropped) : null, costUsd: null } });
     }
   } catch (error) {
     lost(error);

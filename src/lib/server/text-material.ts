@@ -27,6 +27,12 @@ export interface TextMaterialInput {
   due: string | null;
   /** The text as pasted (trimmed); or `url`, a public AI-chat link. */
   text?: string;
+  /**
+   * Material with pages of its own (the connector's add_material, 2026-12-13): stored page for page under
+   * the numbers given (ascending, unique), so the pipeline's places and anchors cite the pages the student
+   * sees. Text, by contrast, is cut into pages by size (`textPages`). Not for an AI chat.
+   */
+  pages?: Array<{ n: number; text: string }>;
   url?: string;
   /** Kept for a practice test: mapped to objectives, never used to write questions, never shown (section 5, hold-back). */
   heldBack: boolean;
@@ -38,10 +44,13 @@ export type TextMaterialOutcome =
   | { status: 201; body: { material: Material; pages: Array<{ n: number; text: string }>; generation: Generation } }
   | { status: 200; body: { duplicate: { id: string; filename: string }; generation: Generation } }
   | { status: 429; body: { error: string; retryAfterSeconds: number }; verdict: Extract<RateVerdict, { ok: false }> }
-  | { status: 400 | 404 | 413 | 422 | 500; body: { error: string } };
+  /** `reason`: the refusal's code for the log line (no-course, chat-pages, pages-order, too-large, ...). */
+  | { status: 400 | 404 | 413 | 422 | 500; body: { error: string }; reason: TextMaterialRefusal };
+
+export type TextMaterialRefusal = "no-course" | "not-chat-link" | "unreadable" | "too-large" | "chat-pages" | "pages-order" | "page-too-long" | "pages-empty" | "error";
 
 export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: TextMaterialInput): Promise<TextMaterialOutcome> {
-  if (!(await ownsCourse(db, ownerId, input.courseId))) return { status: 404, body: { error: "No such course." } };
+  if (!(await ownsCourse(db, ownerId, input.courseId))) return { status: 404, body: { error: "No such course." }, reason: "no-course" };
   const rate = await rateLimit(db, ownerId, "text");
   if (!rate.ok) return { status: 429, body: { error: rate.message, retryAfterSeconds: rate.retryAfterSeconds }, verdict: rate };
 
@@ -54,27 +63,42 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
   let text: string;
   let sourceUrl: string | undefined;
   let type = input.type;
-  if (input.url) {
-    if (!isPublicAIChatUrl(input.url)) return { status: 400, body: { error: "Use a public ChatGPT, Claude, or Gemini shared-chat link, or paste the text instead." } };
+  let given: Array<{ n: number; text: string }> | null = null;
+  if (input.pages) {
+    if (type === "AI chat") return { status: 400, body: { error: "An AI chat has no pages: send its transcript as text." }, reason: "chat-pages" };
+    // Stored as the model will see it (decision 13), page by page.
+    given = input.pages.map((p) => ({ n: p.n, text: sanitize(p.text).text }));
+    if (given.some((p, i) => !Number.isInteger(p.n) || p.n < 1 || (i > 0 && p.n <= given![i - 1].n))) return { status: 400, body: { error: "Pages go in order, each number once, from 1." }, reason: "pages-order" };
+    // A page no longer than pasted text's pages, so material either way is bounded alike.
+    if (given.some((p) => p.text.length > LIMITS.pageChars)) return { status: 413, body: { error: `A page is over ${LIMITS.pageChars.toLocaleString("en-US")} characters, longer than any page: send one entry per page.` }, reason: "page-too-long" };
+    if (given.every((p) => p.text.trim().length === 0)) return { status: 422, body: { error: "Every page is empty: there's nothing for Orca to read." }, reason: "pages-empty" };
+    // Hashed with its numbers, so the same deck sent again is found as a duplicate.
+    text = given.map((p) => `[page ${p.n}]\n${p.text}`).join("\n");
+  } else if (input.url) {
+    if (!isPublicAIChatUrl(input.url)) return { status: 400, body: { error: "Use a public ChatGPT, Claude, or Gemini shared-chat link, or paste the text instead." }, reason: "not-chat-link" };
     sourceUrl = input.url;
     type = "AI chat";
     const page = await fetchPublicPage(sourceUrl, { allowHost: isAIChatHost, userAgent: "Orca AI-chat material importer" });
-    if (!page.ok) return { status: 422, body: { error: page.reason === "unreachable" ? "Orca couldn't fetch that public AI chat. Paste its transcript instead." : page.reason === "too-big" ? "That AI chat page is too large to read. Paste its transcript instead." : "That link needs to be a publicly viewable AI chat." } };
+    if (!page.ok) return { status: 422, body: { error: page.reason === "unreachable" ? "Orca couldn't fetch that public AI chat. Paste its transcript instead." : page.reason === "too-big" ? "That AI chat page is too large to read. Paste its transcript instead." : "That link needs to be a publicly viewable AI chat." }, reason: "unreadable" };
     text = chatTextFromHtml(page.html);
   } else {
     text = type === "AI chat" ? normaliseAIChatTranscript(input.text ?? "") : (input.text ?? "");
   }
   const chat = type === "AI chat";
-  // Stored as the model will see it (decision 13): invisible and control characters removed.
-  text = sanitize(text).text;
-  // Any length of text is taken (owner, 2026-11-24); a chat still needs readable turns, or its transcript wasn't found.
-  if (chat ? spokenChars(text) < 80 : text.trim().length === 0) return { status: 422, body: { error: chat ? "Orca couldn't find enough readable chat text. Paste the conversation transcript instead." : "Paste some text for Orca to read." } };
-  const pages = (chat ? chatPages(text) : textPages(text)).map((pageText, i) => ({ n: i + 1, text: pageText }));
+  let pages: Array<{ n: number; text: string }>;
+  if (given) pages = given;
+  else {
+    // Stored as the model will see it (decision 13): invisible and control characters removed.
+    text = sanitize(text).text;
+    // Any length of text is taken (owner, 2026-11-24); a chat still needs readable turns, or its transcript wasn't found.
+    if (chat ? spokenChars(text) < 80 : text.trim().length === 0) return { status: 422, body: { error: chat ? "Orca couldn't find enough readable chat text. Paste the conversation transcript instead." : "Paste some text for Orca to read." }, reason: "unreadable" };
+    pages = (chat ? chatPages(text) : textPages(text)).map((pageText, i) => ({ n: i + 1, text: pageText }));
+  }
   // Jobs read at most this many pages of any material, so longer text is refused, never cut.
-  if (pages.length > LIMITS.pagesPerFile) return { status: 413, body: { error: `This text is too long to read in one go (${pages.length} pages; Orca reads at most ${LIMITS.pagesPerFile}). Paste it in parts.` } };
+  if (pages.length > LIMITS.pagesPerFile) return { status: 413, body: { error: `This text is too long to read in one go (${pages.length} pages; Orca reads at most ${LIMITS.pagesPerFile}). Paste it in parts.` }, reason: "too-large" };
   const hash = createHash("sha256").update(text).digest("hex");
   const { data: same, error: sameError } = await db.from("materials").select("id, filename").eq("owner_id", ownerId).eq("course_id", input.courseId).eq("content_hash", hash).order("created_at").limit(1).maybeSingle();
-  if (sameError) return { status: 500, body: { error: "Orca couldn't check that text." } };
+  if (sameError) return { status: 500, body: { error: "Orca couldn't check that text." }, reason: "error" };
   if (same) {
     const generation = await startUploadJob(db, ownerId, same.id, admissionId);
     attached = true;
@@ -86,9 +110,9 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
     .insert({ id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack })
     .select()
     .single();
-  if (error) return { status: 500, body: { error: "Orca couldn't save that text." } };
+  if (error) return { status: 500, body: { error: "Orca couldn't save that text." }, reason: "error" };
   const saved = await db.from("material_pages").insert(pages.map((p) => ({ owner_id: ownerId, material_id: id, ...p })));
-  if (saved.error) return { status: 500, body: { error: "Orca saved that text but couldn't read it." } };
+  if (saved.error) return { status: 500, body: { error: "Orca saved that text but couldn't read it." }, reason: "error" };
   const generation = await startUploadJob(db, ownerId, id, admissionId);
   attached = true;
   return { status: 201, body: { material: materialFromRow(data), pages, generation } };

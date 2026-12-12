@@ -322,6 +322,50 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const link2 = await tool(link, "add_material", { courseId, type: "Lecture", file: true });
   check("a file is sent through an upload link to Add material", !link2.isError && /\/add-material\?course=/.test(link2.value.uploadLink ?? ""), link2.value);
 
+  // A deck Claude read in the chat goes page by page, under the numbers the student sees, so places cite them.
+  // The fake model finds one objective taught on slide 7 and (wrongly) on slide 5, which the deck doesn't have;
+  // its warm-up question anchors on slide 2.
+  const archCourse = await tool(link, "set_course", { name: "Computer Architecture" });
+  const archId: string | undefined = archCourse.value?.id;
+  await fakeScenario(modelUrl, {
+    perObjective: 2,
+    extract: {
+      topics: [{ localId: "t1", existingId: null, name: "Performance", summary: "Measuring it.", slideStart: 2, slideEnd: 7 }],
+      objectives: [{ localId: "o1", existingId: null, topicRef: "t1", name: "Apply Amdahl's law", description: "", origin: "material", places: [{ locator: "slide 7", excerpt: "Amdahl's law" }, { locator: "slide 5", excerpt: "not sent" }], emphasis: null }],
+      relations: [],
+    },
+  });
+  const deckPages = [{ n: 2, text: "x + xy = x, and why we measure." }, { n: 3, text: "SPEC benchmarks\u200b compare processors on real programs." }, { n: 7, text: "Amdahl's law bounds the speedup of a partial improvement." }];
+  const storedPages = [deckPages[0], { n: 3, text: "SPEC benchmarks compare processors on real programs." }, deckPages[2]];
+  const deck = await tool(link, "add_material", { courseId: archId, type: "Lecture", filename: "Lecture 2", pages: deckPages });
+  const deckId: string | undefined = deck.value?.material?.id;
+  const deckRows = await rows<{ n: number; text: string }>(`material_pages?material_id=eq.${deckId}&select=n,text&order=n`);
+  check("add_material with pages stores each page under its own number, invisible characters removed, no headings added", !deck.isError && JSON.stringify(deckRows) === JSON.stringify(storedPages), { reply: deck.value, deckRows });
+  const deckRun = await until("the deck's upload job", () => rows<{ id: string; status: string }>(`pipeline_runs?owner_id=eq.${A.id}&material_id=eq.${deckId}&kind=eq.upload&select=id,status`), (r) => r.length > 0 && ["done", "failed"].includes(r[0].status));
+  check("and Orca's upload job reads it", deckRun[0]?.status === "done", deckRun);
+  const deckObjectives = await rows<{ name: string; signals: Array<{ places: Array<{ locator: string }> }> }>(`objectives?course_id=eq.${archId}&select=name,signals`);
+  check("a place on a page the deck has is kept under that number, one on a page it lacks refused", JSON.stringify(deckObjectives.map((o) => [o.name, o.signals.flatMap((sig) => sig.places.map((pl) => pl.locator))])) === JSON.stringify([["Apply Amdahl's law", ["slide 7"]]]), deckObjectives);
+  const deckQuestions = await rows<{ anchor: { locator: string } | null }>(`questions?material_id=eq.${deckId}&select=anchor`);
+  check("its question anchored on slide 2 is kept", deckQuestions.length > 0 && deckQuestions.every((q) => q.anchor?.locator === "slide 2"), deckQuestions);
+  type DeckLog = { level: string; reason: string | null; metadata: { data?: Record<string, unknown> } };
+  const finished = await until("the deck's upload.finish row", () => rows<DeckLog>(`app_logs?user_id=eq.${A.id}&event=eq.upload.finish&run_id=eq.${deckRun[0]?.id}&select=level,reason,metadata`), (r) => r.length > 0, 15_000);
+  check("upload.finish counts the places refused for pages the material lacks", finished[0]?.metadata.data?.missingPages === 1, finished);
+  const resent = await tool(link, "add_material", { courseId: archId, type: "Lecture", pages: deckPages.map((pg) => ({ ...pg, text: pg.text.replace("\u200b", "") })) });
+  check("the same pages sent again are the same material", !resent.isError && resent.value.duplicate?.id === deckId, resent.value);
+
+  // Claude ignores the instructions and sends a deck as one text with a heading per slide: refused, nothing stored, told how to resend.
+  const pagedText = await tool(link, "add_material", { courseId: archId, type: "Lecture", text: "--- Slide 3 ---\nSPEC benchmarks compare processors.\n--- Slide 7 ---\nAmdahl's law bounds the speedup." });
+  check("text with a heading per slide is refused with how to send it as pages", pagedText.isError && /pages: \[\{ n, text \}\]/.test(pagedText.value.error ?? ""), pagedText.value);
+  const chatPages = await tool(link, "add_material", { courseId: archId, type: "AI chat", pages: deckPages });
+  check("an AI chat isn't taken as pages", chatPages.isError, chatPages.value);
+  const archMaterials = await rows<{ id: string }>(`materials?course_id=eq.${archId}&select=id`);
+  check("neither refusal stores anything", archMaterials.length === 1, archMaterials);
+  const failLog = await until("the add_material refusals' log rows", () => rows<DeckLog>(`app_logs?user_id=eq.${A.id}&event=eq.connector.tool-fail&select=level,reason,metadata&order=at`), (r) => r.filter((x) => x.metadata.data?.tool === "add_material").length >= 2, 15_000);
+  const reasons = failLog.filter((x) => x.metadata.data?.tool === "add_material").map((x) => [x.level, x.reason]);
+  check("each refusal is a warn line with its reason code", JSON.stringify(reasons.slice(-2)) === JSON.stringify([["warn", "paged-text"], ["warn", "chat-pages"]]), reasons);
+  check("and no line holds the material's text", !JSON.stringify(failLog).includes("Amdahl") && !JSON.stringify(finished).includes("Amdahl"), failLog);
+  await fakeScenario(modelUrl, { extract: NOTES_EXTRACT, perObjective: 2 });
+
   return { courseId, objectiveIds: objectives.map((o) => o.id) };
 }
 
