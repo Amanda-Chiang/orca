@@ -1,7 +1,7 @@
 -- A material and its pages are written together or not at all (2026-12-13); only the server calls it.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(9);
+select plan(10);
 
 \set A aaaaaaaa-0000-4000-8000-000000000321
 \set course c0000000-0000-4000-8000-000000000321
@@ -29,6 +29,9 @@ select is((select count(*)::int from public.materials where id = :'m2'), 0, 'and
 select throws_ok(format($$select public.add_material_with_pages(%L, %L)$$,
   json_build_object('id', :'m3', 'owner_id', :'A', 'course_id', :'course', 'filename', 'Empty', 'type', 'Lecture', 'content_hash', 'h3', 'mime', 'text/plain'),
   '[]'), '22023', null, 'a material with no pages is refused');
+select throws_ok(format($$select public.add_material_with_pages(%L, %L)$$,
+  json_build_object('id', :'m3', 'owner_id', :'A', 'course_id', :'course', 'filename', 'Typo', 'type', 'Past exam', 'content_hash', 'h5', 'mime', 'text/plain', 'heldBack', true),
+  '[{"n": 1, "text": "x"}]'), '22023', null, 'a key it does not take (heldBack for held_back) is refused, not dropped');
 reset role;
 
 -- A student's own session can't call it (it sets status and content_hash, which students can't write).

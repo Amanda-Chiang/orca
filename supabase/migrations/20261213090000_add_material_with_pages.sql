@@ -10,12 +10,20 @@
 create function public.add_material_with_pages(material jsonb, pages jsonb) returns public.materials
 language plpgsql security invoker set search_path = '' as $$
 declare
-  r public.materials := jsonb_populate_record(null::public.materials, material);
+  r public.materials;
   m public.materials;
 begin
+  -- A key it doesn't take would be dropped silently (a misspelt held_back stored as false): refused instead.
+  if jsonb_typeof(material) is distinct from 'object' or exists (
+    select 1 from jsonb_object_keys(material) k
+    where k not in ('id', 'owner_id', 'course_id', 'filename', 'type', 'assigned', 'due', 'reflect', 'status', 'content_hash', 'mime', 'held_back')
+  ) then
+    raise exception 'add_material_with_pages: the material takes only id, owner_id, course_id, filename, type, assigned, due, reflect, status, content_hash, mime and held_back' using errcode = '22023';
+  end if;
   if jsonb_typeof(pages) is distinct from 'array' or jsonb_array_length(pages) = 0 then
     raise exception 'add_material_with_pages: a material needs at least one page' using errcode = '22023';
   end if;
+  r := jsonb_populate_record(null::public.materials, material);
   insert into public.materials (id, owner_id, course_id, filename, type, assigned, due, reflect, status, content_hash, mime, held_back)
   values (r.id, r.owner_id, r.course_id, r.filename, r.type, r.assigned, r.due, coalesce(r.reflect, false), coalesce(r.status, 'ready'), r.content_hash, r.mime, coalesce(r.held_back, false))
   returning * into m;

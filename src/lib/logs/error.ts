@@ -17,11 +17,18 @@ const MAX_DEPTH = 5;
 const clean = (s: string): string => s.replaceAll("\u0000", "\\u0000").toWellFormed();
 const str = (v: unknown): string | null => (typeof v === "string" ? v : v === null || v === undefined ? null : String(v));
 const cleanOrNull = (s: string | null): string | null => (s === null ? null : clean(s));
+/**
+ * Postgres quotes the refused row in a constraint error's detail ("Failing row contains (…, the page's
+ * text, …)"): what the student wrote, which a log never holds (CLAUDE.md, Errors and logs). Kept as a
+ * marker that it was there; the message and code still say which constraint refused it.
+ */
+const FAILING_ROW = /^Failing row contains \(/;
+const redactDetails = (s: string | null): string | null => (s !== null && FAILING_ROW.test(s) ? "Failing row contains (redacted)" : s);
 
 export function errorDetail(e: unknown, depth = 0): LogError {
   try {
     const d = detail(e, depth);
-    return { ...d, message: clean(d.message), stack: cleanOrNull(d.stack), details: cleanOrNull(d.details), hint: cleanOrNull(d.hint) };
+    return { ...d, message: clean(d.message), stack: cleanOrNull(d.stack), details: cleanOrNull(redactDetails(d.details)), hint: cleanOrNull(d.hint) };
   } catch {
     // A getter or toString that throws, or an object with no prototype: still never throws.
     return { name: "unknown", message: "[unprintable]", stack: null, code: null, details: null, hint: null, cause: null };

@@ -158,7 +158,7 @@ ${MATERIAL_RULES}
 
 Definitions:
 ${TOPIC_RULES}
-- Give each topic every run of pages in this part that teaches it; a page may teach more than one topic. Pages are numbered as in the data block.
+- Give each topic every run of pages in this part that teaches it; a page may teach more than one topic.
 - Relations link topics (new ones to each other and to the course's existing topics), only when the material shows the link. ${LINK_RULES}
 ${COVER_RULE}
 ${NAMES_RULE}

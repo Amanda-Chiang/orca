@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { addMaterial, uploadLink } from "../../src/lib/server/connector/add-material.ts";
+import { createHash } from "node:crypto";
 import { fakeDb } from "../support/fake-db.ts";
 
 const OWNER = "owner-1";
@@ -64,4 +65,44 @@ test("a material and its pages are saved in one call; when it fails, the chat he
     if (before === undefined) delete process.env.ORCA_UPLOAD_PIPELINE;
     else process.env.ORCA_UPLOAD_PIPELINE = before;
   }
+});
+
+test("a database refusal behind the save is logged with its reason and code, never the student's words", async () => {
+  const words = "my private notes on Amdahl's law";
+  const db = fakeDb({ courses: [{ id: COURSE, owner_id: OWNER, slug: "ald", deleted_at: null }] }, { hit_rate_limit: () => ({ allowed: true, count: 1, retry_after_seconds: 0 }) });
+  const refused = { code: "23514", message: 'new row for relation "material_pages" violates check constraint', details: `Failing row contains (${OWNER}, m1, 0, ${words}, text).`, hint: null };
+  const failing = { ...db, rpc: async (name: string, args: unknown) => (name === "add_material_with_pages" ? (db.rpcCalls.push({ name, args }), { data: null, error: refused }) : db.rpc(name, args)) };
+  const lines: string[] = [];
+  const errorWas = console.error;
+  console.error = (line: string) => void lines.push(line);
+  const before = process.env.ORCA_UPLOAD_PIPELINE;
+  delete process.env.ORCA_UPLOAD_PIPELINE;
+  try {
+    const got = await addMaterial(failing as never, OWNER, COURSE, { type: "Lecture", holdBack: false, pages: [{ n: 1, text: words }] });
+    assert.deepEqual(got, { error: "Orca couldn't save that text. Try again.", code: "save-failed" });
+  } finally {
+    console.error = errorWas;
+    if (before === undefined) delete process.env.ORCA_UPLOAD_PIPELINE;
+    else process.env.ORCA_UPLOAD_PIPELINE = before;
+  }
+  const line = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((l) => l.event === "upload.start");
+  assert.ok(line, "an error line is written");
+  assert.deepEqual([line.level, line.reason, line.status], ["error", "save-failed", 500]);
+  assert.ok(!lines.join("\n").includes(words), "the student's words are never in the log");
+});
+
+test("a material left with no pages (before the transaction existed) isn't a duplicate: the same text is added again", async () => {
+  const pages = [{ n: 2, text: "Pipelining overlaps instructions." }];
+  const hash = createHash("sha256").update(pages.map((p) => `[page ${p.n}]\n${p.text}`).join("\n")).digest("hex");
+  const tables = { courses: [{ id: COURSE, owner_id: OWNER, slug: "ald", deleted_at: null }], materials: [{ id: "empty-1", owner_id: OWNER, course_id: COURSE, content_hash: hash, filename: "Lecture 4", created_at: "2026-12-01" }], material_pages: [] };
+  const db = fakeDb(tables, { hit_rate_limit: () => ({ allowed: true, count: 1, retry_after_seconds: 0 }) });
+  const before = process.env.ORCA_UPLOAD_PIPELINE;
+  delete process.env.ORCA_UPLOAD_PIPELINE;
+  try {
+    await addMaterial(db as never, OWNER, COURSE, { type: "Lecture", holdBack: false, pages });
+  } finally {
+    if (before === undefined) delete process.env.ORCA_UPLOAD_PIPELINE;
+    else process.env.ORCA_UPLOAD_PIPELINE = before;
+  }
+  assert.equal(db.rpcCalls.filter((c) => c.name === "add_material_with_pages").length, 1, "saved anew, not answered duplicate of the empty one");
 });
