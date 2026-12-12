@@ -322,6 +322,18 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const link2 = await tool(link, "add_material", { courseId, type: "Lecture", file: true });
   check("a file is sent through an upload link to Add material", !link2.isError && /\/add-material\?course=/.test(link2.value.uploadLink ?? ""), link2.value);
 
+  // A deck Claude read in the chat goes page by page, under the numbers the student sees, so places cite them.
+  const archCourse = await tool(link, "set_course", { name: "Computer Architecture" });
+  const deckPages = [{ n: 3, text: "SPEC benchmarks compare processors on real programs." }, { n: 7, text: "Amdahl's law bounds the speedup of a partial improvement." }];
+  const deck = await tool(link, "add_material", { courseId: archCourse.value?.id, type: "Lecture", filename: "Lecture 2", pages: deckPages });
+  const deckId: string | undefined = deck.value?.material?.id;
+  const deckRows = await rows<{ n: number; text: string }>(`material_pages?material_id=eq.${deckId}&select=n,text&order=n`);
+  check("add_material with pages stores each page under its own number, as sent", !deck.isError && JSON.stringify(deckRows) === JSON.stringify(deckPages), { reply: deck.value, deckRows });
+  const deckRun = await until("the deck's upload job", () => rows<{ status: string }>(`pipeline_runs?owner_id=eq.${A.id}&material_id=eq.${deckId}&kind=eq.upload&select=status`), (r) => r.length > 0 && ["done", "failed"].includes(r[0].status));
+  check("and Orca's upload job reads it", deckRun[0]?.status === "done", deckRun);
+  const chatPages = await tool(link, "add_material", { courseId: archCourse.value?.id, type: "AI chat", pages: deckPages });
+  check("an AI chat isn't taken as pages", chatPages.isError, chatPages.value);
+
   return { courseId, objectiveIds: objectives.map((o) => o.id) };
 }
 

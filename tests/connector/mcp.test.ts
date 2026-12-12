@@ -535,6 +535,31 @@ test("add_questions checks each question's shape and key before anything is stor
   assert.equal(added.length, 1, "refused calls store nothing");
 });
 
+test("add_material takes material with pages page for page, under the student's numbers, and refuses pages it can't store", async () => {
+  const { tools, materials, COURSE } = fakeTools();
+  const deck = [{ n: 3, text: "SPEC benchmarks compare processors on real programs." }, { n: 4, text: "" }, { n: 7, text: "Amdahl's law bounds the speedup." }];
+  const out = text(await handleRpc(call("add_material", { courseId: COURSE, type: "Lecture", pages: deck, filename: "Lecture 2" }), tools, "s"));
+  assert.ok(out.material, JSON.stringify(out));
+  assert.deepEqual(materials[0], { type: "Lecture", pages: deck, filename: "Lecture 2", holdBack: false }, "the numbers go through as sent, an empty page kept");
+  const many = Array.from({ length: 151 }, (_, i) => ({ n: i + 1, text: "x" }));
+  for (const args of [
+    { courseId: COURSE, type: "Lecture", pages: deck, text: "also text" },
+    { courseId: COURSE, type: "Lecture", pages: deck, file: true },
+    { courseId: COURSE, type: "AI chat", pages: deck },
+    { courseId: COURSE, type: "Lecture", pages: [] },
+    { courseId: COURSE, type: "Lecture", pages: many },
+    { courseId: COURSE, type: "Lecture", pages: [{ n: 2, text: "a" }, { n: 2, text: "b" }] },
+    { courseId: COURSE, type: "Lecture", pages: [{ n: 5, text: "a" }, { n: 4, text: "b" }] },
+    { courseId: COURSE, type: "Lecture", pages: [{ n: 0, text: "a" }] },
+    { courseId: COURSE, type: "Lecture", pages: [{ n: 1.5, text: "a" }] },
+    { courseId: COURSE, type: "Lecture", pages: [{ n: 1, text: 3 }] },
+    { courseId: COURSE, type: "Lecture", pages: [{ n: 1, text: "a", heading: "Page 1" }] },
+    { courseId: COURSE, type: "Lecture", pages: [{ n: 1, text: "  " }, { n: 2, text: "" }] },
+    { courseId: COURSE, type: "Lecture", pages: "page 1: hi" },
+  ]) assert.equal(isError(await handleRpc(call("add_material", args), tools, "s")), true, JSON.stringify(args).slice(0, 100));
+  assert.equal(materials.length, 1, "refused calls add nothing");
+});
+
 test("add_material takes pasted text or asks for an upload link, and holds back exam types by default", async () => {
   const { tools, materials, COURSE } = fakeTools();
   const words = "The midterm covers carry-save and ripple-carry adders; expect one timing problem and one design problem. ".repeat(2);

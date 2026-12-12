@@ -27,6 +27,12 @@ export interface TextMaterialInput {
   due: string | null;
   /** The text as pasted (trimmed); or `url`, a public AI-chat link. */
   text?: string;
+  /**
+   * Material with pages of its own (the connector's add_material, 2026-12-13): stored page for page under
+   * the numbers given (ascending, unique), so the pipeline's places and anchors cite the pages the student
+   * sees. Text, by contrast, is cut into pages by size (`textPages`). Not for an AI chat.
+   */
+  pages?: Array<{ n: number; text: string }>;
   url?: string;
   /** Kept for a practice test: mapped to objectives, never used to write questions, never shown (section 5, hold-back). */
   heldBack: boolean;
@@ -54,7 +60,16 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
   let text: string;
   let sourceUrl: string | undefined;
   let type = input.type;
-  if (input.url) {
+  let given: Array<{ n: number; text: string }> | null = null;
+  if (input.pages) {
+    if (type === "AI chat") return { status: 400, body: { error: "An AI chat has no pages: send its transcript as text." } };
+    // Stored as the model will see it (decision 13), page by page.
+    given = input.pages.map((p) => ({ n: p.n, text: sanitize(p.text).text }));
+    if (given.some((p, i) => !Number.isInteger(p.n) || p.n < 1 || (i > 0 && p.n <= given![i - 1].n))) return { status: 400, body: { error: "Pages go in order, each number once, from 1." } };
+    if (given.every((p) => p.text.trim().length === 0)) return { status: 422, body: { error: "Every page is empty: there's nothing for Orca to read." } };
+    // Hashed with its numbers, so the same deck sent again is found as a duplicate.
+    text = given.map((p) => `[page ${p.n}]\n${p.text}`).join("\n");
+  } else if (input.url) {
     if (!isPublicAIChatUrl(input.url)) return { status: 400, body: { error: "Use a public ChatGPT, Claude, or Gemini shared-chat link, or paste the text instead." } };
     sourceUrl = input.url;
     type = "AI chat";
@@ -65,11 +80,15 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
     text = type === "AI chat" ? normaliseAIChatTranscript(input.text ?? "") : (input.text ?? "");
   }
   const chat = type === "AI chat";
-  // Stored as the model will see it (decision 13): invisible and control characters removed.
-  text = sanitize(text).text;
-  // Any length of text is taken (owner, 2026-11-24); a chat still needs readable turns, or its transcript wasn't found.
-  if (chat ? spokenChars(text) < 80 : text.trim().length === 0) return { status: 422, body: { error: chat ? "Orca couldn't find enough readable chat text. Paste the conversation transcript instead." : "Paste some text for Orca to read." } };
-  const pages = (chat ? chatPages(text) : textPages(text)).map((pageText, i) => ({ n: i + 1, text: pageText }));
+  let pages: Array<{ n: number; text: string }>;
+  if (given) pages = given;
+  else {
+    // Stored as the model will see it (decision 13): invisible and control characters removed.
+    text = sanitize(text).text;
+    // Any length of text is taken (owner, 2026-11-24); a chat still needs readable turns, or its transcript wasn't found.
+    if (chat ? spokenChars(text) < 80 : text.trim().length === 0) return { status: 422, body: { error: chat ? "Orca couldn't find enough readable chat text. Paste the conversation transcript instead." : "Paste some text for Orca to read." } };
+    pages = (chat ? chatPages(text) : textPages(text)).map((pageText, i) => ({ n: i + 1, text: pageText }));
+  }
   // Jobs read at most this many pages of any material, so longer text is refused, never cut.
   if (pages.length > LIMITS.pagesPerFile) return { status: 413, body: { error: `This text is too long to read in one go (${pages.length} pages; Orca reads at most ${LIMITS.pagesPerFile}). Paste it in parts.` } };
   const hash = createHash("sha256").update(text).digest("hex");

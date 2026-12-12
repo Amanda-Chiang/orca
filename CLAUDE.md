@@ -669,7 +669,10 @@ All 11 Figma screens are built. Where things live:
   material teaches takes a question without an anchor, stored `unanchored` (`questions.unanchored`, migration
   `20261110170000`, the one way past the database's anchor check) and shown as not course-specific like an inferred
   objective's, the result's `note` saying so), `add_material` (pasted text through
-  `src/lib/server/text-material.ts`, shared with `POST /api/materials/text`, `holdBack` defaulting by type; or
+  `src/lib/server/text-material.ts`, shared with `POST /api/materials/text`, `holdBack` defaulting by type; since
+  2026-12-13 also `pages: [{ n, text }]` for material with pages of its own, stored page for page under the student's
+  numbers so places and anchors cite them (text is cut every 12,000 characters, so a deck's "Page 3" headings named
+  pages Orca didn't have); or
   `file: true` for an upload link to `/add-material?course=…&type=…&holdBack=1`, which the page reads) and
   `log_evidence` (a `work` event: a problem Claude set and judged, with `basis`, `outcome`, `help`; or a `signal`:
   `got-it` opens a check, `lost` is a struggled flag, `asked-answer` / `asked-harder` are read only; only the server

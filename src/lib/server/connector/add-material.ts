@@ -1,5 +1,6 @@
 /**
- * add_material (docs/superpowers/specs/2026-11-10-cram-mode-contracts.md, section 4): with text,
+ * add_material (docs/superpowers/specs/2026-11-10-cram-mode-contracts.md, section 4): with text or pages
+ * (material with pages of its own, stored page for page under the student's numbers, 2026-12-13),
  * the text route's result ({ material } or { duplicate }) through the same code as POST
  * /api/materials/text (`addTextMaterial`), held back as asked; with file true and no text, an
  * absolute link (SITE_URL) to /add-material?course=<slug>&type=<type>&holdBack=1, which the page
@@ -19,7 +20,7 @@ export function uploadLink(origin: string, slug: string, type: AddMaterialInput[
 }
 
 export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: string, input: AddMaterialInput): Promise<AddMaterialResult | { error: string }> {
-  if (input.text === undefined) {
+  if (input.text === undefined && input.pages === undefined) {
     const { data: course, error } = await db.from("courses").select("slug").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
     if (error) throw new Error(`Couldn't read the course: ${error.message}`);
     if (!course) return { error: "No such course." };
@@ -32,7 +33,9 @@ export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: s
     }
     return { uploadLink: uploadLink(origin, course.slug, input.type, input.holdBack) };
   }
-  const out = await addTextMaterial(db, ownerId, { courseId, type: input.type, assigned: null, due: null, text: input.text.trim(), heldBack: input.holdBack, ...(input.filename ? { filename: input.filename } : {}) });
+  // Material with pages of its own keeps its numbers (a deck's slide 7 is page 7); text is cut into pages by size.
+  const content = input.pages ? { pages: input.pages } : { text: (input.text ?? "").trim() };
+  const out = await addTextMaterial(db, ownerId, { courseId, type: input.type, assigned: null, due: null, ...content, heldBack: input.holdBack, ...(input.filename ? { filename: input.filename } : {}) });
   if (out.status === 201) {
     const m = out.body.material;
     logEvent("info", "upload.start", { source: "connector", provider: "connector", userId: ownerId, courseId, ids: { materialId: m.id }, data: { kind: "text", via: "connector", materialType: m.type, pages: out.body.pages.length, bytes: null, heldBack: m.heldBack, handwritten: false } });

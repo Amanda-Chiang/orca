@@ -114,10 +114,10 @@ export const INSTRUCTIONS =
   "been mapped: do that before anything else. Attachments: Orca never sees a file or text the " +
   "student gives you in the chat. When they attach or paste course material (slides, notes, a " +
   "syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: " +
-  "the text when you can read all of it, else file true for an upload link; a past or practice exam " +
+  "the text when you can read all of it (material with pages or slides as pages, each with its own number), else file true for an upload link; a past or practice exam " +
   "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides, and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
   "ask what the professor said it covers, whether there's a practice exam or study guide " +
-  "(add_material: pasted text, or file true for an upload link; past and practice exams are held " +
+  "(add_material: pasted text or its pages, or file true for an upload link; past and practice exams are held " +
   "back), and what the student is worried about (flag_check with strength struggled); then record " +
   "the scope with set_exam (cramming true when they're cramming). When an exam's scope has worries " +
   "(what the student said feels shaky at cram setup, in their words), match them to objectives at the " +
@@ -618,9 +618,16 @@ export interface CourseLine {
 export interface AddMaterialInput {
   type: MaterialType;
   text?: string;
+  /** Material with pages of its own (a PDF, slides), as the student sees it numbered: stored page for page, so places and anchors cite those numbers. */
+  pages?: MaterialPageInput[];
   filename?: string;
   holdBack: boolean;
   file?: true;
+}
+
+export interface MaterialPageInput {
+  n: number;
+  text: string;
 }
 
 /** With text: the text route's result. With file: an absolute link to the add-material page with the type and hold-back preset. */
@@ -1298,14 +1305,31 @@ export const TOOLS = [
     description:
       "Add material to the course: text the student pasted (the professor's words, a study guide, a problem " +
       "set; any length), or, with file true, a link the student opens to upload a file (a PDF or " +
-      "slides). A past or practice exam is held back by default: Orca maps it to objectives but never writes " +
+      "slides). Material that has pages or slides of its own (a PDF or deck you read in the chat) goes as pages, " +
+      "one entry per page with the number the student sees, so Orca's places and questions cite the same pages; " +
+      "text is for material without pages. A past or practice exam is held back by default: Orca maps it to objectives but never writes " +
       "questions from it or shows it, so it can be a practice test.",
     inputSchema: {
       type: "object",
       properties: {
         courseId: UUID,
         type: { type: "string", enum: MATERIAL_TYPES },
-        text: { type: "string", minLength: 1, description: "The material's text, any length." },
+        text: { type: "string", minLength: 1, description: "The material's text, any length, when it has no pages of its own." },
+        pages: {
+          type: "array",
+          minItems: 1,
+          maxItems: LIMITS.pagesPerFile,
+          description: "Instead of text, for material with pages or slides: one entry per page, in order, numbered as the student sees them. Leave page headings out of the text.",
+          items: {
+            type: "object",
+            properties: {
+              n: { type: "integer", minimum: 1, description: "The page or slide number." },
+              text: { type: "string", description: "That page's text (empty for a page with no text)." },
+            },
+            required: ["n", "text"],
+            additionalProperties: false,
+          },
+        },
         filename: { type: "string", maxLength: 200, description: "What to call it, e.g. 'Professor's review notes'." },
         holdBack: { type: "boolean", description: "Keep it hidden for a practice test (default true for Past exam and Practice exam, else false)." },
         file: { type: "boolean", description: "true, with no text: return an upload link instead." },
@@ -1995,11 +2019,26 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         if (args.filename !== undefined && (typeof args.filename !== "string" || args.filename.trim().length === 0 || args.filename.length > 200)) return toolText({ error: "filename is 1 to 200 characters." }, true);
         if (args.holdBack !== undefined && typeof args.holdBack !== "boolean") return toolText({ error: "holdBack is true or false." }, true);
         if (args.file !== undefined && args.file !== true && args.file !== false) return toolText({ error: "file is true or false." }, true);
-        if (args.text === undefined && args.file !== true) return toolText({ error: "Pass text (the material's text) or file true (for an upload link)." }, true);
+        let pages: MaterialPageInput[] | undefined;
+        if (args.pages !== undefined) {
+          if (args.text !== undefined || args.file === true) return toolText({ error: "Pass pages, text or file true: one of them." }, true);
+          if (args.type === "AI chat") return toolText({ error: "An AI chat has no pages: pass its transcript as text." }, true);
+          if (!Array.isArray(args.pages) || args.pages.length < 1 || args.pages.length > LIMITS.pagesPerFile) return toolText({ error: `pages is 1 to ${LIMITS.pagesPerFile} pages; longer material goes in parts.` }, true);
+          pages = [];
+          for (const [i, raw] of (args.pages as unknown[]).entries()) {
+            if (!isObject(raw) || Object.keys(raw).some((k) => k !== "n" && k !== "text")) return toolText({ error: `pages[${i}] is { n, text }.` }, true);
+            if (typeof raw.n !== "number" || !Number.isInteger(raw.n) || raw.n < 1 || raw.n > 100_000) return toolText({ error: `pages[${i}].n is the page's number, a whole number from 1.` }, true);
+            if (pages.length && raw.n <= pages[pages.length - 1].n) return toolText({ error: `pages[${i}].n is ${raw.n}: pages go in order, each number once.` }, true);
+            if (typeof raw.text !== "string") return toolText({ error: `pages[${i}].text is the page's text.` }, true);
+            pages.push({ n: raw.n, text: raw.text });
+          }
+          if (pages.every((p) => p.text.trim().length === 0)) return toolText({ error: "Every page is empty: there's nothing for Orca to read." }, true);
+        }
+        if (args.text === undefined && pages === undefined && args.file !== true) return toolText({ error: "Pass text (the material's text), pages (material with pages or slides) or file true (for an upload link)." }, true);
         const holdBack = args.holdBack ?? (args.type === "Past exam" || args.type === "Practice exam");
         const result = await tools.addMaterial(args.courseId, {
           type: args.type,
-          ...(args.text !== undefined ? { text: args.text } : { file: true as const }),
+          ...(args.text !== undefined ? { text: args.text } : pages ? { pages } : { file: true as const }),
           ...(args.filename !== undefined ? { filename: args.filename.trim() } : {}),
           holdBack,
         });
