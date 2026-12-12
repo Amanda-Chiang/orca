@@ -39,6 +39,8 @@ export interface Topic {
   summary?: string;
   /** Every page range it's taught on, across uploads (none recorded when absent). */
   source?: TopicPlace[];
+  /** Made by the AI connector with its first weak spot (add_weak_spots); proposed until the student keeps or deletes it. */
+  addedBy?: "connector";
 }
 
 /** A run of pages in one material that teaches a topic (`topics.source`). */
@@ -382,6 +384,8 @@ export interface Objective {
   /** Reconciliation couldn't tell whether this duplicates `candidateId`; the student decides. */
   uncertain?: { candidateId: string; reasoning: string };
   signals: ObjectiveSignal[];
+  /** A weak spot the AI connector added from a chat (add_weak_spots); proposed until the student keeps or deletes it. */
+  addedBy?: "connector";
 }
 
 /**

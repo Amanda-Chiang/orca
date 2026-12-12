@@ -143,7 +143,7 @@ function TopicSection({
                   <span className="flex min-w-0 flex-wrap items-center gap-[8px]">
                     <span className="text-[15px] font-semibold text-prussian">{o.name}</span>
                     <ReviewPill review={o.review} />
-                    <OriginPill origin={o.origin} />
+                    <OriginPill origin={o.origin} addedBy={o.addedBy} />
                   </span>
                   <span className="shrink-0 text-right text-[13px] text-prussian/70">
                     {status ? `${MASTERY_LABEL[status]} · ` : ""}weight {weightText(weightOf(o.id))}
