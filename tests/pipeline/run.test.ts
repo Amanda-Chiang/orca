@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { Material, Objective, QuizQuestion, Topic } from "../../src/lib/data.ts";
 import { type CallStep, type RunInput, fromNotes, runUpload } from "../../src/lib/pipeline/run.ts";
 import { applyUploadPlan } from "../../src/lib/pipeline/apply.ts";
+import { structureRows } from "../../src/lib/supabase/app-rows.ts";
 import type { GeneratedQuestion, StepInput, StepName, StepOutput } from "../../src/lib/pipeline/schemas.ts";
 import { type ExtractOutput, mapAnswer, objectivesAnswer } from "../support/extract-scenario.ts";
 
@@ -208,6 +209,39 @@ test("a later upload reuses existing items, records signals, skips rejected ones
   const generate = model.calls.find((c) => c.step === "generate")!.input as StepInput<"generate">;
   assert.equal(generate.objectives.find((o) => o.id === "O1")!.need, 1, "tops O1 up from 1 to 2");
   assert.deepEqual(generate.objectives.find((o) => o.id === "O1")!.existingPrompts, ["Old 1"]);
+});
+
+test("an upload that teaches a weak spot from the chat keeps it the chat's: it stays in Review's chat list, and its save leaves added_by alone", async () => {
+  const topics: Topic[] = [{ id: "CT", name: "RL Circuits", review: "proposed", pos: { x: 0, y: 0 }, summary: "Inductors with resistors.", addedBy: "connector" }];
+  const objectives: Record<string, Objective> = {
+    CO: { id: "CO", topicId: "CT", name: "Solve an RL transient", description: "", origin: "inferred", review: "proposed", materialId: null, runId: null, signals: [], addedBy: "connector" },
+  };
+  const model = fakeModel({
+    extract: () => ({
+      topics: [{ localId: "CT", existingId: "CT", name: "RL Circuits", summary: "", slideStart: 1, slideEnd: 4 }],
+      objectives: [
+        { localId: "a", existingId: null, topicRef: "CT", name: "Solve an RL transient", description: "", origin: "material", places: [anchor], emphasis: null },
+        { localId: "b", existingId: null, topicRef: "CT", name: "Find an inductor's time constant", description: "", origin: "material", places: [anchor], emphasis: null },
+      ],
+      relations: [],
+      instructionsFound: [],
+    }),
+    reconcile: () => ({ decision: "new", matchId: null, reasoning: "Different skill" }),
+    generate: () => ({ questions: [] }),
+  });
+  const plan = await runUpload(input({ course: { id: "c", name: "Circuits", short: "CIR", topics }, objectives }), { call: model.call, newId });
+  assert.deepEqual(Object.keys(plan.objectiveUpdates), ["CO"], "the upload found the chat's weak spot in the file");
+  const before = { topics, objectives, bank: {}, relations: [] };
+  const after = applyUploadPlan(before, plan);
+  // Not taken over (docs/TO-DISCUSS.md): still the chat's and proposed, so the student keeps or deletes it in Review.
+  assert.deepEqual([after.objectives.CO.addedBy, after.objectives.CO.review, after.objectives.CO.origin], ["connector", "proposed", "inferred"]);
+  assert.equal(after.topics.find((t) => t.id === "CT")!.addedBy, "connector");
+  const rows = structureRows(before, after);
+  const chatRows = [...(rows.topics ?? []), ...(rows.objectives ?? [])].filter((r) => r.id === "CT" || r.id === "CO");
+  assert.ok(chatRows.length > 0, "the upload changed the chat's rows (source, signals)");
+  assert.ok(chatRows.every((r) => !("added_by" in r)), "an existing row's save never carries added_by, so save_structure leaves it");
+  const made = (rows.objectives ?? []).filter((r) => r.id !== "CO");
+  assert.ok(made.length > 0 && made.every((r) => r.added_by === null), "the upload's own objectives aren't the chat's");
 });
 
 test("questions that duplicate the bank or break the rules are dropped with a reason; the rest are kept unchecked", async () => {

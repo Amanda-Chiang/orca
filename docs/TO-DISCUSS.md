@@ -20,7 +20,11 @@ student confirming first; it shows under Review → "From your AI chats" with Ke
 - Chat-made objectives are inferred (no material teaches them yet), so Orca can't write their questions:
   the AI writes about 2 each with `add_questions` (stored without an anchor), and `next_questions` names
   any such objective in `needsQuestions` instead of starting a top-up. A later upload that teaches one
-  matches it by name.
+  matches it by name and adds its pages as a signal, but doesn't take it over: it stays inferred,
+  proposed and the chat's (`added_by`), so it stays under "From your AI chats" until the student keeps
+  or deletes it (`tests/pipeline/run.test.ts`).
+- `added_by` is kept as its own column (owner, 2026-12-12), not worked out from a missing `run_id`,
+  so a future path that makes objectives outside an upload doesn't read as the chat's.
 - Matching is course-wide: an objective the course already has is flagged where it is, whatever topic
   the AI names.
 - No per-course marker description: the app has none, so `markerNotes` stays account-wide.
