@@ -15,6 +15,9 @@
  *    for is added (proposed, marked as the chat's, flagged), a repeat flags it instead of adding it again;
  *    the account's and the course's review settings are set and read back; an exam set from the chat is
  *    on the calendar.
+ * 2c. Review from the chat (v0.8): what waits for review is listed, objectives confirmed, rejected and restored,
+ *    a topic renamed and merged, a list with a bad change refused whole; the study timer started, refused
+ *    twice, read, stopped and recorded (under a minute dropped).
  * 3. Another student's link reaches nothing of this course, read or write.
  * 4. A ChatGPT-style client: an older protocol version, tool schemas a strict client accepts, a batch
  *    refused, and the per-link rate limit.
@@ -423,12 +426,67 @@ async function weakSpotsAndSettings(A: Student, link: string, courseId: string) 
   await tool(link, "set_exam", { courseId, examId: exam.value.id, remove: true });
 }
 
+async function reviewAndTimer(A: Student, link: string, courseId: string) {
+  section("2c. Review, topics and the study timer from the chat");
+  const state = await tool(link, "course_state", { courseId, detail: "summary" });
+  const pending = state.value.toReview;
+  check("course_state lists what waits for review, the chat's weak spots among it", pending?.count > 0 && (pending.fromChat ?? []).length > 0, pending);
+  const [topic] = state.value.topics;
+  const spot = pending.fromChat[0];
+
+  const kept = await tool(link, "edit_objectives", { courseId, changes: [{ action: "confirm", objectiveId: spot.objectiveId }] });
+  const [keptRow] = await rows<{ review: string }>(`objectives?id=eq.${spot.objectiveId}&select=review`);
+  check("edit_objectives confirm keeps a weak spot from the chat", !kept.isError && keptRow?.review === "confirmed" && kept.value.toReview === pending.count - 1, { reply: kept.value, keptRow });
+  const toggled = await tool(link, "edit_objectives", { courseId, changes: [{ action: "reject", objectiveId: spot.objectiveId }, { action: "restore", objectiveId: spot.objectiveId }] });
+  const [toggledRow] = await rows<{ review: string }>(`objectives?id=eq.${spot.objectiveId}&select=review`);
+  check("reject then restore in one call leaves it confirmed", !toggled.isError && toggledRow?.review === "confirmed", { reply: toggled.value, toggledRow });
+
+  const renamed = await tool(link, "edit_topics", { courseId, changes: [{ action: "rename", topicId: topic.id, name: "Boolean algebra basics" }] });
+  const [named] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
+  check("edit_topics renames a topic", !renamed.isError && named?.name === "Boolean algebra basics", { reply: renamed.value, named });
+  const refused = await tool(link, "edit_topics", { courseId, changes: [{ action: "rename", topicId: topic.id, name: "Half applied" }, { action: "confirm", topicId: randomUUID() }] });
+  const [still] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
+  check("a list with one change that can't be made changes nothing", refused.isError && /change 2/.test(String(refused.value.error)) && still?.name === "Boolean algebra basics", { reply: refused.value, still });
+
+  // A second topic to merge (as an upload would leave one; the chat's daily cap is spent by 2b).
+  const topicId = randomUUID();
+  const objectiveId = randomUUID();
+  await seed("topics", { id: topicId, owner_id: A.id, course_id: courseId, name: "Multiplexers", review: "proposed", pos_x: 0, pos_y: 0, sort_order: 99 });
+  await seed("objectives", { id: objectiveId, owner_id: A.id, course_id: courseId, topic_id: topicId, name: "Draw a mux from its truth table", description: "", origin: "inferred", review: "proposed" });
+  const merged = await tool(link, "edit_topics", { courseId, changes: [{ action: "merge", topicId, intoTopicId: topic.id }] });
+  const [mergedTopic] = await rows<{ merged_into: string | null; review: string }>(`topics?id=eq.${topicId}&select=merged_into,review`);
+  const [moved] = await rows<{ topic_id: string }>(`objectives?id=eq.${objectiveId}&select=topic_id`);
+  check("edit_topics merges a topic: archived into the other, its objectives moved", !merged.isError && mergedTopic?.merged_into === topic.id && mergedTopic.review === "archived" && moved?.topic_id === topic.id, { reply: merged.value, mergedTopic, moved });
+  const afterMerge = await tool(link, "edit_topics", { courseId, changes: [{ action: "rename", topicId, name: "Back" }] });
+  check("a merged-away topic can't be edited", afterMerge.isError && /merged into/.test(String(afterMerge.value.error)), afterMerge.value);
+
+  // The study timer: the app's, one at a time.
+  const started = await tool(link, "study_timer", { action: "start", courseId });
+  const running = await rows<{ id: string }>(`study_timers?owner_id=eq.${A.id}&ended_at=is.null&select=id`);
+  check("study_timer start starts the app's timer", !started.isError && started.value.running?.courseId === courseId && running.length === 1, { reply: started.value, running });
+  const twice = await tool(link, "study_timer", { action: "start", courseId });
+  check("a second start is refused while one runs", twice.isError && /already running/.test(String(twice.value.error)), twice.value);
+  const appSees = await api("/api/study-time", { token: A.token });
+  check("the app sees it running", JSON.stringify(appSees.body).includes(started.value.running?.id), "");
+  // Ten minutes in (moved back, as a clock would), then stopped: recorded.
+  await db(`/rest/v1/study_timers?id=eq.${running[0].id}`, { method: "PATCH", secret: true, body: { started_at: new Date(Date.now() - 10 * 60_000).toISOString() } });
+  const status = await tool(link, "study_timer", { action: "status" });
+  check("status says how long it's run", status.value.running?.minutes === 10, status.value);
+  const stopped = await tool(link, "study_timer", { action: "stop" });
+  const [ended] = await rows<{ ended_at: string | null }>(`study_timers?id=eq.${running[0].id}&select=ended_at`);
+  check("stop records it", !stopped.isError && stopped.value.recorded?.minutes === 10 && stopped.value.running === null && Boolean(ended?.ended_at), { reply: stopped.value, ended });
+  const quick = await tool(link, "study_timer", { action: "start", courseId });
+  const dropped = await tool(link, "study_timer", { action: "stop" });
+  check("a timer under a minute isn't recorded", !quick.isError && !dropped.isError && !dropped.value.recorded && (await rows(`study_timers?id=eq.${quick.value.running?.id}&select=id`)).length === 0, dropped.value);
+}
+
 async function anotherStudentsLink(A: Student, B: Student, courseId: string, objectiveIds: string[]) {
   section("3. Another student's link reaches nothing of this course");
   const bLink = await mintLink(B);
   const [objectiveId] = objectiveIds;
   const [question] = await rows<{ id: string }>(`questions?course_id=eq.${courseId}&select=id&limit=1`);
   const before = (await rows(`evidence_events?course_id=eq.${courseId}&select=id`)).length;
+  const [reviewBefore] = await rows<{ review: string }>(`objectives?id=eq.${objectiveId}&select=review`);
   const attempts: Array<[string, Record<string, unknown>]> = [
     ["course_state", { courseId }],
     ["next_questions", { courseId }],
@@ -437,6 +495,9 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
     ["record_answer", { courseId, questionId: question.id, outcome: "correct", response: "x" }],
     ["flag_check", { courseId, objectiveIds: [objectiveId], said: "help" }],
     ["add_weak_spots", { courseId, spots: [{ objective: "Planted by B", newTopic: { name: "Planted", summary: "Planted." }, said: "help" }] }],
+    ["edit_topics", { courseId, changes: [{ action: "rename", topicId: (await rows<{ id: string }>(`topics?course_id=eq.${courseId}&select=id&limit=1`))[0].id, name: "Renamed by B" }] }],
+    ["edit_objectives", { courseId, changes: [{ action: "reject", objectiveId }] }],
+    ["study_timer", { action: "start", courseId }],
     ["log_evidence", { courseId, objectiveId, kind: "signal", signal: "lost" }],
     ["add_questions", { courseId, questions: [{ objectiveId, kind: "True or false", prompt: "x + xy = x.", options: ["True", "False"], answer: 0, explanation: "Absorption." }] }],
     ["add_material", { courseId, type: "Typed notes", text: "Planted notes." }],
@@ -460,6 +521,9 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
   const listed = await tool(bLink, "course_state", {});
   check("B's course list doesn't include A's course", !JSON.stringify(listed.value).includes(courseId), listed.value);
   check("no evidence was added to A's course", (await rows(`evidence_events?course_id=eq.${courseId}&select=id`)).length === before, "");
+  check("no topic of A's was renamed, and B has no timer on A's course", (await rows(`topics?course_id=eq.${courseId}&name=eq.Renamed%20by%20B&select=id`)).length === 0 && (await rows(`study_timers?course_id=eq.${courseId}&owner_id=eq.${B.id}&select=id`)).length === 0, "");
+  const [reviewAfter] = await rows<{ review: string }>(`objectives?id=eq.${objectiveId}&select=review`);
+  check("B's edit_objectives reject left A's objective as it was", reviewAfter?.review === reviewBefore?.review && reviewAfter?.review !== "archived", { reviewBefore, reviewAfter });
   check("no topic or objective was added to A's course", (await rows(`topics?course_id=eq.${courseId}&name=eq.Planted&select=id`)).length === 0 && (await rows(`objectives?course_id=eq.${courseId}&name=eq.Planted%20by%20B&select=id`)).length === 0, "");
   check("no exam, material or sitting was added to A's course", (await rows(`exams?course_id=eq.${courseId}&select=id`)).length === 0 && (await rows(`materials?course_id=eq.${courseId}&filename=ilike.*Planted*&select=id`)).length === 0 && (await rows(`study_sessions?course_id=eq.${courseId}&minutes=eq.5&select=id`)).length === 0, "");
 }
@@ -508,6 +572,7 @@ async function main() {
     const link = await linkLifecycle(A, B);
     const built = await courseFromTheChat(A, link, modelUrl);
     await weakSpotsAndSettings(A, link, built.courseId);
+    await reviewAndTimer(A, link, built.courseId);
     await anotherStudentsLink(A, B, built.courseId, built.objectiveIds);
     await chatgptStyleClient(C);
   } catch (e) {

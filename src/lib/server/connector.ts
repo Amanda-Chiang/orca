@@ -9,6 +9,12 @@ import { addQuestions } from "@/lib/server/connector/add-questions";
 import { setCourse } from "@/lib/server/connector/set-course";
 import { readReview, reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
 import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
+import { editStructure } from "@/lib/server/connector/edit-structure";
+import { studyTimer } from "@/lib/server/connector/study-timer";
+import { timerLine } from "@/lib/study-timer";
+import { runningTimer } from "@/lib/server/study-timer";
+import { reviewList } from "@/lib/course/review";
+import { withCurrentTopics } from "@/lib/mastery/catalogue";
 import { calendar } from "@/lib/server/connector/calendar";
 import { checkNotes } from "@/lib/pipeline/notes";
 import { LIMITS } from "@/lib/limits";
@@ -154,9 +160,10 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
   const courseState = async (courseId: string, options: { detail?: "summary" | "weak" | "full"; topicIds?: string[]; asOf?: string } = {}): Promise<CourseState | null> => {
     const course = await owns(courseId);
     if (!course) return null;
-    const [topics, objectives, questions, exams, profile, snapshots, feedback, runs, budget, materials] = await Promise.all([
-      db.from("topics").select("id, name, review, merged_into, sort_order").eq("owner_id", ownerId).eq("course_id", courseId),
-      db.from("objectives").select("id, topic_id, name, review, merged_into, material_id, signals").eq("owner_id", ownerId).eq("course_id", courseId),
+    const [topics, objectives, questions, exams, profile, snapshots, feedback, runs, budget, materials, timer] = await Promise.all([
+      // Whole rows: toReview reads them as the app does (pendingReview).
+      db.from("topics").select("*").eq("owner_id", ownerId).eq("course_id", courseId),
+      db.from("objectives").select("*").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("questions").select("id, objective_id, deep").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("exams").select("id, title, date, topic_ids, cramming, scope").eq("owner_id", ownerId).eq("course_id", courseId).order("date"),
       db.from("profiles").select("timezone, orca_notes, default_review_config").eq("owner_id", ownerId).maybeSingle(),
@@ -166,6 +173,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       checkBudget(db, ownerId, 0),
       // The course's materials (every non-removed one): by name only; the held-back ones make the vault, never opened.
       db.from("materials").select("id, filename, type, held_back").eq("owner_id", ownerId).eq("course_id", courseId).neq("status", "removed").order("created_at"),
+      runningTimer(db, ownerId),
     ]);
     for (const r of [topics, objectives, questions, exams, profile, feedback, runs, materials]) if (r.error) throw new Error(`Couldn't read the course: ${r.error.message}`);
 
@@ -244,6 +252,10 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     const mappedExam = examLines.find((e) => e.cramming && e.scope?.problemTypes?.length) ?? examLines.find((e) => e.date >= today && e.scope?.problemTypes?.length) ?? null;
     const ready = mappedExam ? await readinessFor(db, ownerId, courseId, mappedExam) : null;
     const cram = await cramFields(db, ownerId, { courseId, at, timezone, today, exams: examLines, topics: liveTopics, objectives: lines, weights: await effectiveWeights(courseId, examLines, today), vault: vaultLines, ...(ready && mappedExam ? { byType: { examId: mappedExam.id, readiness: ready.readiness, attempts: ready.attempts } } : {}) });
+    // What waits for review, read as the app reads it: objectives under their topic's survivor (a row's topic_id can be stale after a merge).
+    const reviewTopics = (topics.data ?? []).map(topicFromRow);
+    const topicMergedInto = new Map(reviewTopics.flatMap((t) => (t.mergedInto ? [[t.id, t.mergedInto] as const] : [])));
+    const reviewQueue = reviewList(reviewTopics, withCurrentTopics(Object.fromEntries((objectives.data ?? []).map((o) => [o.id, objectiveFromRow(o)])), topicMergedInto));
     // A summary carries each exam's scope by its size (a full scope lists every objective with its evidence: too much for a check-in).
     const summarised = (e: ExamLine): ExamLine => {
       const { scope, ...rest } = e;
@@ -255,6 +267,8 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       notes: { account: readNotes(profile.data?.orca_notes ?? null, LIMITS.notesChars), course: readNotes(course.orca_notes, LIMITS.notesChars) },
       review: readReview(course.review_config, profile.data?.default_review_config ?? null, { userId: ownerId, courseId }),
       today,
+      toReview: reviewQueue,
+      timer: timer ? timerLine(timer, at) : null,
       exams: options.detail === "summary" || options.detail === "weak" ? examLines.map(summarised) : examLines,
       topics: topicLines,
       // weak: the summary plus only the weak spots (in rotation or waiting on a check), so a check-in fits on a screen.
@@ -584,6 +598,8 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     logProblem: (courseId, examId, attempt) => logProblem(db, ownerId, courseId, examId, attempt, now),
     addWeakSpots: (courseId, spots, strength) => addWeakSpots(db, ownerId, courseId, spots, strength, (c, ids, said, s) => tools.flagCheck(c, ids, said, s), now()),
     calendar: (range) => calendar(db, ownerId, range, now()),
+    editStructure: (courseId, kind, edits) => editStructure(db, ownerId, courseId, kind, edits),
+    studyTimer: (action, target) => studyTimer(db, ownerId, action, target, now()),
 
     async screened(hits) {
       await recordSecurityEvents(db, ownerId, "reflection_note", hits);

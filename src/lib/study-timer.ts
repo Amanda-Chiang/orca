@@ -20,6 +20,12 @@ export function timerEnd(startedAt: string, now: Date): Date {
   return new Date(Math.min(now.getTime(), Date.parse(startedAt) + TIMER_MAX_MINUTES * 60_000));
 }
 
+/** A timer with its whole minutes: recorded, or so far (never past the cap). */
+export function timerLine(t: StudyTimer, now: Date): StudyTimer & { minutes: number } {
+  const end = t.endedAt ? Date.parse(t.endedAt) : now.getTime();
+  return { ...t, minutes: Math.min(TIMER_MAX_MINUTES, Math.max(0, Math.floor((end - Date.parse(t.startedAt)) / 60_000))) };
+}
+
 /** "1:05:09" or "4:09" for a running timer's elapsed milliseconds. */
 export function clock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));

@@ -6,6 +6,17 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Review and the study timer from the chat: assumptions (2026-12-12)
+
+Connector v0.8 adds `edit_topics`, `edit_objectives` and `study_timer`. Assumed, for the owner to confirm:
+- Two tools, not one: topics (confirm, reject, restore, rename, merge) and objectives (confirm, reject, restore,
+  merge). Objectives can't be renamed from the chat, as in the app.
+- The AI changes structure only when the student decides, and confirms a merge or a reject first (a topic merge
+  can't be undone). It may offer once to go through `toReview` while setting a course up.
+- A list of changes applies all or nothing: one that can't be made refuses the call, saying which and why.
+- The AI offers the study timer once when a sitting starts and stops it when the student's done; the timer's
+  rules are the app's (one at a time, under a minute dropped, 4 hours at most).
+
 ### Weak spots from the chat: assumptions (2026-12-11)
 
 The connector's `add_weak_spots` (v0.7) adds a weak spot the course has no objective for, without the
