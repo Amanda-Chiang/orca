@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { slideRanges, whereTaught } from "../../src/lib/course/study.ts";
+import { locatorInPages, locatorPages, slideRanges, whereTaught } from "../../src/lib/course/study.ts";
 import type { Material, Objective, Topic } from "../../src/lib/data.ts";
 
 test("slide locators collapse into ranges; other locators stay as written", () => {
@@ -46,4 +46,15 @@ test("no recorded places: the topic's range; nothing at all: empty", () => {
 test("a place in a material the course doesn't have is a bug", () => {
   const o = objective([{ materialId: "gone", materialType: "Lecture", places: [{ locator: "slide 1", excerpt: "" }] }]);
   assert.throws(() => whereTaught(o, topic, []), /isn't in the course/);
+});
+
+test("a locator's pages: a range expands, one wider than any material names only its ends, and gaps pass when both ends exist", () => {
+  assert.deepEqual(locatorPages("slides 3–5"), [3, 4, 5]);
+  assert.deepEqual(locatorPages("pages 1-999999999"), [1, 999999999], "never a billion pages");
+  assert.deepEqual(locatorPages("problem 4"), []);
+  const deck = new Set([3, 4, 7]);
+  assert.equal(locatorInPages("slides 4–7", deck), true, "a range across a gap the student's numbering skips");
+  assert.equal(locatorInPages("slide 5", deck), false);
+  assert.equal(locatorInPages("slides 6-7", deck), false);
+  assert.equal(locatorInPages("problem 4", deck), true, "names no page: can't be checked");
 });

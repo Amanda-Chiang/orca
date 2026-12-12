@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Material, Objective, QuizQuestion, Topic } from "../../src/lib/data.ts";
-import { type CallStep, type RunInput, fromNotes, runUpload } from "../../src/lib/pipeline/run.ts";
+import { type CallStep, type RunInput, fromNotes, missingPageRefusals, runUpload } from "../../src/lib/pipeline/run.ts";
 import { applyUploadPlan } from "../../src/lib/pipeline/apply.ts";
 import { structureRows } from "../../src/lib/supabase/app-rows.ts";
 import type { GeneratedQuestion, StepInput, StepName, StepOutput } from "../../src/lib/pipeline/schemas.ts";
@@ -435,6 +435,28 @@ test("upload questions are written from each objective's own pages", async () =>
   const model = fakeModel({ extract: () => markAll(scenario, "text"), generate: (i) => (written.push(i.pages.map((p) => p.n)), { questions: [] }) });
   await runUpload(input(marking(ten)), { call: model.call, newId });
   assert.deepEqual(written, [[6, 7, 8]]);
+});
+
+test("material sent page by page keeps its numbers: places and anchors on its pages are kept, a range across a gap too; a page it lacks is refused and counted", async () => {
+  const deck = [3, 4, 7].map((n) => ({ n, text: `slide ${n} text about logic` }));
+  const scenario: ExtractOutput = {
+    topics: [{ localId: "t1", existingId: null, name: "Performance", summary: "", slideStart: 3, slideEnd: 7 }],
+    objectives: [{
+      localId: "o1", existingId: null, topicRef: "t1", name: "Apply Amdahl's law", description: "", origin: "material", emphasis: null,
+      places: [{ locator: "slide 7", excerpt: "amdahl" }, { locator: "slides 4–7", excerpt: "speedup" }, { locator: "slide 5", excerpt: "not sent" }],
+    }],
+    relations: [],
+    instructionsFound: [],
+  };
+  const model = fakeModel({
+    extract: () => markAll(scenario),
+    generate: (i) => ({ questions: [short(i.objectives[0].id, "What bounds the speedup?", ["the serial part"], { anchor: { locator: "slide 7", excerpt: "amdahl" } }), short(i.objectives[0].id, "What is page 5 about?", ["nothing"], { anchor: { locator: "slide 5", excerpt: "x" } })] }),
+  });
+  const plan = await runUpload(input(marking(deck)), { call: model.call, newId });
+  assert.deepEqual(plan.newObjectives[0].signals[0].places.map((p) => p.locator), ["slide 7", "slides 4–7"]);
+  assert.deepEqual(Object.values(plan.questions).flat().map((q) => q.anchor?.locator), ["slide 7"]);
+  assert.deepEqual(plan.run.dropped.map((d) => d.reason), ["refused: names slide 5, which this material doesn't have", "refused: its anchor names slide 5, which this material doesn't have"]);
+  assert.equal(missingPageRefusals(plan.run.dropped), 2, "the count upload.finish logs");
 });
 
 test("the student's notes reach the map, objectives and generate calls, and never the link call", async () => {

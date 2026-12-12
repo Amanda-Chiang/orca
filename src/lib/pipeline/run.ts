@@ -7,7 +7,7 @@ import { PipelineDeferred } from "../jobs/staged/types.ts";
 import type { FlaggedQuestion, Material, MaterialPages, Objective, ObjectiveSignal, PipelineRun, QuizQuestion, Relation, Topic, TopicPlace } from "../data.ts";
 import { type Named, exactMatch, shortlist } from "../course/match.ts";
 import { isExpressionAnswer } from "../grading.ts";
-import { locatorPages } from "../course/study.ts";
+import { locatorInPages } from "../course/study.ts";
 import { type PageRange, addRanges, describePlaces } from "../course/places.ts";
 import { pagesFor } from "./topup.ts";
 import { sanitize } from "../untrusted/sanitize.ts";
@@ -245,8 +245,18 @@ export function materialFacts(pages: ReadonlyArray<{ n: number; text: string }>)
 
 /** An anchor that names slides must name ones the material has; one that names something else (a problem number) can't be checked and is kept. */
 function anchorExists(locator: string, facts: MaterialFacts): boolean {
-  const named = locatorPages(locator);
-  return named.length === 0 || named.every((n) => facts.pages.has(n));
+  return locatorInPages(locator, facts.pages);
+}
+
+/** How a refusal for a page the material lacks ends (places, relation anchors, question anchors, figure slides). */
+const MISSING_PAGE = "which this material doesn't have";
+
+/**
+ * A run's refusals for pages the material doesn't have: logged with the run (upload.finish) so this class of
+ * failure (2026-12-13: a deck sent as one text, the model citing its slide numbers) shows without reading runs.
+ */
+export function missingPageRefusals(dropped: ReadonlyArray<{ reason: string }>): number {
+  return dropped.filter((d) => d.reason.startsWith(REFUSED_PREFIX) && d.reason.endsWith(MISSING_PAGE)).length;
 }
 
 const TEXT_RULE = (facts: MaterialFacts, maxChars = 1200) => ({ maxChars, allowedUrls: facts.allowedUrls });
@@ -469,7 +479,7 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
       if (r.anchor) {
         const v = validateFields({ excerpt: r.anchor.excerpt }, EXTRACTED_RULE(facts));
         if (!v.ok || !anchorExists(r.anchor.locator, facts)) {
-          refuse(`A ${r.type} relation`, v.ok ? `its anchor names ${r.anchor.locator}, which this material doesn't have` : v.reason);
+          refuse(`A ${r.type} relation`, v.ok ? `its anchor names ${r.anchor.locator}, ${MISSING_PAGE}` : v.reason);
           continue;
         }
       }
@@ -512,7 +522,7 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
         // A place that names slides the material doesn't have is left out (the objective stays).
         const places = o.places.filter((pl) => {
           const ok = anchorExists(pl.locator, facts);
-          if (!ok) refuse(`A place of objective "${o.name}"`, `names ${pl.locator}, which this material doesn't have`);
+          if (!ok) refuse(`A place of objective "${o.name}"`, `names ${pl.locator}, ${MISSING_PAGE}`);
           return ok;
         });
         const signal = o.origin === "material" ? signalFor(places, o.emphasis) : signalFor([], o.emphasis);
@@ -822,11 +832,11 @@ export async function writeQuestions(
               continue;
             }
             if (g.anchor && !anchorExists(g.anchor.locator, facts)) {
-              dropped.push({ prompt: shown(g.prompt, 1200), reason: `${REFUSED_PREFIX}its anchor names ${shown(g.anchor.locator, 60)}, which this material doesn't have` });
+              dropped.push({ prompt: shown(g.prompt, 1200), reason: `${REFUSED_PREFIX}its anchor names ${shown(g.anchor.locator, 60)}, ${MISSING_PAGE}` });
               continue;
             }
             if (g.figureSlide !== null && !facts.pages.has(g.figureSlide)) {
-              dropped.push({ prompt: shown(g.prompt, 1200), reason: `${REFUSED_PREFIX}needs slide ${g.figureSlide}, which this material doesn't have` });
+              dropped.push({ prompt: shown(g.prompt, 1200), reason: `${REFUSED_PREFIX}needs slide ${g.figureSlide}, ${MISSING_PAGE}` });
               continue;
             }
             count.set(g.objectiveId, (count.get(g.objectiveId) ?? 0) + 1);

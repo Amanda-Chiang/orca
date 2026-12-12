@@ -9,6 +9,7 @@ import { coordinatedStore } from "@/lib/server/staged/legacy-writing";
  */
 import { deepReview, type JobOutcome, processMaterial, topUp } from "@/lib/jobs/jobs";
 import type { DeepReviewJob, MaterialJob, TopUpJob } from "@/lib/jobs/start";
+import { missingPageRefusals } from "@/lib/pipeline/run";
 import { pdfRenderers } from "@/lib/server/figures";
 import { supabaseJobStore } from "@/lib/server/job-store";
 import { makeThumbnails } from "@/lib/server/thumbnails";
@@ -38,7 +39,7 @@ export function logJobOutcome(job: JobRef, outcome: JobOutcome): void {
   }
   if (outcome.status !== "done") return;
   const run = outcome.run;
-  if (job.kind === "upload") logEvent("info", "upload.finish", { ...base, data: { protocol: "legacy", pages: null, topics: run.topicsCreated.length, objectives: run.objectivesCreated.length, questions: run.questionsAdded, dropped: run.dropped.length, costUsd: null } });
+  if (job.kind === "upload") logEvent("info", "upload.finish", { ...base, data: { protocol: "legacy", pages: null, topics: run.topicsCreated.length, objectives: run.objectivesCreated.length, questions: run.questionsAdded, dropped: run.dropped.length, missingPages: missingPageRefusals(run.dropped), costUsd: null } });
   else if (job.kind === "top-up") logEvent("info", "topup.finish", { ...base, data: { trigger: job.trigger ?? null, objectives: run.objectivesCreated.length, questions: run.questionsAdded } });
   else logEvent("info", "dive.finish", { ...base, data: { questions: run.questionIds?.length ?? run.questionsAdded } });
 }

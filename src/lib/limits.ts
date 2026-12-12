@@ -10,6 +10,12 @@ export const LIMITS = {
   uploadBytes: 50 * 1024 * 1024,
   /** Most pages (or slides) read from one file. */
   pagesPerFile: 150,
+  /**
+   * Longest page of material sent page by page (the connector's add_material pages): pasted text is cut
+   * into pages this size (`CHAT_PAGE_CHARS`), so material either way is bounded alike; a printed page
+   * holds about 3,000 to 5,000 characters.
+   */
+  pageChars: 12_000,
   /** Longest the server spends reading one file (the process route may run 60 s). */
   readMs: 40_000,
   /** A read that started longer ago than this died (its function was stopped): another request may take it over. */
