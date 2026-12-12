@@ -50,11 +50,17 @@ export interface CalendarDay {
 
 const DAY_MS = 86_400_000;
 
-/** Whether a review on `cadence` falls on `day`. */
-function onDay(cadence: Cadence, picked: readonly Weekday[] | null, meetings: readonly ClassMeeting[], day: string, weekday: Weekday, examDays: readonly string[]): boolean {
+/**
+ * Whether a session on `cadence` falls on `day`. On "1 wk before exam" a quick review runs every day of
+ * an exam's week, a dive once, a week before the exam (as the agenda schedules them).
+ */
+function onDay(kind: "quick" | "deep", cadence: Cadence, picked: readonly Weekday[] | null, meetings: readonly ClassMeeting[], day: string, weekday: Weekday, examDays: readonly string[]): boolean {
   if (cadence === "Never") return false;
   if (cadence === "Daily") return true;
-  if (cadence === "1 wk before exam") return examDays.some((e) => e >= day && addDays(e, -AGENDA_RULES.examWindowDays) <= day);
+  if (cadence === "1 wk before exam") {
+    const window = (e: string) => addDays(e, -AGENDA_RULES.examWindowDays);
+    return examDays.some((e) => (kind === "deep" ? window(e) === day : e >= day && window(e) <= day));
+  }
   return (reviewWeekdays(cadence, picked, meetings) ?? []).includes(weekday);
 }
 const parse = (day: string) => Date.parse(`${day}T00:00:00Z`);
@@ -92,8 +98,8 @@ export function calendarDays(input: { courses: readonly CalendarCourse[]; exams:
       const meetings = c.schedule?.meetings ?? [];
       const examDays = input.exams.filter((e) => e.courseId === c.id).map((e) => e.date);
       for (const m of meetings) if (m.day === weekday) add(day, { kind: "class", courseId: c.id, course: c.name, start: clockTime(m.start), end: clockTime(m.end) });
-      if (c.review && onDay(c.review.quick.cadence, c.schedule?.quickDays ?? null, meetings, day, weekday, examDays)) add(day, { kind: "review", courseId: c.id, course: c.name });
-      if (c.review && onDay(c.review.deep.cadence, c.schedule?.deepDays ?? null, meetings, day, weekday, examDays)) add(day, { kind: "dive", courseId: c.id, course: c.name });
+      if (c.review && onDay("quick", c.review.quick.cadence, c.schedule?.quickDays ?? null, meetings, day, weekday, examDays)) add(day, { kind: "review", courseId: c.id, course: c.name });
+      if (c.review && onDay("deep", c.review.deep.cadence, c.schedule?.deepDays ?? null, meetings, day, weekday, examDays)) add(day, { kind: "dive", courseId: c.id, course: c.name });
     }
   }
   return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, items]) => ({ day, items }));

@@ -253,7 +253,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     return {
       course: { id: course.id, name: course.name },
       notes: { account: readNotes(profile.data?.orca_notes ?? null, LIMITS.notesChars), course: readNotes(course.orca_notes, LIMITS.notesChars) },
-      review: readReview(course.review_config, profile.data?.default_review_config ?? null),
+      review: readReview(course.review_config, profile.data?.default_review_config ?? null, { userId: ownerId, courseId }),
       today,
       exams: options.detail === "summary" || options.detail === "weak" ? examLines.map(summarised) : examLines,
       topics: topicLines,
@@ -594,8 +594,8 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
       const [objectives, topics, materials] = await Promise.all([
         db.from("objectives").select("id, topic_id, review, merged_into, material_id, signals").eq("owner_id", ownerId).eq("course_id", courseId),
         db.from("topics").select("id, review, merged_into").eq("owner_id", ownerId).eq("course_id", courseId),
-        // What Orca may write from: the course's live materials, not held back.
-        db.from("materials").select("id").eq("owner_id", ownerId).eq("course_id", courseId).neq("status", "removed").eq("held_back", false),
+        // What Orca may write from: the course's read materials (ready), not held back.
+        db.from("materials").select("id").eq("owner_id", ownerId).eq("course_id", courseId).eq("status", "ready").eq("held_back", false),
       ]);
       if (objectives.error || topics.error || materials.error) throw new Error(`Couldn't read the course: ${(objectives.error ?? topics.error ?? materials.error)!.message}`);
       const objectiveById = new Map(objectives.data.map((o) => [o.id, o]));

@@ -105,6 +105,7 @@ export interface EventData {
   "integration.session": { client: ConnectorClient };
   "connector.tool-fail": { tool: string; outcome: "refused" | "threw" };
   "connector.tools-list": { step: "initialize" | "tools/list" };
+  "connector.review-unreadable": Record<string, never>;
   "connector.weak-spots": { created: number; newTopics?: number; existing?: number; refused?: number; flagErrors?: number; today?: number };
   "calendar-feed.fetch": Record<string, never>;
   "calendar-feed.fail": Record<string, never>;

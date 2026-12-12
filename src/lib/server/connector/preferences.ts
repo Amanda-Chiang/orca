@@ -8,6 +8,7 @@
 import type { Preferences } from "@/lib/connector/mcp";
 import { DEFAULT_CONFIG, type ReviewConfig } from "@/lib/data";
 import { LIMITS } from "@/lib/limits";
+import { logEvent } from "@/lib/server/log";
 import { screenNotes } from "@/lib/server/notes";
 import { ReviewConfigSchema } from "@/lib/supabase/app-rows";
 import type { Json } from "@/lib/supabase/database.types";
@@ -24,10 +25,11 @@ export function effectiveReview(own: Json | null, accountDefault: Json | null): 
 }
 
 /** As effectiveReview, but an unreadable stored setting is said, not thrown: a read tool still answers the rest. */
-export function readReview(own: Json | null, accountDefault: Json | null): { config: ReviewConfig; inherited: boolean } | { error: string } {
+export function readReview(own: Json | null, accountDefault: Json | null, who: { userId: string; courseId: string }): { config: ReviewConfig; inherited: boolean } | { error: string } {
   try {
     return effectiveReview(own, accountDefault);
-  } catch {
+  } catch (e) {
+    logEvent("warn", "connector.review-unreadable", { source: "connector", provider: "connector", ...who, reason: own === null ? "account-default-unreadable" : "course-config-unreadable", error: e, data: {} });
     return { error: "Orca can't read this course's review settings; the student can set them again in the course's settings." };
   }
 }

@@ -40,7 +40,7 @@ export async function calendar(db: OrcaSupabase, ownerId: string, range: { from?
   const days = calendarDays({
     courses: (courses.data ?? []).map((c) => {
       const parsed = c.schedule === null ? null : CourseScheduleSchema.safeParse(c.schedule);
-      const review = readReview(c.review_config, profile?.default_review_config ?? null);
+      const review = readReview(c.review_config, profile?.default_review_config ?? null, { userId: ownerId, courseId: c.id });
       if ("error" in review) unreadable.push({ courseId: c.id, course: c.name });
       return { id: c.id, name: c.name, schedule: parsed?.success ? (parsed.data as CourseSchedule) : null, review: "error" in review ? null : review.config };
     }),

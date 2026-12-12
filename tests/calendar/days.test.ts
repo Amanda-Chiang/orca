@@ -47,7 +47,9 @@ test("review and dive days follow the course's cadence, as the agenda does", () 
   assert.deepEqual(kinds(review("Weekly", "Never")), ["2026-12-14 review"], "Weekly with two class days: one review, the day before the first class; Never: no dive");
   assert.deepEqual(kinds(review("Twice a week", "Never")), ["2026-12-14 review", "2026-12-16 review"]);
   assert.equal(kinds(review("Daily", "Never")).length, 7, "Daily: every day");
-  assert.deepEqual(kinds(review("Never", "1 wk before exam"), [{ id: "e", courseId: "c", title: "Final", date: "2026-12-24", cramming: false }]), ["2026-12-17 dive", "2026-12-18 dive", "2026-12-19 dive", "2026-12-20 dive"], "the exam cadence: the week before the exam");
+  const final = [{ id: "e", courseId: "c", title: "Final", date: "2026-12-24", cramming: false }];
+  assert.deepEqual(kinds(review("1 wk before exam", "Never"), final), ["2026-12-17 review", "2026-12-18 review", "2026-12-19 review", "2026-12-20 review"], "the exam cadence: quick reviews every day of the exam's week");
+  assert.deepEqual(kinds(review("Never", "1 wk before exam"), final), ["2026-12-17 dive"], "a dive once, a week before the exam");
   assert.deepEqual(calendarDays({ courses: [{ id: "c", name: "C", schedule: null, review: review("Weekly", "Weekly") }], exams: [], dues: [], from: "2026-12-14", to: "2026-12-20" }), [], "a weekday cadence with no days and no classes has no fixed day");
 });
 
