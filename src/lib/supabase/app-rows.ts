@@ -107,6 +107,8 @@ export function topicToRow(t: Topic, sortOrder: number): StructureRow<"topics"> 
     summary: t.summary ?? null,
     source: jsonValue(t.source ?? []),
     archived_with_material: t.archivedWithMaterial === true,
+    // Only when set: the browser never sends it, so its saves leave the column alone.
+    ...(t.addedBy ? { added_by: t.addedBy } : {}),
   };
 }
 
@@ -122,6 +124,7 @@ export function topicFromRow(r: Row<"topics">): Topic {
     ...(r.summary !== null ? { summary: r.summary } : {}),
     ...(Array.isArray(r.source) && r.source.length ? { source: r.source as unknown as NonNullable<Topic["source"]> } : {}),
     ...(r.archived_with_material ? { archivedWithMaterial: true as const } : {}),
+    ...(r.added_by === "connector" ? { addedBy: "connector" as const } : {}),
   };
 }
 
@@ -140,6 +143,7 @@ export function objectiveToRow(o: Objective): StructureRow<"objectives"> {
     archived_with_material: o.archivedWithMaterial === true,
     uncertain: json(o.uncertain ?? null),
     signals: jsonValue(o.signals),
+    ...(o.addedBy ? { added_by: o.addedBy } : {}),
   };
 }
 
@@ -158,6 +162,7 @@ export function objectiveFromRow(r: Row<"objectives">): Objective {
     ...(r.archived_with_material ? { archivedWithMaterial: true as const } : {}),
     ...(r.uncertain !== null ? { uncertain: r.uncertain as unknown as NonNullable<Objective["uncertain"]> } : {}),
     signals: r.signals as unknown as ObjectiveSignal[],
+    ...(r.added_by === "connector" ? { addedBy: "connector" as const } : {}),
   };
 }
 
