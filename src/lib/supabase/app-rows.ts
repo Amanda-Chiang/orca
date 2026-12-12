@@ -108,7 +108,7 @@ export function topicToRow(t: Topic, sortOrder: number): StructureRow<"topics"> 
     source: jsonValue(t.source ?? []),
     archived_with_material: t.archivedWithMaterial === true,
     // Only when set: the browser never sends it, so its saves leave the column alone.
-    ...(t.addedBy ? { added_by: t.addedBy } : {}),
+    added_by: t.addedBy ?? null,
   };
 }
 
@@ -143,7 +143,7 @@ export function objectiveToRow(o: Objective): StructureRow<"objectives"> {
     archived_with_material: o.archivedWithMaterial === true,
     uncertain: json(o.uncertain ?? null),
     signals: jsonValue(o.signals),
-    ...(o.addedBy ? { added_by: o.addedBy } : {}),
+    added_by: o.addedBy ?? null,
   };
 }
 

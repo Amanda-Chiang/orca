@@ -107,3 +107,30 @@ test("a merged-away topic id stands for its survivor; an unknown topic or none a
   assert.equal(outcomes[1].status, "refused");
   assert.equal(outcomes[2].status, "refused");
 });
+
+test("keeping a chat's weak spot confirms it and the topic it made; deleting the last one archives that topic", async () => {
+  const { keepChatSpot, deleteChatSpot } = await import("../../src/lib/course/ops.ts");
+  const { pendingReview } = await import("../../src/lib/course/review.ts");
+  const ids = ["t-new", "o-1", "o-2"];
+  const { after } = planWeakSpots({ topics: [], objectives: {} }, [
+    { objective: "Read a timing diagram", newTopic: { name: "Timing", summary: "Setup and hold." } },
+    { objective: "Find the critical path", newTopic: { name: "Timing", summary: "Setup and hold." } },
+  ], () => ids.shift()!);
+  const s = { ...after, bank: {} };
+  const pending = pendingReview(s.topics, s.objectives);
+  assert.deepEqual(pending.fromChat.map((o) => o.id).sort(), ["o-1", "o-2"]);
+  assert.equal(pending.topics.length, 0, "the chat's topic isn't listed again under New topics");
+  assert.equal(pending.count, 2);
+
+  const kept = keepChatSpot(s, "o-1");
+  assert.equal(kept.objectives["o-1"].review, "confirmed");
+  assert.equal(kept.topics[0].review, "confirmed", "keeping one keeps the topic the chat made");
+  assert.equal(kept.objectives["o-2"].review, "proposed", "the other still waits");
+
+  const one = deleteChatSpot(s, "o-1");
+  assert.equal(one.objectives["o-1"].review, "archived");
+  assert.equal(one.topics[0].review, "proposed", "the topic stays while another weak spot lives in it");
+  const both = deleteChatSpot(one, "o-2");
+  assert.equal(both.topics[0].review, "archived", "the topic goes with its last weak spot");
+  assert.equal(pendingReview(both.topics, both.objectives).count, 0);
+});

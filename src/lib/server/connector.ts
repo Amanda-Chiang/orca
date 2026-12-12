@@ -1,5 +1,5 @@
 /**
- * The AI connector against Supabase: the tools in `src/lib/connector/mcp.ts` (v0.6; the material, question and evidence
+ * The AI connector against Supabase: the tools in `src/lib/connector/mcp.ts` (v0.7; the material, question and evidence
  * tools live one per file under `connector/`) read and written with the service-role client, every
  * query scoped to that student.
  */
@@ -7,7 +7,11 @@ import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode
 import { addMaterial } from "@/lib/server/connector/add-material";
 import { addQuestions } from "@/lib/server/connector/add-questions";
 import { setCourse } from "@/lib/server/connector/set-course";
-import { setPreferences } from "@/lib/server/connector/preferences";
+import { reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
+import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
+import { calendar } from "@/lib/server/connector/calendar";
+import { ReviewConfigSchema } from "@/lib/supabase/app-rows";
+import type { ReviewConfig } from "@/lib/data";
 import { checkNotes } from "@/lib/pipeline/notes";
 import { LIMITS } from "@/lib/limits";
 import { cramFields } from "@/lib/server/connector/cram-plan";
@@ -139,7 +143,7 @@ function wholeDays(from: string, to: string): number {
 
 export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Date = () => new Date()): ConnectorTools {
   const owns = async (courseId: string) => {
-    const { data, error } = await db.from("courses").select("id, name, orca_notes").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
+    const { data, error } = await db.from("courses").select("id, name, orca_notes, review_config").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
     if (error) throw new Error(`Couldn't read the course: ${error.message}`);
     return data;
   };
@@ -157,7 +161,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       db.from("objectives").select("id, topic_id, name, review, merged_into, material_id, signals").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("questions").select("id, objective_id, deep").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("exams").select("id, title, date, topic_ids, cramming, scope").eq("owner_id", ownerId).eq("course_id", courseId).order("date"),
-      db.from("profiles").select("timezone, orca_notes").eq("owner_id", ownerId).maybeSingle(),
+      db.from("profiles").select("timezone, orca_notes, default_review_config").eq("owner_id", ownerId).maybeSingle(),
       readCourseState(supabaseSnapshotStore(db, ownerId, courseId)),
       db.from("question_feedback").select("question_id").eq("owner_id", ownerId).eq("rating", "down"),
       db.from("pipeline_runs").select("id, status, objective_ids").eq("owner_id", ownerId).eq("course_id", courseId).eq("kind", "top-up").in("status", ["queued", "waiting", "running"]).order("at"),
@@ -248,9 +252,13 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       return { ...rest, scopeSummary: scope ? scopeSummary(scope, e.topicIds, lines, e.date) : null };
     };
 
+    const parsedReview = course.review_config === null ? null : ReviewConfigSchema.safeParse(course.review_config);
+    const ownReview = parsedReview?.success ? (parsedReview.data as ReviewConfig) : null;
+
     return {
       course: { id: course.id, name: course.name },
       notes: { account: readNotes(profile.data?.orca_notes ?? null, LIMITS.notesChars), course: readNotes(course.orca_notes, LIMITS.notesChars) },
+      review: ownReview ? { config: ownReview, inherited: false } : { config: reviewDefaultsOf(profile.data?.default_review_config ?? null), inherited: true },
       today,
       exams: options.detail === "summary" || options.detail === "weak" ? examLines.map(summarised) : examLines,
       topics: topicLines,
@@ -368,11 +376,11 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     }
   };
 
-  return {
+  const tools: ConnectorTools = {
     async preferences() {
-      const { data, error } = await db.from("profiles").select("orca_notes, marker_notes").eq("owner_id", ownerId).maybeSingle();
+      const { data, error } = await db.from("profiles").select("orca_notes, marker_notes, default_review_config").eq("owner_id", ownerId).maybeSingle();
       if (error) throw new Error(`Couldn't read the account: ${error.message}`);
-      return { notes: readNotes(data?.orca_notes ?? null, LIMITS.notesChars), markerNotes: readNotes(data?.marker_notes ?? null, LIMITS.markerChars) };
+      return { notes: readNotes(data?.orca_notes ?? null, LIMITS.notesChars), markerNotes: readNotes(data?.marker_notes ?? null, LIMITS.markerChars), reviewDefaults: reviewDefaultsOf(data?.default_review_config ?? null) };
     },
 
     setPreferences: (change) => setPreferences(db, ownerId, change),
@@ -569,6 +577,8 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     logEvidence: (courseId, objectiveId, entry, sessionId) => logEvidence(db, ownerId, courseId, objectiveId, entry, sessionId),
     logSession: (courseId, entry) => logSession(db, ownerId, courseId, entry, now),
     logProblem: (courseId, examId, attempt) => logProblem(db, ownerId, courseId, examId, attempt, now),
+    addWeakSpots: (courseId, spots, strength) => addWeakSpots(db, ownerId, courseId, spots, strength, (c, ids, said, s) => tools.flagCheck(c, ids, said, s), now()),
+    calendar: (range) => calendar(db, ownerId, range, now()),
 
     async screened(hits) {
       await recordSecurityEvents(db, ownerId, "reflection_note", hits);
@@ -716,4 +726,5 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       return { id: row.id, title: row.title, date: row.date, topicIds: row.topic_ids, cramming: cramming && row.date >= today, scope, mode: examMode({ date: row.date, cramming: cramming && row.date >= today }, today, weekOut), ...(note ? { note } : {}) };
     },
   };
+  return tools;
 }

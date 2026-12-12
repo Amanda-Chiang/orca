@@ -6,6 +6,11 @@ the student can delete it. And almost everything in Settings should be reachable
 account-wide and course review settings, Notes for Orca, how the student marks confusion, the calendar
 of exams, and making and editing exams.
 
+**Status (2026-12-11): built** on branch `connector-parity`: migration `20261211090000`, `planWeakSpots`,
+`keepChatSpot` / `deleteChatSpot`, Review's "From your AI chats", `add_weak_spots`, `calendar`, review settings in
+`set_preferences` / `set_course` / `course_state`; unit tests, pgTAP 31, a `check:connector` section (2b) and an e2e
+in `e2e/review.spec.ts`.
+
 ## What the connector already did (no change)
 
 - Notes for Orca: account (`set_preferences.notes`) and course (`set_course.notes`).

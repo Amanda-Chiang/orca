@@ -21,6 +21,8 @@ export const LIMITS = {
   notesChars: 1000,
   /** Longest description of how the student marks confusion in their notes (profiles.marker_notes; the column's check says the same). */
   markerChars: 300,
+  /** New objectives the AI connector may add to one course in 24 hours (add_weak_spots, 2026-12-11): each is a row the student reviews. */
+  weakSpotsPerDay: 20,
   /** Weekly class meetings a course's schedule may list. */
   classMeetings: 14,
 

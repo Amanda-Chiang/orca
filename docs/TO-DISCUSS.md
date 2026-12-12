@@ -6,6 +6,21 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Weak spots from the chat: assumptions (2026-12-11)
+
+The connector's `add_weak_spots` (v0.7) adds a weak spot the course has no objective for, without the
+student confirming first; it shows under Review → "From your AI chats" with Keep and Delete (plan
+`docs/superpowers/plans/2026-12-11-connector-weak-spots-and-settings.md`). Assumed, for the owner to confirm:
+- Strength defaults to struggled (in rotation, back to learning); the AI can pass `check` for "check me".
+- Delete is the existing rejection (the objective is archived): it leaves rotation, and the chat is
+  refused if it tries to add the same name again. A topic the chat made goes with its last weak spot.
+- Keep confirms the objective (and a topic the chat made with it). The weak spot is in reviews from the
+  start either way: review is only where the student says no.
+- At most 5 spots a call and 20 new objectives a course in 24 hours (`LIMITS.weakSpotsPerDay`).
+- Chat-made objectives are inferred (no material teaches them yet) and get questions from the flag
+  top-up, as any flagged objective without questions does; a later upload that teaches one matches it by name.
+- No per-course marker description: the app has none, so `markerNotes` stays account-wide.
+
 ### Recommended pace before an exam: assumptions (2026-12-01)
 
 Course settings show a recommended quick review and dive cadence for the next exam, linked so

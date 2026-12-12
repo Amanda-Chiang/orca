@@ -105,6 +105,7 @@ export interface EventData {
   "integration.session": { client: ConnectorClient };
   "connector.tool-fail": { tool: string; outcome: "refused" | "threw" };
   "connector.tools-list": { step: "initialize" | "tools/list" };
+  "connector.weak-spots": { created: number; newTopics: number; existing: number; refused: number; flagErrors: number } | { reason: "daily-cap"; created: number; today: number };
   "calendar-feed.fetch": Record<string, never>;
   "calendar-feed.fail": Record<string, never>;
   // Admin
@@ -125,10 +126,11 @@ export const MILESTONES: ReadonlySet<EventName> = new Set<EventName>([
   "topup.finish", "dive.start", "dive.finish", "relink.finish", "cron.runs",
   "session.finish", "cram.enter", "cram.stop", "exam.set",
   "integration.connect", "integration.disconnect", "integration.token-replaced", "integration.import", "integration.session",
+  "connector.weak-spots",
 ]);
 
 /** The connector's real tool names; anything else a caller names is logged as "unknown". */
-export const CONNECTOR_TOOLS = ["add_material", "add_questions", "check_answer", "course_state", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "questions_for", "record_answer", "set_course", "set_exam", "set_preferences", "vault_material"] as const;
+export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_weak_spots", "calendar", "check_answer", "course_state", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "questions_for", "record_answer", "set_course", "set_exam", "set_preferences", "vault_material"] as const;
 
 /** The MCP client's self-reported name, mapped to a code (it is caller-supplied, so never stored as given). */
 export function connectorClient(name: unknown): ConnectorClient {
