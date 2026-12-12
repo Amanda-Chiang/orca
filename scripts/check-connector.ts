@@ -448,8 +448,11 @@ async function reviewAndTimer(A: Student, link: string, courseId: string) {
   const [still] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
   check("a list with one change that can't be made changes nothing", refused.isError && /change 2/.test(String(refused.value.error)) && still?.name === "Boolean algebra basics", { reply: refused.value, still });
 
-  const made = await tool(link, "add_weak_spots", { courseId, spots: [{ objective: "Draw a mux from its truth table", newTopic: { name: "Multiplexers", summary: "Selecting one input by a code." }, said: "muxes confuse me" }] });
-  const { objectiveId, topicId } = made.value.spots?.[0] ?? {};
+  // A second topic to merge (as an upload would leave one; the chat's daily cap is spent by 2b).
+  const topicId = randomUUID();
+  const objectiveId = randomUUID();
+  await seed("topics", { id: topicId, owner_id: A.id, course_id: courseId, name: "Multiplexers", review: "proposed", pos_x: 0, pos_y: 0, sort_order: 99 });
+  await seed("objectives", { id: objectiveId, owner_id: A.id, course_id: courseId, topic_id: topicId, name: "Draw a mux from its truth table", description: "", origin: "inferred", review: "proposed" });
   const merged = await tool(link, "edit_topics", { courseId, changes: [{ action: "merge", topicId, intoTopicId: topic.id }] });
   const [mergedTopic] = await rows<{ merged_into: string | null; review: string }>(`topics?id=eq.${topicId}&select=merged_into,review`);
   const [moved] = await rows<{ topic_id: string }>(`objectives?id=eq.${objectiveId}&select=topic_id`);
