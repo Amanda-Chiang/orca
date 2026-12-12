@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calendarDays } from "../../src/lib/calendar/days.ts";
+import { calendarDays, type CalendarCourse } from "../../src/lib/calendar/days.ts";
+import type { Cadence, ReviewConfig } from "../../src/lib/data.ts";
+
+const review = (quick: Cadence, deep: Cadence): ReviewConfig => ({ quick: { duration: "10 min", cadence: quick }, deep: { duration: "30 min", cadence: deep }, exam: { duration: "1 hour", cadence: "1 wk before exam" } });
 
 // 2026-12-14 is a Monday.
-const courses = [
-  { id: "c1", name: "Circuits", schedule: { meetings: [{ day: 2 as const, start: "9:00", end: "10:15" }], quickDays: null, deepDays: [5 as const] } },
-  { id: "c2", name: "Data Structures", schedule: null },
+const courses: CalendarCourse[] = [
+  { id: "c1", name: "Circuits", schedule: { meetings: [{ day: 2, start: "9:00", end: "10:15" }], quickDays: null, deepDays: [5] }, review: review("Weekly", "Weekly") },
+  { id: "c2", name: "Data Structures", schedule: null, review: review("Twice a week", "Never") },
 ];
 
 test("a range of days: exams, due dates, classes, the day-before-class review and dive days, empty days left out", () => {
@@ -34,4 +37,21 @@ test("a range of days: exams, due dates, classes, the day-before-class review an
 test("a backwards or malformed range throws", () => {
   assert.throws(() => calendarDays({ courses, exams: [], dues: [], from: "2026-12-20", to: "2026-12-14" }));
   assert.throws(() => calendarDays({ courses, exams: [], dues: [], from: "soon", to: "2026-12-14" }));
+});
+
+test("review and dive days follow the course's cadence, as the agenda does", () => {
+  const meetings = [{ day: 2 as const, start: "9:00", end: "10:15" }, { day: 4 as const, start: "9:00", end: "10:15" }];
+  const kinds = (r: ReviewConfig, exams: Array<{ id: string; courseId: string; title: string; date: string; cramming: boolean }> = []) =>
+    calendarDays({ courses: [{ id: "c", name: "C", schedule: { meetings, quickDays: null, deepDays: null }, review: r }], exams, dues: [], from: "2026-12-14", to: "2026-12-20" })
+      .flatMap((d) => d.items.filter((i) => i.kind === "review" || i.kind === "dive").map((i) => `${d.day} ${i.kind}`));
+  assert.deepEqual(kinds(review("Weekly", "Never")), ["2026-12-14 review"], "Weekly with two class days: one review, the day before the first class; Never: no dive");
+  assert.deepEqual(kinds(review("Twice a week", "Never")), ["2026-12-14 review", "2026-12-16 review"]);
+  assert.equal(kinds(review("Daily", "Never")).length, 7, "Daily: every day");
+  assert.deepEqual(kinds(review("Never", "1 wk before exam"), [{ id: "e", courseId: "c", title: "Final", date: "2026-12-24", cramming: false }]), ["2026-12-17 dive", "2026-12-18 dive", "2026-12-19 dive", "2026-12-20 dive"], "the exam cadence: the week before the exam");
+  assert.deepEqual(calendarDays({ courses: [{ id: "c", name: "C", schedule: null, review: review("Weekly", "Weekly") }], exams: [], dues: [], from: "2026-12-14", to: "2026-12-20" }), [], "a weekday cadence with no days and no classes has no fixed day");
+});
+
+test("a course whose review settings can't be read has its classes but no review or dive days", () => {
+  const days = calendarDays({ courses: [{ id: "c", name: "C", schedule: { meetings: [{ day: 2, start: "9:00", end: "10:15" }], quickDays: [1], deepDays: [5] }, review: null }], exams: [], dues: [], from: "2026-12-14", to: "2026-12-20" });
+  assert.deepEqual(days.flatMap((d) => d.items.map((i) => i.kind)), ["class"]);
 });

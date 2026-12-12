@@ -13,11 +13,23 @@ import { ReviewConfigSchema } from "@/lib/supabase/app-rows";
 import type { Json } from "@/lib/supabase/database.types";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
-/** The stored account default, or Orca's when none is stored (or the stored one no longer parses). */
+/** The stored account default, or Orca's when none is stored. A stored one that doesn't parse throws (as the app's load does). */
 export function reviewDefaultsOf(raw: Json | null): ReviewConfig {
-  if (raw === null) return DEFAULT_CONFIG;
-  const parsed = ReviewConfigSchema.safeParse(raw);
-  return parsed.success ? (parsed.data as ReviewConfig) : DEFAULT_CONFIG;
+  return raw === null ? DEFAULT_CONFIG : (ReviewConfigSchema.parse(raw) as ReviewConfig);
+}
+
+/** The review settings a course runs on: its own (`courses.review_config`) when set, else the account's. A stored one that doesn't parse throws. */
+export function effectiveReview(own: Json | null, accountDefault: Json | null): { config: ReviewConfig; inherited: boolean } {
+  return own === null ? { config: reviewDefaultsOf(accountDefault), inherited: true } : { config: ReviewConfigSchema.parse(own) as ReviewConfig, inherited: false };
+}
+
+/** As effectiveReview, but an unreadable stored setting is said, not thrown: a read tool still answers the rest. */
+export function readReview(own: Json | null, accountDefault: Json | null): { config: ReviewConfig; inherited: boolean } | { error: string } {
+  try {
+    return effectiveReview(own, accountDefault);
+  } catch {
+    return { error: "Orca can't read this course's review settings; the student can set them again in the course's settings." };
+  }
 }
 
 export async function setPreferences(db: OrcaSupabase, ownerId: string, change: Partial<Preferences>): Promise<Preferences | { error: string }> {

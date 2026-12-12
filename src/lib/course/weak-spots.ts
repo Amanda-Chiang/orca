@@ -5,14 +5,16 @@
  * objectives.
  *
  * Every objective has a topic (objectives.topic_id is not null), so a new topic is only ever made
- * with its first objective. Names are matched as uploads match them (`exactMatch`): a live match is
- * reused (flagged, not duplicated); a match the student rejected is refused, so the chat can't bring
- * back what they deleted. New rows are proposed (the student keeps or deletes them in Review),
+ * with its first objective. Names are matched as uploads match them (`exactMatch`), objectives across
+ * the whole course (merges can cross topics, and a deletion holds wherever the chat files it again): a
+ * live match is reused (flagged, not duplicated); a match the student rejected is refused, so the chat
+ * can't bring back what they deleted. New rows are proposed (the student keeps or deletes them in Review),
  * inferred (no material teaches them yet) and marked `addedBy: "connector"`.
  */
 import type { Objective, Topic } from "../data.ts";
 import { laidOut } from "./layout.ts";
 import { exactMatch, type Named } from "./match.ts";
+import { survivingTopic } from "./weights.ts";
 
 export interface WeakSpotInput {
   /** A "can do X" statement, already cleaned and screened. */
@@ -36,14 +38,6 @@ export interface WeakSpotStructure {
 /** Topics and objectives the student didn't reject, for matching: removed material isn't a rejection. */
 const matchable = <T extends Named>(items: readonly T[]) => items.filter((i) => !i.archivedWithMaterial);
 
-/** The topic an id stands for now (merges followed); undefined when it doesn't exist. */
-function currentTopic(topics: readonly Topic[], id: string): Topic | undefined {
-  const byId = new Map(topics.map((t) => [t.id, t]));
-  let t = byId.get(id);
-  for (let n = 0; t?.mergedInto && n < 50; n++) t = byId.get(t.mergedInto);
-  return t;
-}
-
 /**
  * Apply the spots in order (a later spot sees what an earlier one made, so a repeat in one call is
  * reused, not duplicated). Returns the new structure and one outcome per spot, in order.
@@ -54,27 +48,38 @@ export function planWeakSpots(before: WeakSpotStructure, spots: readonly WeakSpo
   const outcomes: WeakSpotOutcome[] = [];
 
   for (const spot of spots) {
-    // The topic: an existing one, a live topic with the new topic's name, or a new one.
+    // The objective first, course-wide: one the course already has is flagged where it is (no topic is made for it).
+    const match = exactMatch([spot.objective], matchable(Object.values(objectives)));
+    if (match?.kind === "rejected") {
+      outcomes.push({ status: "refused", reason: `The student deleted "${spot.objective}" from this course; don't add it again.` });
+      continue;
+    }
+    if (match) {
+      outcomes.push({ status: "existing", objectiveId: match.id, topicId: objectives[match.id].topicId });
+      continue;
+    }
+
+    // Then its topic: an existing one, a live topic with the new topic's name, or a new one.
     let topicId: string;
     let madeTopic = false;
     if (spot.topicId) {
-      const t = currentTopic(topics, spot.topicId);
+      const t = survivingTopic(spot.topicId, new Map(topics.map((x) => [x.id, x])));
       if (!t) {
         outcomes.push({ status: "refused", reason: "No such topic in this course; use a topicId from course_state, or newTopic." });
         continue;
       }
       if (t.review === "archived") {
-        outcomes.push({ status: "refused", reason: `The student removed the topic "${t.name}" from this course.` });
+        outcomes.push({ status: "refused", reason: t.archivedWithMaterial ? `The topic "${t.name}" went with the material that taught it; use newTopic.` : `The student removed the topic "${t.name}" from this course.` });
         continue;
       }
       topicId = t.id;
     } else if (spot.newTopic) {
-      const match = exactMatch([spot.newTopic.name], matchable(topics));
-      if (match?.kind === "rejected") {
+      const topicMatch = exactMatch([spot.newTopic.name], matchable(topics));
+      if (topicMatch?.kind === "rejected") {
         outcomes.push({ status: "refused", reason: `The student removed a topic called "${spot.newTopic.name}" from this course.` });
         continue;
       }
-      if (match) topicId = match.id;
+      if (topicMatch) topicId = topicMatch.id;
       else {
         topicId = newId();
         madeTopic = true;
@@ -85,17 +90,6 @@ export function planWeakSpots(before: WeakSpotStructure, spots: readonly WeakSpo
       continue;
     }
 
-    // The objective, matched within its topic.
-    const inTopic = Object.values(objectives).filter((o) => o.topicId === topicId);
-    const match = madeTopic ? null : exactMatch([spot.objective], matchable(inTopic));
-    if (match?.kind === "rejected") {
-      outcomes.push({ status: "refused", reason: `The student deleted "${spot.objective}" from this course; don't add it again.` });
-      continue;
-    }
-    if (match) {
-      outcomes.push({ status: "existing", objectiveId: match.id, topicId });
-      continue;
-    }
     const id = newId();
     objectives[id] = { id, topicId, name: spot.objective, description: "", origin: "inferred", review: "proposed", materialId: null, runId: null, signals: [], addedBy: "connector" };
     outcomes.push({ status: "created", objectiveId: id, topicId, newTopic: madeTopic });

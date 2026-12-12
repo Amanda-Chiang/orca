@@ -67,7 +67,7 @@ export const INSTRUCTIONS =
   "chat, before you reply, and pick the course; with no matching course, answer without Orca " +
   "and don't ask. Then, as the work goes: flag_check the objectives touched (asked about means to be " +
   "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +
-  "Orca puts it in review for them; say in one line what you added); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
+  "Orca puts it in review for them; say in one line what you added; then write about 2 questions for each new one with add_questions, since no material in Orca teaches it); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
   "worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not " +
   "their work: flag_check what they cover, and record nothing as answered. After teaching something new or after a miss, offer one next step, a quick check " +
   "from the bank (next_questions for that topic) or a practice problem of that kind (log_problem on a " +
@@ -339,8 +339,8 @@ export interface CourseState {
   course: CourseSummary;
   /** Notes for Orca in the student's words: for every class (account) and for this one (course, which wins on a conflict); null when not set. */
   notes: { account: string | null; course: string | null };
-  /** The review settings the course runs on: its own, or the account's (inherited). */
-  review: { config: ReviewConfig; inherited: boolean };
+  /** The review settings the course runs on: its own, or the account's (inherited); an error when the stored ones can't be read. */
+  review: { config: ReviewConfig; inherited: boolean } | { error: string };
   /** The student's day, YYYY-MM-DD, in their timezone. */
   today: string;
   exams: ExamLine[];
@@ -427,6 +427,8 @@ export interface NextQuestions {
   pending?: { runId: string | null; objectiveIds: string[]; state: "started" | "queued" | "waiting" | "busy"; retryAfterSeconds: number; reason: string };
   /** Why the list is empty, when it is and nothing is pending. */
   reason?: string;
+  /** Objectives with no questions that no material in Orca teaches: Orca can't write for them, so Claude writes them with add_questions. */
+  needsQuestions?: string[];
 }
 
 /** A question as Claude asks it: no key (Orca grades through check_answer, which returns the key afterwards). */
@@ -572,6 +574,8 @@ export interface CalendarResult {
   to: string;
   timezone: string;
   days: CalendarDay[];
+  /** Courses whose review settings Orca can't read: their review and dive days are left out. */
+  unreadable?: Array<{ courseId: string; course: string }>;
 }
 
 export interface CourseLine {
@@ -677,7 +681,7 @@ const REVIEW_ROW = {
 };
 const REVIEW_CONFIG = {
   type: "object",
-  description: "quick: the quick review of weak spots; deep: the dive (harder questions); exam: exam review. Each a session length and how often.",
+  description: "quick: the quick review of weak spots; deep: the dive (harder questions); exam: exam review (its cadence can't be Never). Each a session length and how often.",
   properties: { quick: REVIEW_ROW, deep: REVIEW_ROW, exam: REVIEW_ROW },
   required: ["quick", "deep", "exam"],
   additionalProperties: false,
@@ -749,7 +753,8 @@ export const TOOLS = [
       "heaviest objectives nobody has flagged; within an objective, questions the student hasn't seen first. " +
       "Pass objectiveIds or topicIds to steer it. Ask one at a time and send each answer to check_answer. " +
       "When nothing askable exists, Orca writes questions (write true, the default) and answers pending: " +
-      "teach from the material and ask again after retryAfterSeconds. In a cram (mode isn't normal) Orca " +
+      "teach from the material and ask again after retryAfterSeconds. Objectives no material in Orca teaches come " +
+      "back as needsQuestions instead: write those with add_questions. In a cram (mode isn't normal) Orca " +
       "writes none: write them with add_questions. The reply always says why when it's empty.",
     inputSchema: {
       type: "object",
@@ -1329,8 +1334,9 @@ const isOneOf = <T extends string>(list: readonly T[], v: unknown): v is T => ty
 const isConfidence = (v: unknown): v is 1 | 2 | 3 => v === 1 || v === 2 || v === 3;
 const isDayString = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
 const isReviewRow = (v: unknown): boolean => isObject(v) && Object.keys(v).length === 2 && isOneOf(DURATIONS, v.duration) && isOneOf(CADENCES, v.cadence);
-const isReviewConfig = (v: unknown): v is ReviewConfig => isObject(v) && Object.keys(v).length === 3 && isReviewRow(v.quick) && isReviewRow(v.deep) && isReviewRow(v.exam);
-const REVIEW_CONFIG_ERROR = (k: string) => `${k} is { quick, deep, exam }, each { duration: ${DURATIONS.join(" | ")}, cadence: ${CADENCES.join(" | ")} }.`;
+// Exam review can't be turned off (the settings pages don't offer Never for it).
+const isReviewConfig = (v: unknown): v is ReviewConfig => isObject(v) && Object.keys(v).length === 3 && isReviewRow(v.quick) && isReviewRow(v.deep) && isReviewRow(v.exam) && (v.exam as { cadence: string }).cadence !== "Never";
+const REVIEW_CONFIG_ERROR = (k: string) => `${k} is { quick, deep, exam }, each { duration: ${DURATIONS.join(" | ")}, cadence: ${CADENCES.join(" | ")} }; exam's cadence can't be Never.`;
 const isStringList = (v: unknown, max: number, maxLength: number, maxItems: number): v is string[] => Array.isArray(v) && v.length <= maxItems && v.every((x) => typeof x === "string" && x.length <= maxLength) && v.length <= max;
 
 /**

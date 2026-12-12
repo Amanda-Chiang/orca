@@ -17,8 +17,12 @@ student confirming first; it shows under Review → "From your AI chats" with Ke
 - Keep confirms the objective (and a topic the chat made with it). The weak spot is in reviews from the
   start either way: review is only where the student says no.
 - At most 5 spots a call and 20 new objectives a course in 24 hours (`LIMITS.weakSpotsPerDay`).
-- Chat-made objectives are inferred (no material teaches them yet) and get questions from the flag
-  top-up, as any flagged objective without questions does; a later upload that teaches one matches it by name.
+- Chat-made objectives are inferred (no material teaches them yet), so Orca can't write their questions:
+  the AI writes about 2 each with `add_questions` (stored without an anchor), and `next_questions` names
+  any such objective in `needsQuestions` instead of starting a top-up. A later upload that teaches one
+  matches it by name.
+- Matching is course-wide: an objective the course already has is flagged where it is, whatever topic
+  the AI names.
 - No per-course marker description: the app has none, so `markerNotes` stays account-wide.
 
 ### Recommended pace before an exam: assumptions (2026-12-01)

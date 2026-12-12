@@ -17,8 +17,13 @@ export function pendingReview(topics: readonly Topic[], objectives: Readonly<Rec
   const live = topics.filter((t) => t.review !== "archived");
   const liveTopicIds = new Set(live.map((t) => t.id));
   const fromChat = Object.values(objectives).filter((o) => o.addedBy === "connector" && o.review === "proposed" && !o.mergedInto && liveTopicIds.has(o.topicId));
-  // A topic the chat made is reviewed with its weak spots; listed here only once it holds something else too.
-  const chatOnly = (t: Topic) => t.addedBy === "connector" && Object.values(objectives).every((o) => o.topicId !== t.id || o.review === "archived" || o.addedBy === "connector");
+  // A topic the chat made is reviewed with its weak spots while one of them still waits (Keep or Delete
+  // settles the topic too); with none waiting, or holding an upload's objectives, it's listed as a topic.
+  const chatOnly = (t: Topic) => {
+    if (t.addedBy !== "connector") return false;
+    const live = Object.values(objectives).filter((o) => o.topicId === t.id && o.review !== "archived" && !o.mergedInto);
+    return live.every((o) => o.addedBy === "connector") && live.some((o) => o.review === "proposed");
+  };
   const proposed = live.filter((t) => t.review === "proposed" && !chatOnly(t));
   const uncertainTopics = live.filter((t) => t.uncertain);
   const uncertainObjectives = Object.values(objectives).filter((o) => o.uncertain && o.review !== "archived" && liveTopicIds.has(o.topicId));

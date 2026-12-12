@@ -25,6 +25,7 @@ export async function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: 
   const before = loaded.structure;
   const { after, outcomes } = planWeakSpots(before, spots, randomUUID);
   const created = outcomes.filter((o) => o.status === "created").length;
+  const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
 
   if (created > 0) {
     // A bound on what one chat can add to a course in a day: each is a row the student has to review.
@@ -32,7 +33,7 @@ export async function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: 
     const { count, error } = await db.from("objectives").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("course_id", courseId).eq("added_by", "connector").gte("created_at", since);
     if (error) throw new Error(`Couldn't count the weak spots: ${error.message}`);
     if ((count ?? 0) + created > LIMITS.weakSpotsPerDay) {
-      logEvent("warn", "connector.weak-spots", { source: "connector", provider: "connector", userId: ownerId, courseId, data: { reason: "daily-cap", created, today: count ?? 0 }, reason: "daily-cap" });
+      logEvent("warn", "connector.weak-spots", { ...logged, reason: "daily-cap", data: { created, today: count ?? 0 } });
       return { error: `Orca takes at most ${LIMITS.weakSpotsPerDay} new weak spots a day for one course from the chat (${count ?? 0} so far). Flag existing objectives with flag_check instead, or add the rest tomorrow.` };
     }
     await store.save(courseId, structureRows(before, { ...before, topics: after.topics, objectives: after.objectives }));
@@ -50,19 +51,26 @@ export async function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: 
   const flaggedAs = new Map<string, string>();
   const errors: string[] = [];
   const flagNotes: string[] = [];
-  for (const [said, ids] of bySaid) {
-    const r = await flag(courseId, ids, said, strength);
-    if ("error" in r) errors.push(r.error);
-    else {
-      for (const f of r.flagged) flaggedAs.set(f.objectiveId, f.status);
-      if (r.note && !flagNotes.includes(r.note)) flagNotes.push(r.note);
-    }
-  }
-
   const newTopics = outcomes.filter((o) => o.status === "created" && o.newTopic).length;
-  logEvent("info", "connector.weak-spots", { source: "connector", provider: "connector", userId: ownerId, courseId, data: { created, newTopics, existing: outcomes.filter((o) => o.status === "existing").length, refused: outcomes.filter((o) => o.status === "refused").length, flagErrors: errors.length } });
+  const counts = { created, newTopics, existing: outcomes.filter((o) => o.status === "existing").length, refused: outcomes.filter((o) => o.status === "refused").length };
+  try {
+    for (const [said, ids] of bySaid) {
+      const r = await flag(courseId, ids, said, strength);
+      if ("error" in r) errors.push(r.error);
+      else {
+        for (const f of r.flagged) flaggedAs.set(f.objectiveId, f.status);
+        if (r.note && !flagNotes.includes(r.note)) flagNotes.push(r.note);
+      }
+    }
+  } catch (e) {
+    // Saved but not flagged: a retry finds them as existing and flags them.
+    logEvent("error", "connector.weak-spots", { ...logged, reason: "flag-threw", error: e, data: { ...counts, flagErrors: errors.length + 1 } });
+    throw e;
+  }
+  if (errors.length) logEvent("warn", "connector.weak-spots", { ...logged, reason: "flag-failed", data: { ...counts, flagErrors: errors.length } });
+  else logEvent("info", "connector.weak-spots", { ...logged, data: counts });
   const note = [
-    created ? `Added ${created} weak spot(s)${newTopics ? ` (${newTopics} with a new topic)` : ""}; they're in the student's Review on Orca to keep or delete. Tell the student in one line what you added.` : "",
+    created ? `Added ${created} weak spot(s)${newTopics ? ` (${newTopics} with a new topic)` : ""}; they're in the student's Review on Orca to keep or delete. Tell the student in one line what you added. No material in Orca teaches the new ones, so Orca writes no questions for them: write about 2 each with add_questions (no anchor needed).` : "",
     outcomes.some((o) => o.status === "existing") ? "Some already existed as objectives: they were flagged, not added again." : "",
     ...flagNotes,
     errors.length ? `Not every flag was recorded: ${errors[0]}` : "",

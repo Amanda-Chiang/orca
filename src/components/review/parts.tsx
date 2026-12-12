@@ -29,7 +29,7 @@ export function ReviewPill({ review }: { review: Review }) {
 }
 
 export function OriginPill({ origin, addedBy }: { origin: Objective["origin"]; addedBy?: Objective["addedBy"] }) {
-  if (addedBy === "connector") return <Pill tone="muted">From your AI chat</Pill>;
+  if (addedBy === "connector") return <Pill tone="muted">{origin === "inferred" ? "From your AI chat, not in the material" : "From your AI chat"}</Pill>;
   if (origin === "material") return null;
   return <Pill tone="muted">{origin === "inferred" ? "Inferred, not in the material" : "Written by hand"}</Pill>;
 }

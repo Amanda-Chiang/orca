@@ -1,16 +1,22 @@
 /**
  * The student's calendar for a range of days, as the AI connector's `calendar` tool returns it (plan
  * docs/superpowers/plans/2026-12-11-connector-weak-spots-and-settings.md): exams, due dates, class
- * meetings and review and dive days, day by day. Pure; the weekly events come from the same course
- * schedules the calendar feed uses (`reviewDays` in ics.ts), expanded over the range.
+ * meetings and review and dive days, day by day. Pure. Review and dive days follow the course's review
+ * settings as the app's agenda does: a weekday cadence on its weekdays (`reviewWeekdays`), Daily every
+ * day, "1 wk before exam" the week before each of the course's exams, Never none. A weekday cadence
+ * with no days picked and no class meetings rolls on from the last session, so it has no fixed day.
  */
-import type { CourseSchedule, Weekday } from "../data.ts";
-import { clockTime, reviewDays } from "./ics.ts";
+import type { Cadence, ClassMeeting, CourseSchedule, ReviewConfig, Weekday } from "../data.ts";
+import { addDays, AGENDA_RULES } from "../mastery/agenda.ts";
+import { reviewWeekdays } from "../mastery/review-days.ts";
+import { clockTime } from "./ics.ts";
 
 export interface CalendarCourse {
   id: string;
   name: string;
   schedule: CourseSchedule | null;
+  /** The review settings the course runs on (its own or the account's); null when they can't be read (no review or dive days then). */
+  review: ReviewConfig | null;
 }
 
 export interface CalendarExam {
@@ -43,6 +49,14 @@ export interface CalendarDay {
 }
 
 const DAY_MS = 86_400_000;
+
+/** Whether a review on `cadence` falls on `day`. */
+function onDay(cadence: Cadence, picked: readonly Weekday[] | null, meetings: readonly ClassMeeting[], day: string, weekday: Weekday, examDays: readonly string[]): boolean {
+  if (cadence === "Never") return false;
+  if (cadence === "Daily") return true;
+  if (cadence === "1 wk before exam") return examDays.some((e) => e >= day && addDays(e, -AGENDA_RULES.examWindowDays) <= day);
+  return (reviewWeekdays(cadence, picked, meetings) ?? []).includes(weekday);
+}
 const parse = (day: string) => Date.parse(`${day}T00:00:00Z`);
 const fmt = (t: number) => new Date(t).toISOString().slice(0, 10);
 
@@ -75,11 +89,11 @@ export function calendarDays(input: { courses: readonly CalendarCourse[]; exams:
     const day = fmt(t);
     const weekday = new Date(t).getUTCDay() as Weekday;
     for (const c of input.courses) {
-      const s = c.schedule;
-      if (!s) continue;
-      for (const m of s.meetings) if (m.day === weekday) add(day, { kind: "class", courseId: c.id, course: c.name, start: clockTime(m.start), end: clockTime(m.end) });
-      if (reviewDays(s).includes(weekday)) add(day, { kind: "review", courseId: c.id, course: c.name });
-      if ((s.deepDays ?? []).includes(weekday)) add(day, { kind: "dive", courseId: c.id, course: c.name });
+      const meetings = c.schedule?.meetings ?? [];
+      const examDays = input.exams.filter((e) => e.courseId === c.id).map((e) => e.date);
+      for (const m of meetings) if (m.day === weekday) add(day, { kind: "class", courseId: c.id, course: c.name, start: clockTime(m.start), end: clockTime(m.end) });
+      if (c.review && onDay(c.review.quick.cadence, c.schedule?.quickDays ?? null, meetings, day, weekday, examDays)) add(day, { kind: "review", courseId: c.id, course: c.name });
+      if (c.review && onDay(c.review.deep.cadence, c.schedule?.deepDays ?? null, meetings, day, weekday, examDays)) add(day, { kind: "dive", courseId: c.id, course: c.name });
     }
   }
   return [...days.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, items]) => ({ day, items }));

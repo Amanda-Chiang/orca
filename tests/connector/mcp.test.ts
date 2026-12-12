@@ -890,6 +890,7 @@ test("review settings: set_preferences reviewDefaults and set_course review take
     { ...config, quick: { duration: "7 min", cadence: "Daily" } },
     { ...config, quick: { duration: "10 min", cadence: "Hourly" } },
     { ...config, extra: config.quick },
+    { ...config, exam: { duration: "1 hour", cadence: "Never" } },
     "Daily",
   ]) {
     assert.equal(isError(await handleRpc(call("set_preferences", { reviewDefaults: bad }), tools, "s")), true, JSON.stringify(bad));

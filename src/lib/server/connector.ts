@@ -7,11 +7,9 @@ import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode
 import { addMaterial } from "@/lib/server/connector/add-material";
 import { addQuestions } from "@/lib/server/connector/add-questions";
 import { setCourse } from "@/lib/server/connector/set-course";
-import { reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
+import { readReview, reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
 import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
 import { calendar } from "@/lib/server/connector/calendar";
-import { ReviewConfigSchema } from "@/lib/supabase/app-rows";
-import type { ReviewConfig } from "@/lib/data";
 import { checkNotes } from "@/lib/pipeline/notes";
 import { LIMITS } from "@/lib/limits";
 import { cramFields } from "@/lib/server/connector/cram-plan";
@@ -252,13 +250,10 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       return { ...rest, scopeSummary: scope ? scopeSummary(scope, e.topicIds, lines, e.date) : null };
     };
 
-    const parsedReview = course.review_config === null ? null : ReviewConfigSchema.safeParse(course.review_config);
-    const ownReview = parsedReview?.success ? (parsedReview.data as ReviewConfig) : null;
-
     return {
       course: { id: course.id, name: course.name },
       notes: { account: readNotes(profile.data?.orca_notes ?? null, LIMITS.notesChars), course: readNotes(course.orca_notes, LIMITS.notesChars) },
-      review: ownReview ? { config: ownReview, inherited: false } : { config: reviewDefaultsOf(profile.data?.default_review_config ?? null), inherited: true },
+      review: readReview(course.review_config, profile.data?.default_review_config ?? null),
       today,
       exams: options.detail === "summary" || options.detail === "weak" ? examLines.map(summarised) : examLines,
       topics: topicLines,
@@ -294,7 +289,9 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     const weekOut = new Date(at.getTime() + AGENDA_RULES.examWindowDays * 86_400_000).toISOString().slice(0, 10);
     return (exams.data ?? []).some((e) => examMode({ date: e.date, cramming: e.cramming && e.date >= today }, today, weekOut) !== "normal");
   };
-  const CRAM_WRITES = "Orca writes no questions during a cram (an exam being crammed for, or within the week): write them with add_questions, anchored to material_for's pieces.";
+/** Why Orca writes no questions for an objective no material in Orca teaches (connector v0.7): Claude writes them. */
+const NO_SOURCE = "No material in Orca teaches these (needsQuestions), so Orca can't write questions for them: write about 2 each with add_questions (no anchor needed), then ask them.";
+const CRAM_WRITES = "Orca writes no questions during a cram (an exam being crammed for, or within the week): write them with add_questions, anchored to material_for's pieces.";
 
   /** The agenda's weights for the course's live objectives: the course weights, times the exam's scope inside its window (src/lib/course/weights.ts). */
   const effectiveWeights = async (courseId: string, exams: readonly ExamLine[], today: string): Promise<Map<string, number>> => {
@@ -478,22 +475,30 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       }
       if (questions.length) return { questions };
 
-      const targets = candidates.filter((id) => !(byObjective.get(id)?.length)).slice(0, count);
-      if (!targets.length) return { questions: [], reason: "Nothing left to ask here." };
+      const missing = candidates.filter((id) => !(byObjective.get(id)?.length)).slice(0, count);
+      if (!missing.length) return { questions: [], reason: "Nothing left to ask here." };
+      // Orca writes only from material it may read: an objective no live, non-held-back material teaches
+      // (a weak spot added from the chat, say) is Claude's to write for, never a top-up that writes nothing.
+      const heldBack = new Set((state.materials ?? []).filter((m) => m.heldBack).map((m) => m.id));
+      const writable = (id: string) => (byId.get(id)?.materialIds ?? []).some((m) => !heldBack.has(m));
+      const needsQuestions = missing.filter((id) => !writable(id));
+      const targets = missing.filter(writable);
+      if (!targets.length) return { questions: [], needsQuestions, reason: NO_SOURCE };
+      const also = needsQuestions.length ? { needsQuestions } : {};
       const inFlight = state.writing.find((w) => w.objectiveIds.some((id) => targets.includes(id)));
       const untilReset = Math.max(60, Math.ceil((Date.parse(state.budget.resetsAt) - now().getTime()) / 1000));
       if (inFlight) {
         const waiting = inFlight.state === "waiting";
-        return { questions: [], pending: { runId: inFlight.runId, objectiveIds: inFlight.objectiveIds, state: waiting ? "waiting" : "queued", retryAfterSeconds: waiting ? untilReset : 90, reason: waiting ? `Orca is writing questions for these, but its daily model limit is spent; they're written when it resets. ${state.budget.reason ?? ""}`.trim() : "Orca is writing questions for these now." } };
+        return { questions: [], ...also, pending: { runId: inFlight.runId, objectiveIds: inFlight.objectiveIds, state: waiting ? "waiting" : "queued", retryAfterSeconds: waiting ? untilReset : 90, reason: waiting ? `Orca is writing questions for these, but its daily model limit is spent; they're written when it resets. ${state.budget.reason ?? ""}`.trim() : "Orca is writing questions for these now." } };
       }
-      if (!write) return { questions: [], reason: "No questions written for these yet (write is false)." };
-      if (state.mode !== "normal") return { questions: [], reason: `No questions written for these yet. ${CRAM_WRITES}` };
-      if (!state.budget.ok) return { questions: [], pending: { runId: null, objectiveIds: targets, state: "waiting", retryAfterSeconds: untilReset, reason: `Orca's daily model limit is spent, so it can't write questions until it resets. ${state.budget.reason ?? ""}`.trim() } };
-      if (!(await rateLimit(db, ownerId, "topUp")).ok) return { questions: [], reason: "Orca has written questions as often as it allows this hour; ask again later." };
+      if (!write) return { questions: [], ...also, reason: "No questions written for these yet (write is false)." };
+      if (state.mode !== "normal") return { questions: [], ...also, reason: `No questions written for these yet. ${CRAM_WRITES}` };
+      if (!state.budget.ok) return { questions: [], ...also, pending: { runId: null, objectiveIds: targets, state: "waiting", retryAfterSeconds: untilReset, reason: `Orca's daily model limit is spent, so it can't write questions until it resets. ${state.budget.reason ?? ""}`.trim() } };
+      if (!(await rateLimit(db, ownerId, "topUp")).ok) return { questions: [], ...also, reason: "Orca has written questions as often as it allows this hour; ask again later." };
       const started = await startFlagTopUpJob(db, ownerId, { courseId, objectiveIds: targets });
-      if (started.state === "no-model") return { questions: [], reason: "Orca has no AI connected, so it can't write questions." };
-      if (started.state === "no-session") return { questions: [], reason: "Orca couldn't start writing questions." };
-      return { questions: [], pending: { runId: started.runId ?? null, objectiveIds: targets, state: started.state, retryAfterSeconds: started.state === "busy" ? 180 : 90, reason: started.state === "busy" ? "Orca is busy with another job for this student; the questions are written after it." : "Orca is writing questions for these now." } };
+      if (started.state === "no-model") return { questions: [], ...also, reason: "Orca has no AI connected, so it can't write questions." };
+      if (started.state === "no-session") return { questions: [], ...also, reason: "Orca couldn't start writing questions." };
+      return { questions: [], ...also, pending: { runId: started.runId ?? null, objectiveIds: targets, state: started.state, retryAfterSeconds: started.state === "busy" ? 180 : 90, reason: started.state === "busy" ? "Orca is busy with another job for this student; the questions are written after it." : "Orca is writing questions for these now." } };
     },
 
     async removeExam(courseId, examId) {
@@ -586,11 +591,13 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
 
     async flagCheck(courseId, objectiveIds, said, strength): Promise<FlagCheckResult | { error: string }> {
       if (!(await owns(courseId))) return { error: "No such course." };
-      const [objectives, topics] = await Promise.all([
-        db.from("objectives").select("id, topic_id, review, merged_into").eq("owner_id", ownerId).eq("course_id", courseId),
+      const [objectives, topics, materials] = await Promise.all([
+        db.from("objectives").select("id, topic_id, review, merged_into, material_id, signals").eq("owner_id", ownerId).eq("course_id", courseId),
         db.from("topics").select("id, review, merged_into").eq("owner_id", ownerId).eq("course_id", courseId),
+        // What Orca may write from: the course's live materials, not held back.
+        db.from("materials").select("id").eq("owner_id", ownerId).eq("course_id", courseId).neq("status", "removed").eq("held_back", false),
       ]);
-      if (objectives.error || topics.error) throw new Error(`Couldn't read the course: ${(objectives.error ?? topics.error)!.message}`);
+      if (objectives.error || topics.error || materials.error) throw new Error(`Couldn't read the course: ${(objectives.error ?? topics.error ?? materials.error)!.message}`);
       const objectiveById = new Map(objectives.data.map((o) => [o.id, o]));
       const topicById = new Map(topics.data.map((t) => [t.id, t]));
       const survivor = <T extends { merged_into: string | null }>(byId: Map<string, T>, id: string): T | undefined => {
@@ -633,8 +640,18 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       }
       const withoutQuestions = ids.filter((id) => !asked.has(id));
       if (!withoutQuestions.length) return { flagged, unknown, withoutQuestions };
-      if (await inCram(courseId)) return { flagged, unknown, withoutQuestions, note: CRAM_WRITES };
-      const started = await topUpAfterFlag(db, ownerId, courseId, withoutQuestions);
+      // A top-up writes only from material it may read; the rest (a weak spot added from the chat, say) are Claude's to write.
+      const readable = new Set(materials.data.map((m) => m.id));
+      const writable = (id: string) => {
+        const o = objectiveById.get(id)!;
+        return objectiveMaterialIds({ materialId: o.material_id, signals: (o.signals as unknown as ObjectiveSignal[] | null) ?? [] }).some((m) => readable.has(m));
+      };
+      const toWrite = withoutQuestions.filter(writable);
+      const needsQuestions = withoutQuestions.filter((id) => !writable(id));
+      if (!toWrite.length) return { flagged, unknown, withoutQuestions, note: NO_SOURCE.replace("(needsQuestions)", "(withoutQuestions)") };
+      const yours = needsQuestions.length ? ` ${NO_SOURCE.replace("these (needsQuestions)", `${needsQuestions.join(", ")}`)}` : "";
+      if (await inCram(courseId)) return { flagged, unknown, withoutQuestions, note: CRAM_WRITES + yours };
+      const started = await topUpAfterFlag(db, ownerId, courseId, toWrite);
       // The job itself holds on a spent daily budget (it goes `waiting`), which the hand-off can't
       // see; say so here rather than promising questions in a few minutes (owner, 2026-11-07).
       const held = started === "started" || started === "queued" || started === "busy" ? await checkBudget(db, ownerId, 0) : null;
@@ -646,7 +663,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
             : started === "no-model"
               ? "Orca has no AI connected, so it can't write questions for these yet."
               : "Orca will write questions for these with its next batch.";
-      return { flagged, unknown, withoutQuestions, note };
+      return { flagged, unknown, withoutQuestions, note: note + yours };
     },
 
     async setExam(courseId, exam): Promise<ExamLine | { error: string }> {

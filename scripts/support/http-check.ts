@@ -102,7 +102,7 @@ export async function deleteUsers(): Promise<void> {
 /** A course the student owns, made through REST under their own session, as the app does. */
 export async function createCourse(student: Student, name = "Test course"): Promise<string> {
   const id = randomUUID();
-  const r = await db("/rest/v1/courses", { method: "POST", token: student.token, body: { id, slug: `c-${id.slice(0, 8)}`, name, short: name.slice(0, 4), variant: "ald", pos_x: 0, pos_y: 0, review_config: {} } });
+  const r = await db("/rest/v1/courses", { method: "POST", token: student.token, body: { id, slug: `c-${id.slice(0, 8)}`, name, short: name.slice(0, 4), variant: "ald", pos_x: 0, pos_y: 0, review_config: null } });
   if (r.status !== 201) throw new Error(`Setup: couldn't create a course: ${r.status} ${JSON.stringify(r.body)}`);
   return id;
 }

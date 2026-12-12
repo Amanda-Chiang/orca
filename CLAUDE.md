@@ -172,12 +172,12 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   adds a weak spot the course has no objective for, on the AI's own (no confirm), under an existing topic or a new one
   made with it (`planWeakSpots` in `src/lib/course/weak-spots.ts`: matched by name, a live match is flagged instead, a
   rejected one refused), stored proposed, inferred and `added_by = 'connector'` (topics and objectives, migration
-  `20261211090000`), then flagged (struggled by default); at most 20 a course a day (`LIMITS.weakSpotsPerDay`). Review
+  `20261211090000`), then flagged (struggled by default); at most 20 a course a day (`LIMITS.weakSpotsPerDay`). No material teaches them, so Claude writes their questions (`add_questions`, unanchored): Orca starts no top-up for an objective no readable material teaches (`flag_check` says so, `next_questions` answers `needsQuestions`). Review
   lists them under "From your AI chats" (`pendingReview().fromChat`, `data-part="from-chat"`, rows `chat-spot`) with Keep
   (`keepChatSpot`) and Delete (`deleteChatSpot`, the rejection); the Objectives page labels them "From your AI chat".
   `set_preferences.reviewDefaults` and `set_course.review` (null inherits) set review settings; `course_state` returns
   `review { config, inherited }` and, with no course, `preferences.reviewDefaults`. `calendar` reads every course's
-  exams, due dates, class meetings and review and dive days for a range (default today + 30 days, at most 92;
+  exams, due dates, class meetings and review and dive days (following each course's cadence, as the agenda does) for a range (default today + 30 days, at most 92;
   `src/lib/calendar/days.ts`, `src/lib/server/connector/calendar.ts`). Assumptions in `docs/TO-DISCUSS.md`.
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,

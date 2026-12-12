@@ -98,8 +98,8 @@ test("a merged-away topic id stands for its survivor; an unknown topic or none a
     course(),
     [
       { objective: "Find the final voltage", topicId: "t-old" },
-      { objective: "Find the final voltage", topicId: "nope" },
-      { objective: "Find the final voltage" },
+      { objective: "Find the initial current", topicId: "nope" },
+      { objective: "Find the initial current" },
     ],
     ids(),
   );
@@ -133,4 +133,37 @@ test("keeping a chat's weak spot confirms it and the topic it made; deleting the
   const both = deleteChatSpot(one, "o-2");
   assert.equal(both.topics[0].review, "archived", "the topic goes with its last weak spot");
   assert.equal(pendingReview(both.topics, both.objectives).count, 0);
+});
+
+test("objectives are matched across the course: merged across topics, or deleted under another topic", () => {
+  const s = course();
+  s.topics.push(topic("t-amp", "Op-amps"));
+  s.objectives["o-gain"] = objective("o-gain", "t-amp", "Find an inverting amplifier's gain");
+  // Merged from RC Circuits into Op-amps: its survivor lives in another topic.
+  s.objectives["o-dup"] = objective("o-dup", "t-rc", "Find the gain of an inverting amp", { review: "archived", mergedInto: "o-gain" });
+  const { after, outcomes } = planWeakSpots(
+    s,
+    [
+      { objective: "Find the gain of an inverting amp", topicId: "t-rc" },
+      { objective: "Draw a Bode plot", topicId: "t-amp" },
+      { objective: "Find the time constant of an RC circuit", newTopic: { name: "Transients", summary: "x" } },
+    ],
+    ids(),
+  );
+  assert.deepEqual(outcomes[0], { status: "existing", objectiveId: "o-gain", topicId: "t-amp" }, "a merge across topics is followed, not a crash");
+  assert.equal(outcomes[1].status, "refused", "deleted under RC Circuits stays deleted when filed under Op-amps");
+  assert.deepEqual(outcomes[2], { status: "existing", objectiveId: "o-tau", topicId: "t-rc" }, "an existing objective is flagged where it is");
+  assert.equal(after.topics.length, s.topics.length, "and no topic is made for it");
+});
+
+test("a chat topic left with no weak spot waiting is listed under New topics, not hidden", async () => {
+  const { rejectObjective } = await import("../../src/lib/course/ops.ts");
+  const { pendingReview } = await import("../../src/lib/course/review.ts");
+  const order = ["t-new", "o-1"];
+  const { after } = planWeakSpots({ topics: [], objectives: {} }, [{ objective: "Read a timing diagram", newTopic: { name: "Timing", summary: "Setup and hold." } }], () => order.shift()!);
+  // Rejected from the Objectives page (rejectObjective, not Review's Delete): the topic stays proposed and empty.
+  const s = rejectObjective({ ...after, bank: {} }, "o-1");
+  const pending = pendingReview(s.topics, s.objectives);
+  assert.equal(pending.fromChat.length, 0);
+  assert.deepEqual(pending.topics.map((t) => t.id), ["t-new"], "so the student can reject or keep it");
 });

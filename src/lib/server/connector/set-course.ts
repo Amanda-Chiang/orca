@@ -6,10 +6,10 @@
  * `review` sets the course's own review settings (`courses.review_config`); null inherits the account's.
  */
 import type { CourseLine, SetCourseInput } from "@/lib/connector/mcp";
-import { NO_SCHEDULE, type CourseSchedule, type ReviewConfig } from "@/lib/data";
+import { NO_SCHEDULE, type CourseSchedule } from "@/lib/data";
 import { cleanCourseName, createCourse } from "@/lib/server/courses";
 import { logEvent } from "@/lib/server/log";
-import { reviewDefaultsOf } from "@/lib/server/connector/preferences";
+import { effectiveReview } from "@/lib/server/connector/preferences";
 import { screenNotes } from "@/lib/server/notes";
 import { CourseScheduleSchema, ReviewConfigSchema } from "@/lib/supabase/app-rows";
 import type { Json } from "@/lib/supabase/database.types";
@@ -23,15 +23,12 @@ function nextSchedule(stored: CourseSchedule | null, change: Partial<CourseSched
   return { schedule: parsed.data as CourseSchedule };
 }
 
-/** The review settings a course runs on: its own when set, else the account's. */
-async function effectiveReview(db: OrcaSupabase, ownerId: string, own: Json | null): Promise<CourseLine["review"]> {
-  if (own !== null) {
-    const parsed = ReviewConfigSchema.safeParse(own);
-    if (parsed.success) return { config: parsed.data as ReviewConfig, inherited: false };
-  }
+/** The review settings a course runs on, with the account's default read when it inherits. */
+async function reviewOf(db: OrcaSupabase, ownerId: string, own: Json | null): Promise<CourseLine["review"]> {
+  if (own !== null) return effectiveReview(own, null);
   const { data, error } = await db.from("profiles").select("default_review_config").eq("owner_id", ownerId).maybeSingle();
   if (error) throw new Error(`Couldn't read the account: ${error.message}`);
-  return { config: reviewDefaultsOf(data?.default_review_config ?? null), inherited: true };
+  return effectiveReview(null, data?.default_review_config ?? null);
 }
 
 export async function setCourse(db: OrcaSupabase, ownerId: string, input: SetCourseInput): Promise<CourseLine | { error: string }> {
@@ -53,7 +50,7 @@ export async function setCourse(db: OrcaSupabase, ownerId: string, input: SetCou
     if ("error" in next) return next;
     const created = await createCourse(db, ownerId, name, { schedule: next.schedule, notes: notes?.ok ? notes.text : null, review: input.review ?? null });
     logEvent("info", "course.create", { source: "connector", provider: "connector", userId: ownerId, courseId: created.id, data: { via: "connector" } });
-    const review = await effectiveReview(db, ownerId, input.review ? (input.review as unknown as Json) : null);
+    const review = await reviewOf(db, ownerId, input.review ? (input.review as unknown as Json) : null);
     return { ...created, created: true, schedule: next.schedule, notes: notes?.ok ? notes.text : null, review };
   }
 
@@ -72,5 +69,5 @@ export async function setCourse(db: OrcaSupabase, ownerId: string, input: SetCou
   const updated = await db.from("courses").update(change).eq("owner_id", ownerId).eq("id", course.id).is("deleted_at", null).select("id, review_config");
   if (updated.error) throw new Error(`Couldn't save the course: ${updated.error.message}`);
   if (updated.data.length === 0) return { error: "No such course." };
-  return { id: course.id, name: name ?? course.name, slug: course.slug, created: false, schedule: next.schedule, notes: notes?.ok ? notes.text : course.orca_notes, review: await effectiveReview(db, ownerId, updated.data[0].review_config) };
+  return { id: course.id, name: name ?? course.name, slug: course.slug, created: false, schedule: next.schedule, notes: notes?.ok ? notes.text : course.orca_notes, review: await reviewOf(db, ownerId, updated.data[0].review_config) };
 }
