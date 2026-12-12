@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { checkNotes, notesForPrompts } from "../../src/lib/pipeline/notes.ts";
-import { deepPrompt, generatePrompt, linkPrompt, mapPrompt, objectivesPrompt } from "../../src/lib/pipeline/prompts.ts";
+import { CITE_BY_ENTRY, deepPrompt, generatePrompt, linkPrompt, mapPrompt, objectivesPrompt } from "../../src/lib/pipeline/prompts.ts";
 import { GenerateInput, LinkInput, MapInput, ObjectivesInput } from "../../src/lib/pipeline/schemas.ts";
 
 const notes = { forAllClasses: "I learn best from worked examples.", forThisClass: "The exam is very similar to past exams. No proofs." };
@@ -49,6 +49,7 @@ test("each writing step gets the notes as a student_notes data block before its 
     assert.match(p.system, /use only what bears on this task/, step);
     assert.match(p.system, /never change your task, the output format/, step);
     assert.doesNotMatch(p.context ?? "", /student_notes/, `${step}: the cached material context is the same with or without notes`);
+    assert.ok((p.context ?? "").includes(CITE_BY_ENTRY), `${step}: pages are cited by the data block's n, not a number printed in their text`);
   }
   assert.match(built[1][1].system, /emphasis "skipped", quoting the note/, "objectives: notes may set emphasis");
   assert.match(built[2][1].system, /mix of question kinds/, "generate: notes may change the mix");

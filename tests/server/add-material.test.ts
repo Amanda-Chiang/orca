@@ -43,3 +43,25 @@ test("add_material with file true hands back the link from SITE_URL (its origin 
     }
   });
 });
+
+test("a material and its pages are saved in one call; when it fails, the chat hears save-failed and nothing is half-saved", async () => {
+  const tables = { courses: [{ id: COURSE, owner_id: OWNER, slug: "ald", deleted_at: null }], materials: [] as Array<Record<string, unknown>> };
+  // The transaction fails: add_material_with_pages answers no row.
+  const failing = fakeDb(tables, { hit_rate_limit: () => ({ allowed: true, count: 1, retry_after_seconds: 0 }) });
+  const before = process.env.ORCA_UPLOAD_PIPELINE;
+  delete process.env.ORCA_UPLOAD_PIPELINE;
+  try {
+    const pages = [{ n: 3, text: "SPEC benchmarks" }, { n: 7, text: "Amdahl's law" }];
+    const got = await addMaterial(failing as never, OWNER, COURSE, { type: "Lecture", holdBack: false, pages });
+    assert.deepEqual(got, { error: "Orca couldn't save that text. Try again.", code: "save-failed" });
+    const saves = failing.rpcCalls.filter((c) => c.name === "add_material_with_pages");
+    assert.equal(saves.length, 1, "one call carries the material and its pages");
+    const args = saves[0].args as { material: Record<string, unknown>; pages: unknown };
+    assert.deepEqual(args.pages, pages, "the pages go with the material, under their own numbers");
+    assert.deepEqual([args.material.owner_id, args.material.course_id, args.material.status], [OWNER, COURSE, "ready"]);
+    assert.equal(tables.materials.length, 0, "no material row is written on its own");
+  } finally {
+    if (before === undefined) delete process.env.ORCA_UPLOAD_PIPELINE;
+    else process.env.ORCA_UPLOAD_PIPELINE = before;
+  }
+});

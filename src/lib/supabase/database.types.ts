@@ -912,7 +912,36 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "admin_activity_summary":
+            "add_material_with_pages":
+{ Args: { "material": Json,"pages": Json }; Returns: {
+              "assigned": string | null,
+"content_hash": string | null,
+"course_id": string,
+"created_at": string,
+"due": string | null,
+"error": string | null,
+"filename": string,
+"handwritten": boolean,
+"held_back": boolean,
+"hidden_text": Json | null,
+"id": string,
+"mime": string | null,
+"owner_id": string,
+"reading_since": string | null,
+"reflect": boolean,
+"reflection": Json | null,
+"size_bytes": number | null,
+"status": string,
+"storage_path": string | null,
+"type": string
+            }
+                          SetofOptions: {
+        from: "*"
+        to: "materials"
+        isOneToOne: true
+        isSetofReturn: false
+      } },
+"admin_activity_summary":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
 "admin_app_feedback":

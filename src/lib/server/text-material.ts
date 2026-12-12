@@ -45,9 +45,9 @@ export type TextMaterialOutcome =
   | { status: 200; body: { duplicate: { id: string; filename: string }; generation: Generation } }
   | { status: 429; body: { error: string; retryAfterSeconds: number }; verdict: Extract<RateVerdict, { ok: false }> }
   /** `reason`: the refusal's code for the log line (no-course, chat-pages, pages-order, too-large, ...). */
-  | { status: 400 | 404 | 413 | 422 | 500; body: { error: string }; reason: TextMaterialRefusal };
+  | { status: 400 | 404 | 413 | 422 | 500; body: { error: string }; reason: TextMaterialRefusal; /** A database failure behind a 500, for the log line's error fields. */ cause?: unknown };
 
-export type TextMaterialRefusal = "no-course" | "not-chat-link" | "unreadable" | "too-large" | "chat-pages" | "pages-order" | "page-too-long" | "pages-empty" | "error";
+export type TextMaterialRefusal = "no-course" | "not-chat-link" | "unreadable" | "too-large" | "chat-pages" | "pages-order" | "page-too-long" | "pages-empty" | "save-failed" | "error";
 
 export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: TextMaterialInput): Promise<TextMaterialOutcome> {
   if (!(await ownsCourse(db, ownerId, input.courseId))) return { status: 404, body: { error: "No such course." }, reason: "no-course" };
@@ -105,14 +105,13 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
     return { status: 200, body: { duplicate: same, generation } };
   }
   const id = crypto.randomUUID();
-  const { data, error } = await db
-    .from("materials")
-    .insert({ id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack })
-    .select()
-    .single();
-  if (error) return { status: 500, body: { error: "Orca couldn't save that text." }, reason: "error" };
-  const saved = await db.from("material_pages").insert(pages.map((p) => ({ owner_id: ownerId, material_id: id, ...p })));
-  if (saved.error) return { status: 500, body: { error: "Orca saved that text but couldn't read it." }, reason: "error" };
+  // The material and its pages in one transaction (2026-12-13): a failed page insert used to leave a "ready"
+  // material with no pages, whose hash then answered every retry "duplicate".
+  const { data, error } = await db.rpc("add_material_with_pages", {
+    material: { id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack },
+    pages,
+  });
+  if (error || !data) return { status: 500, body: { error: "Orca couldn't save that text. Try again." }, reason: "save-failed", cause: error ?? new Error("add_material_with_pages returned no row") };
   const generation = await startUploadJob(db, ownerId, id, admissionId);
   attached = true;
   return { status: 201, body: { material: materialFromRow(data), pages, generation } };
