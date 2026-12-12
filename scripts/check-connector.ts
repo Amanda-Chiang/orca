@@ -486,6 +486,7 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
   const [objectiveId] = objectiveIds;
   const [question] = await rows<{ id: string }>(`questions?course_id=eq.${courseId}&select=id&limit=1`);
   const before = (await rows(`evidence_events?course_id=eq.${courseId}&select=id`)).length;
+  const [reviewBefore] = await rows<{ review: string }>(`objectives?id=eq.${objectiveId}&select=review`);
   const attempts: Array<[string, Record<string, unknown>]> = [
     ["course_state", { courseId }],
     ["next_questions", { courseId }],
@@ -521,6 +522,8 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
   check("B's course list doesn't include A's course", !JSON.stringify(listed.value).includes(courseId), listed.value);
   check("no evidence was added to A's course", (await rows(`evidence_events?course_id=eq.${courseId}&select=id`)).length === before, "");
   check("no topic of A's was renamed, and B has no timer on A's course", (await rows(`topics?course_id=eq.${courseId}&name=eq.Renamed%20by%20B&select=id`)).length === 0 && (await rows(`study_timers?course_id=eq.${courseId}&owner_id=eq.${B.id}&select=id`)).length === 0, "");
+  const [reviewAfter] = await rows<{ review: string }>(`objectives?id=eq.${objectiveId}&select=review`);
+  check("B's edit_objectives reject left A's objective as it was", reviewAfter?.review === reviewBefore?.review && reviewAfter?.review !== "archived", { reviewBefore, reviewAfter });
   check("no topic or objective was added to A's course", (await rows(`topics?course_id=eq.${courseId}&name=eq.Planted&select=id`)).length === 0 && (await rows(`objectives?course_id=eq.${courseId}&name=eq.Planted%20by%20B&select=id`)).length === 0, "");
   check("no exam, material or sitting was added to A's course", (await rows(`exams?course_id=eq.${courseId}&select=id`)).length === 0 && (await rows(`materials?course_id=eq.${courseId}&filename=ilike.*Planted*&select=id`)).length === 0 && (await rows(`study_sessions?course_id=eq.${courseId}&minutes=eq.5&select=id`)).length === 0, "");
 }

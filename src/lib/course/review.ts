@@ -40,13 +40,13 @@ export interface ReviewList {
 
 export function reviewList(topics: readonly Topic[], objectives: Readonly<Record<string, Objective>>, limit = 20): ReviewList {
   const p = pendingReview(topics, objectives);
-  const topicName = (id: string) => topics.find((t) => t.id === id)?.name ?? id;
+  const topicName = (id: string) => topics.find((t) => t.id === id)?.name ?? "a topic no longer in the course";
   return {
     count: p.count,
     topics: p.topics.slice(0, limit).map((t) => ({ id: t.id, name: t.name, objectives: Object.values(objectives).filter((o) => o.topicId === t.id && o.review !== "archived").map((o) => ({ id: o.id, name: o.name })) })),
     duplicates: [
       ...p.uncertainTopics.map((t) => ({ kind: "topic" as const, id: t.id, name: t.name, candidateId: t.uncertain!.candidateId, candidate: topicName(t.uncertain!.candidateId), reasoning: t.uncertain!.reasoning })),
-      ...p.uncertainObjectives.map((o) => ({ kind: "objective" as const, id: o.id, name: o.name, candidateId: o.uncertain!.candidateId, candidate: objectives[o.uncertain!.candidateId]?.name ?? o.uncertain!.candidateId, reasoning: o.uncertain!.reasoning })),
+      ...p.uncertainObjectives.map((o) => ({ kind: "objective" as const, id: o.id, name: o.name, candidateId: o.uncertain!.candidateId, candidate: objectives[o.uncertain!.candidateId]?.name ?? "an objective no longer in the course", reasoning: o.uncertain!.reasoning })),
     ].slice(0, limit),
     fromChat: p.fromChat.slice(0, limit).map((o) => ({ objectiveId: o.id, name: o.name, topicId: o.topicId, topic: topicName(o.topicId) })),
   };

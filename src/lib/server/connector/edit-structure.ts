@@ -8,12 +8,11 @@ import { pendingReview } from "@/lib/course/review";
 import { applyTopicEdits, type TopicEdit } from "@/lib/course/topic-edits";
 import { supabaseJobStore } from "@/lib/server/job-store";
 import { logEvent } from "@/lib/server/log";
-import { structureRows } from "@/lib/supabase/app-rows";
+import { isEmpty, structureRows } from "@/lib/supabase/app-rows";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
-export async function editStructure(db: OrcaSupabase, ownerId: string, courseId: string, edits: TopicEdit[]): Promise<EditResult | { error: string }> {
+export async function editStructure(db: OrcaSupabase, ownerId: string, courseId: string, kind: "topics" | "objectives", edits: TopicEdit[]): Promise<EditResult | { error: string }> {
   const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
-  const kind = edits.some((e) => "objectiveId" in e) ? "objectives" : "topics";
   const actions = edits.map((e) => e.action).join(",");
   const store = supabaseJobStore(db, ownerId);
   const loaded = await store.course(courseId);
@@ -24,10 +23,12 @@ export async function editStructure(db: OrcaSupabase, ownerId: string, courseId:
   const before = loaded.structure;
   const out = applyTopicEdits(before, edits);
   if ("refused" in out) {
-    logEvent("warn", "connector.edit-structure", { ...logged, reason: "refused", data: { kind, actions, index: out.refused.index } });
+    logEvent("warn", "connector.edit-structure", { ...logged, reason: out.refused.code, data: { kind, actions, index: out.refused.index } });
     return { error: `Nothing was changed: change ${out.refused.index + 1} can't be made. ${out.refused.reason}` };
   }
-  await store.save(courseId, structureRows(before, { ...before, ...out.after }));
+  const rows = structureRows(before, { ...before, ...out.after });
+  // Confirming what's already confirmed changes no row: nothing to save.
+  if (!isEmpty(rows)) await store.save(courseId, rows);
   logEvent("info", "connector.edit-structure", { ...logged, data: { kind, actions } });
   return { done: out.done, toReview: pendingReview(out.after.topics, out.after.objectives).count };
 }

@@ -693,7 +693,7 @@ export interface ConnectorTools {
   /** Exams, due dates, class meetings and review and dive days from `from` to `to` (the student's days). */
   calendar(range: { from?: string; to?: string }): Promise<CalendarResult | { error: string }>;
   /** Review topics and objectives (confirm, reject, restore, merge) or rename a topic, as the app does; all or nothing. A new name arrives cleaned and screened. */
-  editStructure(courseId: string, edits: TopicEdit[]): Promise<EditResult | { error: string }>;
+  editStructure(courseId: string, kind: "topics" | "objectives", edits: TopicEdit[]): Promise<EditResult | { error: string }>;
   /** Start (a course, optionally an exam), stop, discard, or read the study timer. */
   studyTimer(action: "start" | "stop" | "discard" | "status", target: { courseId?: string; examId?: string }): Promise<TimerResult | { error: string }>;
 }
@@ -1133,7 +1133,7 @@ export const TOOLS = [
             properties: {
               action: { type: "string", enum: ["confirm", "reject", "restore", "rename", "merge"] },
               topicId: { ...UUID, description: "The topic to change (an id from course_state)." },
-              name: { type: "string", description: "rename: the new name (1 to 50 characters)." },
+              name: { type: "string", minLength: 1, maxLength: 50, description: "rename: the new name (1 to 50 characters)." },
               intoTopicId: { ...UUID, description: "merge: the topic it merges into." },
             },
             required: ["action", "topicId"],
@@ -1181,7 +1181,7 @@ export const TOOLS = [
     description:
       "Orca's study timer, the same one as the app's (its minutes count on Your progress, once where they overlap a logged sitting). " +
       "start (courseId, optionally examId) when the student sits down to study and wants it timed; stop when they're done (under a minute " +
-      "isn't recorded; it stops counting by itself after 4 hours); discard drops it unrecorded; status reads it. One runs at a time, any course.",
+      "isn't recorded; it stops counting by itself after 4 hours); discard drops it unrecorded, only when the student asks; status reads it. One runs at a time, any course.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1948,7 +1948,7 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
             edits.push({ action, topicId: id, name: clean.text });
           } else return toolText({ error: `${at}.action is ${topics ? "confirm, reject, restore, rename or merge" : "confirm, reject, restore or merge"}.` }, true);
         }
-        const out = await tools.editStructure(args.courseId, edits);
+        const out = await tools.editStructure(args.courseId, topics ? "topics" : "objectives", edits);
         return toolText(out, "error" in out);
       }
       case "study_timer": {

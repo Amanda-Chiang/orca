@@ -183,7 +183,7 @@ function fakeTools() {
       weakSpots.push({ spots, strength });
       return { spots: spots.map((_, i) => ({ status: "created" as const, objectiveId: `f0000000-0000-4000-8000-00000000010${i}`, topicId: TOPIC, newTopic: false, flaggedAs: "learning" })), note: "Added." };
     },
-    async editStructure(courseId, edits) {
+    async editStructure(courseId, _kind, edits) {
       if (courseId !== COURSE) return { error: "No such course." };
       structureEdits.push(edits);
       return { done: edits.map((e) => e.action), toReview: 0 };

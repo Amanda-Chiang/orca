@@ -23,7 +23,7 @@ const timerOf = (r: { id: string; course_id: string; exam_id: string | null; sta
 export type TimerAction = "start" | "stop" | "discard";
 
 export type TimerOutcome =
-  | { ok: true; running: StudyTimer | null; recorded?: StudyTimer }
+  | { ok: true; running: StudyTimer | null; recorded?: StudyTimer; /** Stopped under a minute, or discarded: deleted unrecorded. */ dropped?: StudyTimer }
   | { ok: false; status: 400 | 409; reason: "already-running" | "no-course" | "bad-exam" | "no-exam"; error: string; running?: StudyTimer }
   | { ok: false; status: 429; reason: "rate-limited"; verdict: Extract<RateVerdict, { ok: false }> };
 
@@ -62,7 +62,7 @@ export async function timerAction(db: OrcaSupabase, ownerId: string, action: Tim
   if (action === "discard" || end.getTime() - Date.parse(running.startedAt) < 60_000) {
     const { error } = await db.from("study_timers").delete().eq("owner_id", ownerId).eq("id", running.id);
     if (error) throw new Error(`Couldn't drop the timer: ${error.message}`);
-    return { ok: true, running: null };
+    return { ok: true, running: null, dropped: running };
   }
   const { data, error } = await db.from("study_timers").update({ ended_at: end.toISOString() }).eq("owner_id", ownerId).eq("id", running.id).select(COLUMNS).single();
   if (error) throw new Error(`Couldn't stop the timer: ${error.message}`);
