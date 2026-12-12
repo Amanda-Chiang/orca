@@ -24,6 +24,7 @@ import type { TopicEdit } from "../course/topic-edits.ts";
 import type { ReviewList } from "../course/review.ts";
 import type { StudyTimer } from "../study-timer.ts";
 import type { WeakSpotInput, WeakSpotOutcome } from "../course/weak-spots.ts";
+import { pagedText } from "../material/paged-text.ts";
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
@@ -685,8 +686,8 @@ export interface ConnectorTools {
   setPreferences(change: Partial<Preferences>): Promise<Preferences | { error: string }>;
   /** Create a course or change its name, class times and review days, or Notes for Orca. */
   setCourse(input: SetCourseInput): Promise<CourseLine | { error: string }>;
-  /** Add pasted text as material, or hand back a link to upload a file. */
-  addMaterial(courseId: string, input: AddMaterialInput): Promise<AddMaterialResult | { error: string }>;
+  /** Add pasted text or pages as material, or hand back a link to upload a file. A refusal's `code` is logged, never shown. */
+  addMaterial(courseId: string, input: AddMaterialInput): Promise<AddMaterialResult | { error: string; code?: string }>;
   /** Record a piece of work or a signal on one objective. Free text (`problem`, `response`, `note`) arrives cleaned and screened. */
   logEvidence(courseId: string, objectiveId: string, entry: EvidenceEntry, sessionId: string): Promise<LoggedEvidence | { error: string }>;
   /** Record an exam-style problem the student attempted, for a problem type on an exam's map; returns the type's readiness after it. */
@@ -751,6 +752,9 @@ const QUOTE_CHARS = 500;
 const BUDGET_HOURS_MAX = 1000;
 const BUDGET_DAYS_OUT_MAX = BUDGET_DAYS_MAX;
 const MATERIALS_MAX = 200;
+
+/** Most a page's number may be (add_material's pages): any real document's numbering fits. */
+const PAGE_NUMBER_MAX = 100_000;
 
 export const TOOLS = [
   {
@@ -1307,7 +1311,7 @@ export const TOOLS = [
       "set; any length), or, with file true, a link the student opens to upload a file (a PDF or " +
       "slides). Material that has pages or slides of its own (a PDF or deck you read in the chat) goes as pages, " +
       "one entry per page with the number the student sees, so Orca's places and questions cite the same pages; " +
-      "text is for material without pages. A past or practice exam is held back by default: Orca maps it to objectives but never writes " +
+      "text is for material without pages (text with a heading per page is refused). A past or practice exam is held back by default: Orca maps it to objectives but never writes " +
       "questions from it or shows it, so it can be a practice test.",
     inputSchema: {
       type: "object",
@@ -1323,8 +1327,8 @@ export const TOOLS = [
           items: {
             type: "object",
             properties: {
-              n: { type: "integer", minimum: 1, description: "The page or slide number." },
-              text: { type: "string", description: "That page's text (empty for a page with no text)." },
+              n: { type: "integer", minimum: 1, maximum: PAGE_NUMBER_MAX, description: "The page or slide number." },
+              text: { type: "string", maxLength: LIMITS.pageChars, description: "That page's text (empty for a page with no text)." },
             },
             required: ["n", "text"],
             additionalProperties: false,
@@ -1464,6 +1468,14 @@ function toolText(value: unknown, isError = false) {
   return { content: [{ type: "text", text: JSON.stringify(value) }], isError };
 }
 
+/**
+ * A refusal with its cause as a short stable code (`pages-order`, `paged-text`): the route logs the code
+ * as the line's reason, so one cause can be counted across students. The AI sees only the error.
+ */
+function refused(code: string, error: string) {
+  return { ...toolText({ error }, true), code };
+}
+
 const isOneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === "string" && (list as readonly string[]).includes(v);
 const isConfidence = (v: unknown): v is 1 | 2 | 3 => v === 1 || v === 2 || v === 3;
 const isDayString = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
@@ -1483,6 +1495,39 @@ async function screenText(tools: ConnectorTools, raw: string, maxChars: number, 
   if (said.hits.length) await tools.screened(said.hits);
   if (!said.ok) return { ok: false, error: `Orca can't record that ${what} ("${said.quote}"); send it in plain words.` };
   return { ok: true, text: said.text };
+}
+
+/**
+ * add_material's `pages`, checked item by item: 1 to 150 entries of exactly { n, text }, n a whole number
+ * counting up (gaps allowed: the student's numbering), each text a string of at most a page's length, not
+ * all empty. Each refusal has its code (logged) and says what to send instead.
+ */
+export function materialPages(raw: unknown, type: MaterialType, alsoOther: boolean): { pages: MaterialPageInput[] } | { code: string; error: string } {
+  if (alsoOther) return { code: "pages-and-text", error: "Pass pages, text or file true: one of them." };
+  if (type === "AI chat") return { code: "chat-pages", error: "An AI chat has no pages: pass its transcript as text." };
+  if (!Array.isArray(raw) || raw.length < 1) return { code: "pages-shape", error: "pages is a list of { n, text }, one per page." };
+  if (raw.length > LIMITS.pagesPerFile) return { code: "pages-too-many", error: `pages is at most ${LIMITS.pagesPerFile} pages a call; send longer material in parts, each its own material with the pages' own numbers.` };
+  const pages: MaterialPageInput[] = [];
+  for (const [i, item] of raw.entries()) {
+    if (!isObject(item) || Object.keys(item).some((k) => k !== "n" && k !== "text") || typeof item.text !== "string") return { code: "pages-shape", error: `pages[${i}] is { n, text }: the page's number and its text, nothing else.` };
+    if (typeof item.n !== "number" || !Number.isInteger(item.n) || item.n < 1 || item.n > PAGE_NUMBER_MAX) return { code: "pages-number", error: `pages[${i}].n is the page's number as the student sees it, a whole number from 1.` };
+    if (pages.length && item.n <= pages[pages.length - 1].n) return { code: "pages-order", error: `pages[${i}].n is ${item.n}: pages go in order, each number once.` };
+    if (item.text.length > LIMITS.pageChars) return { code: "page-too-long", error: `pages[${i}].text is over ${LIMITS.pageChars.toLocaleString("en-US")} characters, longer than any page: send one entry per page.` };
+    pages.push({ n: item.n, text: item.text });
+  }
+  if (pages.every((p) => p.text.trim().length === 0)) return { code: "pages-empty", error: "Every page is empty: there's nothing for Orca to read." };
+  return { pages };
+}
+
+/** What the AI is told when it sent a document with pages as one text: resend it as pages, without the headings. */
+export function pagedTextError(numbers: readonly number[]): string {
+  const shown = numbers.length > 8 ? `${numbers.slice(0, 8).join(", ")}, …` : numbers.join(", ");
+  return (
+    `Nothing was added: this text has page or slide headings (${shown}), so it is a document with pages, and as one text Orca ` +
+    "would number it by length and refuse every place that cites its pages. Send it again as pages: [{ n, text }], one entry per " +
+    `page, numbered as the student sees them, with the headings left out of each page's text (at most ${LIMITS.pagesPerFile} pages a call; ` +
+    "longer material goes in parts). Use text only for material without pages, and tell the student in one line that you're resending it page by page."
+  );
 }
 
 /** An exam scope as set_exam takes it: ids, weights, evidence (quotes screened), format, sources and the budget checked field by field; objectives and sources may be left out together (the exam's are kept). */
@@ -1662,7 +1707,7 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
 /** What the route logs about a message (2026-11-30): a client opening a session, a tool failing. */
 export type RpcObservation =
   | { kind: "session"; client: unknown }
-  | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown }
+  | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown; code?: string }
   | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown };
 type Observe = (o: RpcObservation) => void;
 const ignore: Observe = () => {};
@@ -1741,7 +1786,7 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
       if (isNotification) return { status: 202, body: null };
       {
         const out = await callTool(params, tools, session, observe);
-        if (out.isError && !out.threw) observe({ kind: "tool-fail", tool: params.name, outcome: "refused" });
+        if (out.isError && !out.threw) observe({ kind: "tool-fail", tool: params.name, outcome: "refused", ...(out.code ? { code: out.code } : {}) });
         return result(req.id, { content: out.content, isError: out.isError });
       }
     default:
@@ -1750,7 +1795,7 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
   }
 }
 
-async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string, observe: Observe): Promise<{ content: { type: string; text: string }[]; isError: boolean; threw?: boolean }> {
+async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string, observe: Observe): Promise<{ content: { type: string; text: string }[]; isError: boolean; threw?: boolean; code?: string }> {
   const name = params.name;
   const args = isObject(params.arguments) ? params.arguments : {};
   try {
@@ -2013,28 +2058,23 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         return toolText(added, "error" in added);
       }
       case "add_material": {
-        if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
-        if (!isOneOf(MATERIAL_TYPES, args.type)) return toolText({ error: `type is one of ${MATERIAL_TYPES.join(", ")}.` }, true);
-        if (args.text !== undefined && (typeof args.text !== "string" || args.text.trim().length === 0)) return toolText({ error: "text is the material's text (not empty)." }, true);
-        if (args.filename !== undefined && (typeof args.filename !== "string" || args.filename.trim().length === 0 || args.filename.length > 200)) return toolText({ error: "filename is 1 to 200 characters." }, true);
-        if (args.holdBack !== undefined && typeof args.holdBack !== "boolean") return toolText({ error: "holdBack is true or false." }, true);
-        if (args.file !== undefined && args.file !== true && args.file !== false) return toolText({ error: "file is true or false." }, true);
+        // Every refusal carries a code for the log (`refused`); the AI is told what to send instead.
+        if (!isUuid(args.courseId)) return refused("bad-course-id", "courseId must be a course id from course_state.");
+        if (!isOneOf(MATERIAL_TYPES, args.type)) return refused("bad-type", `type is one of ${MATERIAL_TYPES.join(", ")}.`);
+        if (args.text !== undefined && (typeof args.text !== "string" || args.text.trim().length === 0)) return refused("bad-text", "text is the material's text (not empty).");
+        if (args.filename !== undefined && (typeof args.filename !== "string" || args.filename.trim().length === 0 || args.filename.length > 200)) return refused("bad-filename", "filename is 1 to 200 characters.");
+        if (args.holdBack !== undefined && typeof args.holdBack !== "boolean") return refused("bad-hold-back", "holdBack is true or false.");
+        if (args.file !== undefined && args.file !== true && args.file !== false) return refused("bad-file", "file is true or false.");
         let pages: MaterialPageInput[] | undefined;
         if (args.pages !== undefined) {
-          if (args.text !== undefined || args.file === true) return toolText({ error: "Pass pages, text or file true: one of them." }, true);
-          if (args.type === "AI chat") return toolText({ error: "An AI chat has no pages: pass its transcript as text." }, true);
-          if (!Array.isArray(args.pages) || args.pages.length < 1 || args.pages.length > LIMITS.pagesPerFile) return toolText({ error: `pages is 1 to ${LIMITS.pagesPerFile} pages; longer material goes in parts.` }, true);
-          pages = [];
-          for (const [i, raw] of (args.pages as unknown[]).entries()) {
-            if (!isObject(raw) || Object.keys(raw).some((k) => k !== "n" && k !== "text")) return toolText({ error: `pages[${i}] is { n, text }.` }, true);
-            if (typeof raw.n !== "number" || !Number.isInteger(raw.n) || raw.n < 1 || raw.n > 100_000) return toolText({ error: `pages[${i}].n is the page's number, a whole number from 1.` }, true);
-            if (pages.length && raw.n <= pages[pages.length - 1].n) return toolText({ error: `pages[${i}].n is ${raw.n}: pages go in order, each number once.` }, true);
-            if (typeof raw.text !== "string") return toolText({ error: `pages[${i}].text is the page's text.` }, true);
-            pages.push({ n: raw.n, text: raw.text });
-          }
-          if (pages.every((p) => p.text.trim().length === 0)) return toolText({ error: "Every page is empty: there's nothing for Orca to read." }, true);
+          const checked = materialPages(args.pages, args.type, args.text !== undefined || args.file === true);
+          if ("code" in checked) return refused(checked.code, checked.error);
+          pages = checked.pages;
         }
-        if (args.text === undefined && pages === undefined && args.file !== true) return toolText({ error: "Pass text (the material's text), pages (material with pages or slides) or file true (for an upload link)." }, true);
+        if (args.text === undefined && pages === undefined && args.file !== true) return refused("no-content", "Pass text (the material's text), pages (material with pages or slides) or file true (for an upload link).");
+        // A document with pages sent as one text would be numbered by length, and places citing its pages refused (2026-12-13).
+        const paged = typeof args.text === "string" && args.type !== "AI chat" ? pagedText(args.text) : null;
+        if (paged) return refused("paged-text", pagedTextError(paged));
         const holdBack = args.holdBack ?? (args.type === "Past exam" || args.type === "Practice exam");
         const result = await tools.addMaterial(args.courseId, {
           type: args.type,
@@ -2042,7 +2082,8 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
           ...(args.filename !== undefined ? { filename: args.filename.trim() } : {}),
           holdBack,
         });
-        return toolText(result, "error" in result);
+        if ("error" in result) return refused(result.code ?? "refused", result.error);
+        return toolText(result);
       }
       case "log_problem": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);

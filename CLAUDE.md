@@ -672,7 +672,10 @@ All 11 Figma screens are built. Where things live:
   `src/lib/server/text-material.ts`, shared with `POST /api/materials/text`, `holdBack` defaulting by type; since
   2026-12-13 also `pages: [{ n, text }]` for material with pages of its own, stored page for page under the student's
   numbers so places and anchors cite them (text is cut every 12,000 characters, so a deck's "Page 3" headings named
-  pages Orca didn't have); or
+  pages Orca didn't have; numbers may skip, each page at most `LIMITS.pageChars`, and a range across a gap counts
+  when both ends exist, `locatorInPages`); text with two or more page or slide headings followed by text is refused
+  with how to resend it as pages (`pagedText`, `src/lib/material/paged-text.ts`); each refusal's code is the
+  `connector.tool-fail` line's reason, and `upload.finish` carries `missingPages`; or
   `file: true` for an upload link to `/add-material?course=…&type=…&holdBack=1`, which the page reads) and
   `log_evidence` (a `work` event: a problem Claude set and judged, with `basis`, `outcome`, `help`; or a `signal`:
   `got-it` opens a check, `lost` is a struggled flag, `asked-answer` / `asked-harder` are read only; only the server

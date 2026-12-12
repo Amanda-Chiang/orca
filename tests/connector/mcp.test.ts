@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { type AddMaterialInput, type AddQuestion, type SetCourseInput, type Preferences, type AnswerReport, type ConnectorTools, type EvidenceEntry, type ExamLine, type ScopeInput, type SessionLine, INSTRUCTIONS, PLAYBOOK, PROTOCOL_VERSION, SERVER_INFO, TOOLS, handleRpc } from "../../src/lib/connector/mcp.ts";
+import { type AddMaterialInput, type AddQuestion, type SetCourseInput, type Preferences, type AnswerReport, type ConnectorTools, type EvidenceEntry, type ExamLine, type RpcObservation, type ScopeInput, type SessionLine, INSTRUCTIONS, PLAYBOOK, PROTOCOL_VERSION, SERVER_INFO, TOOLS, handleRpc } from "../../src/lib/connector/mcp.ts";
 import type { FlagStrength } from "../../src/lib/mastery/types.ts";
 import type { TopicEdit } from "../../src/lib/course/topic-edits.ts";
 import type { ScreenHit } from "../../src/lib/untrusted/screen.ts";
 import { mergeBudget } from "../../src/lib/mastery/cram-budget.ts";
 import { DEFAULT_CONFIG, type ExamScope } from "../../src/lib/data.ts";
+import { LIMITS } from "../../src/lib/limits.ts";
 
 /** The fake setExam's scope: the budget merged as the server merges it, with the 10th as today and a fixed clock. */
 const mergeScopeForTest = (input: ScopeInput, examDate: string): ExamScope => {
@@ -535,29 +536,59 @@ test("add_questions checks each question's shape and key before anything is stor
   assert.equal(added.length, 1, "refused calls store nothing");
 });
 
-test("add_material takes material with pages page for page, under the student's numbers, and refuses pages it can't store", async () => {
+test("add_material takes material with pages page for page, under the student's numbers; refuses pages it can't store, and a paged document sent as text, each with a code for the log", async () => {
   const { tools, materials, COURSE } = fakeTools();
+  const seen: RpcObservation[] = [];
+  const send = async (args: Record<string, unknown>) => handleRpc(call("add_material", args), tools, "s", (o) => seen.push(o));
   const deck = [{ n: 3, text: "SPEC benchmarks compare processors on real programs." }, { n: 4, text: "" }, { n: 7, text: "Amdahl's law bounds the speedup." }];
-  const out = text(await handleRpc(call("add_material", { courseId: COURSE, type: "Lecture", pages: deck, filename: "Lecture 2" }), tools, "s"));
+  const out = text(await send({ courseId: COURSE, type: "Lecture", pages: deck, filename: "Lecture 2" }));
   assert.ok(out.material, JSON.stringify(out));
-  assert.deepEqual(materials[0], { type: "Lecture", pages: deck, filename: "Lecture 2", holdBack: false }, "the numbers go through as sent, an empty page kept");
-  const many = Array.from({ length: 151 }, (_, i) => ({ n: i + 1, text: "x" }));
-  for (const args of [
-    { courseId: COURSE, type: "Lecture", pages: deck, text: "also text" },
-    { courseId: COURSE, type: "Lecture", pages: deck, file: true },
-    { courseId: COURSE, type: "AI chat", pages: deck },
-    { courseId: COURSE, type: "Lecture", pages: [] },
-    { courseId: COURSE, type: "Lecture", pages: many },
-    { courseId: COURSE, type: "Lecture", pages: [{ n: 2, text: "a" }, { n: 2, text: "b" }] },
-    { courseId: COURSE, type: "Lecture", pages: [{ n: 5, text: "a" }, { n: 4, text: "b" }] },
-    { courseId: COURSE, type: "Lecture", pages: [{ n: 0, text: "a" }] },
-    { courseId: COURSE, type: "Lecture", pages: [{ n: 1.5, text: "a" }] },
-    { courseId: COURSE, type: "Lecture", pages: [{ n: 1, text: 3 }] },
-    { courseId: COURSE, type: "Lecture", pages: [{ n: 1, text: "a", heading: "Page 1" }] },
-    { courseId: COURSE, type: "Lecture", pages: [{ n: 1, text: "  " }, { n: 2, text: "" }] },
-    { courseId: COURSE, type: "Lecture", pages: "page 1: hi" },
-  ]) assert.equal(isError(await handleRpc(call("add_material", args), tools, "s")), true, JSON.stringify(args).slice(0, 100));
-  assert.equal(materials.length, 1, "refused calls add nothing");
+  assert.deepEqual(materials[0], { type: "Lecture", pages: deck, filename: "Lecture 2", holdBack: false }, "the numbers go through as sent, a gap and an empty page kept");
+  const full = Array.from({ length: LIMITS.pagesPerFile }, (_, i) => ({ n: i + 1, text: "x" }));
+  assert.equal(isError(await send({ courseId: COURSE, type: "Lecture", pages: full })), false, "exactly the page limit is taken");
+  assert.equal(isError(await send({ courseId: COURSE, type: "Past exam", pages: [{ n: 1, text: "Q1. Simplify x + xy." }] })), false, "a single page is taken");
+  assert.equal(materials[2].holdBack, true, "a past exam sent as pages is held back too");
+  // Prose that mentions a page, and a list of slide numbers, is text without pages.
+  const prose = "The midterm covers page 3 of the notes.\nSlides to skip:\nSlide 12\nSlide 15\n**Slide 20:** know the derivation\nAlso review the example.";
+  assert.equal(isError(await send({ courseId: COURSE, type: "Typed notes", text: prose })), false);
+  assert.equal(materials.length, 4);
+  seen.length = 0;
+
+  const page = (n: unknown, t: unknown = "a") => ({ n, text: t });
+  const refusals: Array<[string, Record<string, unknown>]> = [
+    ["pages-and-text", { pages: deck, text: "also text" }],
+    ["pages-and-text", { pages: deck, file: true }],
+    ["chat-pages", { type: "AI chat", pages: deck }],
+    ["pages-shape", { pages: [] }],
+    ["pages-shape", { pages: "page 1: hi" }],
+    ["pages-shape", { pages: [page(1, 3)] }],
+    ["pages-shape", { pages: [{ n: 1, text: "a", heading: "Page 1" }] }],
+    ["pages-too-many", { pages: [...full, page(LIMITS.pagesPerFile + 1)] }],
+    ["pages-order", { pages: [page(2), page(2)] }],
+    ["pages-order", { pages: [page(5), page(4)] }],
+    ["pages-number", { pages: [page(0)] }],
+    ["pages-number", { pages: [page(1.5)] }],
+    ["pages-number", { pages: [page("3")] }],
+    ["pages-number", { pages: [page(100_001)] }],
+    ["page-too-long", { pages: [page(1, "x".repeat(LIMITS.pageChars + 1))] }],
+    ["pages-empty", { pages: [page(1, "  "), page(2, "")] }],
+    ["paged-text", { text: "--- Page 3 ---\nSPEC benchmarks.\n--- Page 7 ---\nAmdahl's law." }],
+    ["paged-text", { text: "## Slide 1: Intro\nWhy measure.\n\n## Slide 2: SPEC\nBenchmarks." }],
+  ];
+  for (const [code, args] of refusals) {
+    const reply = await send({ courseId: COURSE, type: "Lecture", ...args });
+    assert.equal(isError(reply), true, JSON.stringify(args).slice(0, 100));
+    assert.deepEqual(seen.pop(), { kind: "tool-fail", tool: "add_material", outcome: "refused", code }, JSON.stringify(args).slice(0, 100));
+  }
+  assert.equal(materials.length, 4, "refused calls add nothing");
+  const resend = String(text(await send({ courseId: COURSE, type: "Lecture", text: "[Slide 3]\nSPEC.\n[Slide 7]\nAmdahl." })).error);
+  assert.match(resend, /\(3, 7\)/, "the refusal names the pages it found");
+  assert.match(resend, /pages: \[\{ n, text \}\]/, "and says how to send them");
+  assert.equal(isError(await send({ courseId: COURSE, type: "AI chat", text: "STUDENT: what's on slide 3?\n## Slide 3\nPipelining.\n## Slide 4\nHazards." })), false, "an AI chat that quotes slides is its transcript, never refused as paged");
+  // The server's own refusal keeps its code; the AI sees only the error.
+  const other = await handleRpc(call("add_material", { courseId: "c0000000-0000-4000-8000-000000000009", type: "Lecture", pages: deck }), { ...tools, addMaterial: async () => ({ error: "No such course.", code: "no-course" }) }, "s", (o) => seen.push(o));
+  assert.deepEqual(text(other), { error: "No such course." });
+  assert.deepEqual(seen.pop(), { kind: "tool-fail", tool: "add_material", outcome: "refused", code: "no-course" });
 });
 
 test("add_material takes pasted text or asks for an upload link, and holds back exam types by default", async () => {

@@ -19,16 +19,16 @@ export function uploadLink(origin: string, slug: string, type: AddMaterialInput[
   return `${origin}/add-material?${params.toString()}`;
 }
 
-export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: string, input: AddMaterialInput): Promise<AddMaterialResult | { error: string }> {
+export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: string, input: AddMaterialInput): Promise<AddMaterialResult | { error: string; code?: string }> {
   if (input.text === undefined && input.pages === undefined) {
     const { data: course, error } = await db.from("courses").select("slug").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
     if (error) throw new Error(`Couldn't read the course: ${error.message}`);
-    if (!course) return { error: "No such course." };
+    if (!course) return { error: "No such course.", code: "no-course" };
     let origin: string;
     try {
       origin = linkOrigin({ siteUrl: siteUrl(), production: process.env.NODE_ENV === "production" });
     } catch (e) {
-      if (e instanceof SiteUrlError) return { error: `Orca can't build an upload link: ${e.message} The student can open Add material in Orca instead.` };
+      if (e instanceof SiteUrlError) return { error: `Orca can't build an upload link: ${e.message} The student can open Add material in Orca instead.`, code: "no-site-url" };
       throw e;
     }
     return { uploadLink: uploadLink(origin, course.slug, input.type, input.holdBack) };
@@ -36,11 +36,15 @@ export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: s
   // Material with pages of its own keeps its numbers (a deck's slide 7 is page 7); text is cut into pages by size.
   const content = input.pages ? { pages: input.pages } : { text: (input.text ?? "").trim() };
   const out = await addTextMaterial(db, ownerId, { courseId, type: input.type, assigned: null, due: null, ...content, heldBack: input.holdBack, ...(input.filename ? { filename: input.filename } : {}) });
+  const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
   if (out.status === 201) {
     const m = out.body.material;
-    logEvent("info", "upload.start", { source: "connector", provider: "connector", userId: ownerId, courseId, ids: { materialId: m.id }, data: { kind: "text", via: "connector", materialType: m.type, pages: out.body.pages.length, bytes: null, heldBack: m.heldBack, handwritten: false } });
+    logEvent("info", "upload.start", { ...logged, ids: { materialId: m.id }, data: { kind: "text", via: "connector", materialType: m.type, pages: out.body.pages.length, bytes: null, heldBack: m.heldBack, handwritten: false } });
     return { material: { id: m.id, filename: m.filename, type: m.type, heldBack: m.heldBack } };
   }
   if (out.status === 200) return { duplicate: { id: out.body.duplicate.id, filename: out.body.duplicate.filename } };
-  return { error: out.body.error };
+  // A refusal is the same upload.start line the app's text route writes, with its status and reason; never the text.
+  const reason = out.status === 429 ? "rate-limited" : out.reason;
+  logEvent(out.status >= 500 ? "error" : "warn", "upload.start", { ...logged, status: out.status, reason, data: { kind: "text", via: "connector", materialType: input.type, pages: input.pages?.length ?? null, bytes: null, heldBack: input.holdBack, handwritten: false } });
+  return { error: out.body.error, code: reason };
 }

@@ -15,7 +15,7 @@
  */
 import type { AddQuestion } from "./mcp.ts";
 import type { QuizQuestion } from "../data.ts";
-import { locatorPages } from "../course/study.ts";
+import { locatorInPages } from "../course/study.ts";
 import { hintFields, hintsProblem, keptHints, keptOptionNotes, optionNoteFields, optionNotesProblem, structuralProblem } from "../pipeline/run.ts";
 import { GeneratedQuestion } from "../pipeline/schemas.ts";
 import { mathProblem } from "../math-text.ts";
@@ -94,8 +94,7 @@ export function checkQuestion(q: AddQuestion, facts: AnchorFacts | null, unancho
     if (problem) return { ok: false, reason: `${name} ${problem}` };
   }
   if (g.anchor && facts) {
-    const named = locatorPages(g.anchor.locator);
-    if (named.length && !named.every((n) => facts.pages.has(n))) return { ok: false, reason: `its anchor names ${g.anchor.locator.slice(0, 60)}, which that material doesn't have` };
+    if (!locatorInPages(g.anchor.locator, facts.pages)) return { ok: false, reason: `its anchor names ${g.anchor.locator.slice(0, 60)}, which that material doesn't have` };
   }
   const v = texts.values;
   const optionNotes = keptOptionNotes(g, v);
