@@ -179,6 +179,15 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   `review { config, inherited }` and, with no course, `preferences.reviewDefaults`. `calendar` reads every course's
   exams, due dates, class meetings and review and dive days (following each course's cadence, as the agenda does) for a range (default today + 30 days, at most 92;
   `src/lib/calendar/days.ts`, `src/lib/server/connector/calendar.ts`). Assumptions in `docs/TO-DISCUSS.md`.
+- **Since 2026-12-12: review, topics and the study timer from the chat** (owner; connector v0.8, twenty-one tools):
+  `edit_topics` (confirm, reject, restore, rename, merge) and `edit_objectives` (confirm, reject, restore, merge) apply
+  the app's own review operations through `applyTopicEdits` (`src/lib/course/topic-edits.ts`; a chat weak spot is kept or
+  deleted as Review does), in order and all or nothing, saved through `save_structure`
+  (`src/lib/server/connector/edit-structure.ts`). `course_state` carries `toReview` (`reviewList` in
+  `src/lib/course/review.ts`: new topics, possible duplicates, weak spots from chats) and `timer` (the running study timer
+  with its minutes). `study_timer` (start, stop, discard, status) is the app's timer: `timerAction` in
+  `src/lib/server/study-timer.ts` serves both it and `POST /api/study-timer`. The instructions have Claude change
+  structure only as the student decides (a merge or reject confirmed first) and offer the timer once when a sitting starts.
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
   so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its
