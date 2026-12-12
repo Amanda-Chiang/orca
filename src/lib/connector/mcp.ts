@@ -10,7 +10,7 @@
  */
 
 import { SCOPE_STRENGTH } from "../course/scope.ts";
-import { COURSE_NAME_MAX, MATERIAL_TYPES, type ClassMeeting, type CourseSchedule, type CramBudget, type ExamRules, type ExamScope, type MaterialType, type ProblemType, type ScopeEdit, type ScopeEvidence, type ScopeSignal } from "../data.ts";
+import { COURSE_NAME_MAX, MATERIAL_TYPES, type Cadence, type ClassMeeting, type CourseSchedule, type Duration, type ReviewConfig, type CramBudget, type ExamRules, type ExamScope, type MaterialType, type ProblemType, type ScopeEdit, type ScopeEvidence, type ScopeSignal } from "../data.ts";
 import type { ExamMap } from "../course/exam-map.ts";
 import { ATTEMPT_OUTCOMES, type ExamReadiness, type ProblemAttempt } from "../course/readiness.ts";
 import { BUDGET_DAYS_MAX, HOURS_PER_DAY_MAX, HOUR_STEP, isDay, isHalfHours, type CramBudgetInput } from "../mastery/cram-budget.ts";
@@ -19,10 +19,12 @@ import type { ErrorType, FlagStrength, Help, SignalEvent, WorkEvent } from "../m
 import { LIMITS } from "../limits.ts";
 import { checkNotes } from "../pipeline/notes.ts";
 import type { ScreenHit } from "../untrusted/screen.ts";
+import type { CalendarDay } from "../calendar/days.ts";
+import type { WeakSpotInput, WeakSpotOutcome } from "../course/weak-spots.ts";
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-export const SERVER_INFO = { name: "orca", version: "0.6" } as const;
+export const SERVER_INFO = { name: "orca", version: "0.7" } as const;
 
 /** What Claude is told when it connects: the study session as a script; the tool descriptions do the rest. */
 /**
@@ -64,7 +66,8 @@ export const INSTRUCTIONS =
   "even one that only sets the work up ('I'll send the photos next'), call course_state (summary) once per " +
   "chat, before you reply, and pick the course; with no matching course, answer without Orca " +
   "and don't ask. Then, as the work goes: flag_check the objectives touched (asked about means to be " +
-  "checked, not weak); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
+  "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +
+  "Orca puts it in review for them; say in one line what you added; then write about 2 questions for each new one with add_questions, since no material in Orca teaches it); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
   "worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not " +
   "their work: flag_check what they cover, and record nothing as answered. After teaching something new or after a miss, offer one next step, a quick check " +
   "from the bank (next_questions for that topic) or a practice problem of that kind (log_problem on a " +
@@ -109,7 +112,7 @@ export const INSTRUCTIONS =
   "student gives you in the chat. When they attach or paste course material (slides, notes, a " +
   "syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: " +
   "the text when you can read all of it, else file true for an upload link; a past or practice exam " +
-  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
+  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
   "ask what the professor said it covers, whether there's a practice exam or study guide " +
   "(add_material: pasted text, or file true for an upload link; past and practice exams are held " +
   "back), and what the student is worried about (flag_check with strength struggled); then record " +
@@ -146,7 +149,8 @@ export const INSTRUCTIONS =
   "student, not from you: read every held-back exam with vault_material to plan, but never show, " +
   "quote or walk through its problems or solutions; write your own problems of the same kinds. The " +
   "reserved exam (vault[].reserved) you don't read either until the student sits it timed. 8) Call flag_check " +
-  "only for objectives the student asked about or got wrong in this chat. 9) Every few answers, " +
+  "only for objectives the student asked about or got wrong in this chat; when no objective fits, add_weak_spots (an existing " +
+  "topic if one fits, else a new one). 9) Every few answers, " +
   "send a one-line progress note unasked: what's verified, what's still weak, what's next. 10) The " +
   "session record: when course_state has a lastSession, open by saying where the student stopped " +
   "(its bookmark) and offering its next steps in order, before anything else. When a sitting ends or " +
@@ -335,6 +339,8 @@ export interface CourseState {
   course: CourseSummary;
   /** Notes for Orca in the student's words: for every class (account) and for this one (course, which wins on a conflict); null when not set. */
   notes: { account: string | null; course: string | null };
+  /** The review settings the course runs on: its own, or the account's (inherited); an error when the stored ones can't be read. */
+  review: { config: ReviewConfig; inherited: boolean } | { error: string };
   /** The student's day, YYYY-MM-DD, in their timezone. */
   today: string;
   exams: ExamLine[];
@@ -421,6 +427,8 @@ export interface NextQuestions {
   pending?: { runId: string | null; objectiveIds: string[]; state: "started" | "queued" | "waiting" | "busy"; retryAfterSeconds: number; reason: string };
   /** Why the list is empty, when it is and nothing is pending. */
   reason?: string;
+  /** Objectives with no questions that no material in Orca teaches: Orca can't write for them, so Claude writes them with add_questions. */
+  needsQuestions?: string[];
 }
 
 /** A question as Claude asks it: no key (Orca grades through check_answer, which returns the key afterwards). */
@@ -542,12 +550,32 @@ export interface SetCourseInput {
   schedule?: Partial<CourseSchedule> | null;
   /** The course's Notes for Orca; null clears them. */
   notes?: string | null;
+  /** The course's own review settings; null goes back to the account's. */
+  review?: ReviewConfig | null;
 }
 
 /** The account's preferences Claude can read and set: Notes for Orca for every class, and how the student marks confusion in handwritten notes. */
 export interface Preferences {
   notes: string | null;
   markerNotes: string | null;
+  /** The account's default review settings (what a course without its own uses). */
+  reviewDefaults: ReviewConfig;
+}
+
+/** What add_weak_spots did with each spot, in order: created (proposed, in review), existing (flagged), or refused (why). */
+export interface AddWeakSpotsResult {
+  spots: Array<WeakSpotOutcome & { flaggedAs?: string }>;
+  note: string;
+}
+
+/** The student's calendar for a range of days (calendar tool). */
+export interface CalendarResult {
+  from: string;
+  to: string;
+  timezone: string;
+  days: CalendarDay[];
+  /** Courses whose review settings Orca can't read: their review and dive days are left out. */
+  unreadable?: Array<{ courseId: string; course: string }>;
 }
 
 export interface CourseLine {
@@ -557,6 +585,8 @@ export interface CourseLine {
   created: boolean;
   schedule: CourseSchedule | null;
   notes: string | null;
+  /** The review settings the course runs on: its own, or the account's (inherited). */
+  review: { config: ReviewConfig; inherited: boolean };
 }
 
 export interface AddMaterialInput {
@@ -632,11 +662,32 @@ export interface ConnectorTools {
   logSession(courseId: string, entry: SessionEntry): Promise<SessionLine | { error: string }>;
   /** Log the screen's hits on what the student said (refused or not). */
   screened(hits: ScreenHit[]): Promise<void>;
+  /** Weak spots found in the chat: each an objective (made under an existing or a new topic when the course has none like it), proposed for the student's review, then flagged. Text arrives cleaned and screened. */
+  addWeakSpots(courseId: string, spots: Array<WeakSpotInput & { said: string }>, strength: FlagStrength): Promise<AddWeakSpotsResult | { error: string }>;
+  /** Exams, due dates, class meetings and review and dive days from `from` to `to` (the student's days). */
+  calendar(range: { from?: string; to?: string }): Promise<CalendarResult | { error: string }>;
 }
 
 /* ── Tool list, as Claude sees it ── */
 
 const UUID = { type: "string", description: "An id from course_state." };
+const DURATIONS = ["5 min", "10 min", "15 min", "30 min", "1 hour", "3 hours", "10 hours"] as const satisfies readonly Duration[];
+const CADENCES = ["Daily", "3 times a week", "Twice a week", "Weekly", "1 wk before exam", "Never"] as const satisfies readonly Cadence[];
+const REVIEW_ROW = {
+  type: "object",
+  properties: { duration: { type: "string", enum: DURATIONS }, cadence: { type: "string", enum: CADENCES } },
+  required: ["duration", "cadence"],
+  additionalProperties: false,
+};
+const REVIEW_CONFIG = {
+  type: "object",
+  description: "quick: the quick review of weak spots; deep: the dive (harder questions); exam: exam review (its cadence can't be Never). Each a session length and how often.",
+  properties: { quick: REVIEW_ROW, deep: REVIEW_ROW, exam: REVIEW_ROW },
+  required: ["quick", "deep", "exam"],
+  additionalProperties: false,
+};
+const WEAK_SPOT_CHARS = 160;
+const TOPIC_SUMMARY_CHARS = 300;
 const HELPS = ["none", "hint", "shown"] as const satisfies readonly Help[];
 const ERROR_TYPES = ["arithmetic", "units", "sign", "misread", "notation", "concept"] as const satisfies readonly ErrorType[];
 const BASES = ["official-solution", "known-answer", "claude"] as const satisfies readonly WorkEvent["basis"][];
@@ -702,7 +753,8 @@ export const TOOLS = [
       "heaviest objectives nobody has flagged; within an objective, questions the student hasn't seen first. " +
       "Pass objectiveIds or topicIds to steer it. Ask one at a time and send each answer to check_answer. " +
       "When nothing askable exists, Orca writes questions (write true, the default) and answers pending: " +
-      "teach from the material and ask again after retryAfterSeconds. In a cram (mode isn't normal) Orca " +
+      "teach from the material and ask again after retryAfterSeconds. Objectives no material in Orca teaches come " +
+      "back as needsQuestions instead: write those with add_questions. In a cram (mode isn't normal) Orca " +
       "writes none: write them with add_questions. The reply always says why when it's empty.",
     inputSchema: {
       type: "object",
@@ -834,7 +886,7 @@ export const TOOLS = [
     name: "set_course",
     description:
       "Create a course (no courseId; name required), or change one: its name, when the class meets and on " +
-      "which weekdays its quick reviews and dives fall, and its Notes for Orca (what Orca should know when it " +
+      "which weekdays its quick reviews and dives fall, its own review settings (review; null = the account's), and its Notes for Orca (what Orca should know when it " +
       "writes questions for this class). Fields left out keep what the course has. Confirm the name with the " +
       "student before creating; a course with the same name is refused, so pass its courseId instead. " +
       "Exams are set with set_exam, material with add_material.",
@@ -868,6 +920,7 @@ export const TOOLS = [
           additionalProperties: false,
         },
         notes: { type: ["string", "null"], maxLength: LIMITS.notesChars, description: "The course's Notes for Orca, in the student's words (replaces them); null clears them." },
+        review: { ...REVIEW_CONFIG, type: ["object", "null"], description: "The course's own review settings (all three rows); null goes back to the account's defaults. course_state shows what it runs on now." },
       },
       additionalProperties: false,
     },
@@ -875,7 +928,7 @@ export const TOOLS = [
   {
     name: "set_preferences",
     description:
-      "Change the student's account preferences, for every class: notes (Notes for Orca: what Orca should know " +
+      "Change the student's account preferences, for every class: reviewDefaults (how long and how often quick reviews, dives and exam reviews run, unless a course sets its own with set_course review), notes (Notes for Orca: what Orca should know " +
       "when it writes questions for any class, e.g. how they like to be quizzed) and markerNotes (how they mark " +
       "what confused them in handwritten notes, e.g. a red star or '??', so Orca flags those passages when they " +
       "upload notes). Each replaces what's there; null clears it; a field left out is kept. course_state with no " +
@@ -885,6 +938,7 @@ export const TOOLS = [
       properties: {
         notes: { type: ["string", "null"], maxLength: LIMITS.notesChars, description: "Notes for Orca for every class, in the student's words." },
         markerNotes: { type: ["string", "null"], maxLength: LIMITS.markerChars, description: "How the student marks confusion in their notes, in their words." },
+        reviewDefaults: { ...REVIEW_CONFIG, description: "The account's default review settings (all three rows), for every course without its own." },
       },
       additionalProperties: false,
     },
@@ -970,6 +1024,62 @@ export const TOOLS = [
         strength: { type: "string", enum: ["check", "struggled"], description: "check (default): one question later. struggled: the student is lost on it, so Orca puts it back to learning and keeps practising it." },
       },
       required: ["courseId", "objectiveIds", "said"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_weak_spots",
+    description:
+      "Record weak spots found in this chat that no objective in course_state covers: each becomes an objective " +
+      "(a 'can do X' statement) under an existing topic (topicId) or, when none fits, a new topic (newTopic: a name " +
+      "and a one-line summary), and is flagged so Orca schedules it. Call it on your own, without asking the student: " +
+      "Orca puts what it adds in review in the app, where they keep or delete it; tell them in one line what you added. " +
+      "Check course_state (detail full) first and use flag_check when an objective already fits. A spot matching an " +
+      "existing objective is flagged instead of duplicated; one the student deleted before is refused. At most 5 a call.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        courseId: UUID,
+        spots: {
+          type: "array",
+          minItems: 1,
+          maxItems: 5,
+          items: {
+            type: "object",
+            properties: {
+              objective: { type: "string", maxLength: WEAK_SPOT_CHARS, description: "What the student should be able to do, starting with a verb, e.g. 'Find the time constant of an RL circuit'." },
+              topicId: { ...UUID, description: "An existing topic it belongs to (course_state)." },
+              newTopic: {
+                type: "object",
+                description: "When no topic fits: the topic to make with it.",
+                properties: { name: { type: "string", maxLength: COURSE_NAME_MAX }, summary: { type: "string", maxLength: TOPIC_SUMMARY_CHARS, description: "One line: what the topic is." } },
+                required: ["name", "summary"],
+                additionalProperties: false,
+              },
+              said: { type: "string", maxLength: 200, description: "What showed the weak spot, in the student's words where you can (at most 200 characters)." },
+            },
+            required: ["objective", "said"],
+            additionalProperties: false,
+          },
+        },
+        strength: { type: "string", enum: ["check", "struggled"], description: "struggled (default): they were lost on it, so Orca practises it until it holds. check: one question later." },
+      },
+      required: ["courseId", "spots"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "calendar",
+    description:
+      "The student's calendar across every course: exams (with which one is being crammed for), due dates, class " +
+      "meetings and Orca's review and dive days, by day. Default: today and the next 30 days; at most 92 days. Exams " +
+      "are added, changed or removed with set_exam; class times and review days with set_course.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "YYYY-MM-DD, the first day (default today, the student's day)." },
+        to: { type: "string", description: "YYYY-MM-DD, the last day (default 30 days after from)." },
+      },
       additionalProperties: false,
     },
   },
@@ -1222,6 +1332,11 @@ function toolText(value: unknown, isError = false) {
 
 const isOneOf = <T extends string>(list: readonly T[], v: unknown): v is T => typeof v === "string" && (list as readonly string[]).includes(v);
 const isConfidence = (v: unknown): v is 1 | 2 | 3 => v === 1 || v === 2 || v === 3;
+const isDayString = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`)) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
+const isReviewRow = (v: unknown): boolean => isObject(v) && Object.keys(v).length === 2 && isOneOf(DURATIONS, v.duration) && isOneOf(CADENCES, v.cadence);
+// Exam review can't be turned off (the settings pages don't offer Never for it).
+const isReviewConfig = (v: unknown): v is ReviewConfig => isObject(v) && Object.keys(v).length === 3 && isReviewRow(v.quick) && isReviewRow(v.deep) && isReviewRow(v.exam) && (v.exam as { cadence: string }).cadence !== "Never";
+const REVIEW_CONFIG_ERROR = (k: string) => `${k} is { quick, deep, exam }, each { duration: ${DURATIONS.join(" | ")}, cadence: ${CADENCES.join(" | ")} }; exam's cadence can't be Never.`;
 const isStringList = (v: unknown, max: number, maxLength: number, maxItems: number): v is string[] => Array.isArray(v) && v.length <= maxItems && v.every((x) => typeof x === "string" && x.length <= maxLength) && v.length <= max;
 
 /**
@@ -1569,7 +1684,8 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
           if (typeof parsed === "string") return toolText({ error: parsed }, true);
           schedule = parsed;
         }
-        if (!creating && args.name === undefined && args.schedule === undefined && args.notes === undefined) return toolText({ error: "Nothing to change: pass name, schedule or notes." }, true);
+        if (args.review !== undefined && args.review !== null && !isReviewConfig(args.review)) return toolText({ error: REVIEW_CONFIG_ERROR("review") }, true);
+        if (!creating && args.name === undefined && args.schedule === undefined && args.notes === undefined && args.review === undefined) return toolText({ error: "Nothing to change: pass name, schedule, notes or review." }, true);
         let name: string | undefined;
         if (typeof args.name === "string") {
           const screened = await screenText(tools, args.name, COURSE_NAME_MAX, "course name");
@@ -1582,16 +1698,19 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
           ...(name !== undefined ? { name } : {}),
           ...(args.schedule !== undefined ? { schedule } : {}),
           ...(args.notes !== undefined ? { notes: args.notes as string | null } : {}),
+          ...(args.review !== undefined ? { review: args.review as ReviewConfig | null } : {}),
         });
         return toolText(course, "error" in course);
       }
       case "set_preferences": {
         if (args.notes !== undefined && args.notes !== null && (typeof args.notes !== "string" || args.notes.length > LIMITS.notesChars)) return toolText({ error: `notes is at most ${LIMITS.notesChars} characters, or null to clear them.` }, true);
         if (args.markerNotes !== undefined && args.markerNotes !== null && (typeof args.markerNotes !== "string" || args.markerNotes.length > LIMITS.markerChars)) return toolText({ error: `markerNotes is at most ${LIMITS.markerChars} characters, or null to clear it.` }, true);
-        if (args.notes === undefined && args.markerNotes === undefined) return toolText({ error: "Nothing to change: pass notes or markerNotes." }, true);
+        if (args.reviewDefaults !== undefined && !isReviewConfig(args.reviewDefaults)) return toolText({ error: REVIEW_CONFIG_ERROR("reviewDefaults") }, true);
+        if (args.notes === undefined && args.markerNotes === undefined && args.reviewDefaults === undefined) return toolText({ error: "Nothing to change: pass notes, markerNotes or reviewDefaults." }, true);
         const saved = await tools.setPreferences({
           ...(args.notes !== undefined ? { notes: args.notes as string | null } : {}),
           ...(args.markerNotes !== undefined ? { markerNotes: args.markerNotes as string | null } : {}),
+          ...(args.reviewDefaults !== undefined ? { reviewDefaults: args.reviewDefaults as ReviewConfig } : {}),
         });
         return toolText(saved, "error" in saved);
       }
@@ -1644,6 +1763,49 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         if (!said.text) return toolText({ error: "said is 1 to 200 characters: what the student said." }, true);
         if (args.strength !== undefined && args.strength !== "check" && args.strength !== "struggled") return toolText({ error: "strength is check or struggled." }, true);
         const out = await tools.flagCheck(args.courseId, [...new Set(args.objectiveIds as string[])], said.text, args.strength ?? "check");
+        return toolText(out, "error" in out);
+      }
+      case "add_weak_spots": {
+        if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
+        if (!Array.isArray(args.spots) || args.spots.length < 1 || args.spots.length > 5) return toolText({ error: "spots is 1 to 5 weak spots." }, true);
+        if (args.strength !== undefined && args.strength !== "check" && args.strength !== "struggled") return toolText({ error: "strength is check or struggled." }, true);
+        const spots: Array<WeakSpotInput & { said: string }> = [];
+        for (const [i, raw] of (args.spots as unknown[]).entries()) {
+          const at = `spots[${i}]`;
+          if (!isObject(raw)) return toolText({ error: `${at} is { objective, topicId or newTopic, said }.` }, true);
+          if (typeof raw.objective !== "string" || raw.objective.trim().length === 0 || raw.objective.length > WEAK_SPOT_CHARS) return toolText({ error: `${at}.objective is 1 to ${WEAK_SPOT_CHARS} characters.` }, true);
+          if (typeof raw.said !== "string" || raw.said.trim().length === 0 || raw.said.length > 200) return toolText({ error: `${at}.said is 1 to 200 characters.` }, true);
+          if ((raw.topicId === undefined) === (raw.newTopic === undefined)) return toolText({ error: `${at} takes a topicId or a newTopic, one of them.` }, true);
+          if (raw.topicId !== undefined && !isUuid(raw.topicId)) return toolText({ error: `${at}.topicId must be a topic id from course_state.` }, true);
+          let newTopic: WeakSpotInput["newTopic"];
+          if (raw.newTopic !== undefined) {
+            const t = raw.newTopic;
+            if (!isObject(t) || typeof t.name !== "string" || t.name.trim().length === 0 || t.name.length > COURSE_NAME_MAX || typeof t.summary !== "string" || t.summary.trim().length === 0 || t.summary.length > TOPIC_SUMMARY_CHARS) {
+              return toolText({ error: `${at}.newTopic is { name (1 to ${COURSE_NAME_MAX} characters), summary (1 to ${TOPIC_SUMMARY_CHARS}) }.` }, true);
+            }
+            const name = await screenText(tools, t.name, COURSE_NAME_MAX, "topic name");
+            if (!name.ok) return toolText({ error: name.error }, true);
+            const summary = await screenText(tools, t.summary, TOPIC_SUMMARY_CHARS, "topic summary");
+            if (!summary.ok) return toolText({ error: summary.error }, true);
+            if (!name.text || !summary.text) return toolText({ error: `${at}.newTopic has nothing readable in it.` }, true);
+            newTopic = { name: name.text, summary: summary.text };
+          }
+          // Shown in the app and read by later uploads' prompts, so screened like everything else from the chat.
+          const objective = await screenText(tools, raw.objective, WEAK_SPOT_CHARS, "objective");
+          if (!objective.ok) return toolText({ error: objective.error }, true);
+          const said = await screenText(tools, raw.said, 200, "note");
+          if (!said.ok) return toolText({ error: said.error }, true);
+          if (!objective.text || !said.text) return toolText({ error: `${at} has nothing readable in it.` }, true);
+          spots.push({ objective: objective.text, said: said.text, ...(raw.topicId !== undefined ? { topicId: raw.topicId as string } : {}), ...(newTopic ? { newTopic } : {}) });
+        }
+        const out = await tools.addWeakSpots(args.courseId, spots, (args.strength as FlagStrength | undefined) ?? "struggled");
+        return toolText(out, "error" in out);
+      }
+      case "calendar": {
+        for (const k of ["from", "to"] as const) {
+          if (args[k] !== undefined && !isDayString(args[k])) return toolText({ error: `${k} is a day, YYYY-MM-DD.` }, true);
+        }
+        const out = await tools.calendar({ ...(args.from !== undefined ? { from: args.from as string } : {}), ...(args.to !== undefined ? { to: args.to as string } : {}) });
         return toolText(out, "error" in out);
       }
       case "material_for": {

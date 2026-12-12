@@ -78,7 +78,7 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   const note = await page.request.post(url, { data: { jsonrpc: "2.0", method: "notifications/initialized" } });
   expect(note.status()).toBe(202);
   const tools = await rpc(page, url, "tools/list");
-  expect(tools.body!.result!.tools!.map((t) => t.name)).toEqual(["course_state", "next_questions", "set_exam", "set_course", "set_preferences", "questions_for", "check_answer", "record_answer", "flag_check", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
+  expect(tools.body!.result!.tools!.map((t) => t.name)).toEqual(["course_state", "next_questions", "set_exam", "set_course", "set_preferences", "questions_for", "check_answer", "record_answer", "flag_check", "add_weak_spots", "calendar", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
   // course_state names the student's courses, so Claude finds Orca for a pasted problem without the server's instructions.
   expect(tools.body!.result!.tools!.find((t) => t.name === "course_state")!.description).toContain('courses in Orca: "Logic Fixture"');
 

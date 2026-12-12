@@ -14,12 +14,13 @@ import { UnbuiltCard } from "@/components/review/UnbuiltCard";
 import { UploadCard } from "@/components/review/UploadCard";
 import { QueueControls } from "@/components/review/QueueControls";
 import { IconUpload } from "@/components/icons";
-import { confirmTopic, rejectObjective, rejectTopic, renameTopic, resolveUncertain, resolveUncertainTopic } from "@/lib/course/ops";
+import { confirmTopic, deleteChatSpot, keepChatSpot, rejectObjective, rejectTopic, renameTopic, resolveUncertain, resolveUncertainTopic } from "@/lib/course/ops";
 import { Screen } from "@/components/layout/Screen";
 import { BackButton } from "@/components/layout/BackButton";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { OriginPill, RenameField, TextAction } from "@/components/review/parts";
+import { InfoTip } from "@/components/ui/InfoTip";
 import { fadeUp, stagger } from "@/lib/motion";
 
 /**
@@ -177,6 +178,42 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
               </motion.div>
             )}
 
+            {pending.fromChat.length > 0 && (
+              <motion.section variants={fadeUp} className="flex flex-col gap-[12px]" data-part="from-chat">
+                <div className="flex items-center justify-between">
+                  <h2 className="flex items-center gap-[8px] text-[22px] font-bold text-prussian">
+                    From your AI chats
+                    <InfoTip label="About weak spots from your AI chats">Weak spots Claude or ChatGPT found while you studied. They&apos;re already in your reviews; delete any that don&apos;t belong.</InfoTip>
+                  </h2>
+                  {pending.fromChat.length > 1 && (
+                    <TextAction onClick={() => edit((s) => pending.fromChat.reduce((acc, o) => keepChatSpot(acc, o.id), s))}>Keep all</TextAction>
+                  )}
+                </div>
+                <Card radius={18} lip={4} className="flex flex-col gap-[8px] px-[20px] py-[16px]">
+                  {pending.fromChat.map((o) => {
+                    const topic = course.topics.find((t) => t.id === o.topicId);
+                    return (
+                      <div key={o.id} className="flex items-center justify-between gap-[12px] rounded-[12px] bg-alice px-[12px] py-[8px]" data-part="chat-spot" data-id={o.id}>
+                        <span className="flex min-w-0 flex-col">
+                          <span className="text-[15px] text-prussian">{o.name}</span>
+                          <span className="text-[13px] text-prussian/65">
+                            {topic?.name ?? "a topic"}
+                            {topic?.addedBy === "connector" && topic.review === "proposed" ? " · new topic" : ""}
+                          </span>
+                        </span>
+                        <span className="flex shrink-0 gap-[14px]">
+                          <TextAction onClick={() => edit((s) => keepChatSpot(s, o.id))}>Keep</TextAction>
+                          <TextAction tone="danger" onClick={() => edit((s) => deleteChatSpot(s, o.id))}>
+                            Delete
+                          </TextAction>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </Card>
+              </motion.section>
+            )}
+
             {(pending.uncertainTopics.length > 0 || pending.uncertainObjectives.length > 0) && (
               <motion.section variants={fadeUp} className="flex flex-col gap-[12px]">
                 <h2 className="text-[22px] font-bold text-prussian">Possible duplicates</h2>
@@ -285,7 +322,7 @@ function NewTopic({
             <li key={o.id} className="flex items-center justify-between gap-[12px] rounded-[12px] bg-alice px-[12px] py-[8px]">
               <span className="flex min-w-0 items-center gap-[8px]">
                 <span className="text-[15px] text-prussian">{o.name}</span>
-                <OriginPill origin={o.origin} />
+                <OriginPill origin={o.origin} addedBy={o.addedBy} />
               </span>
               <TextAction tone="danger" onClick={() => onRejectObjective(o.id)}>
                 Reject

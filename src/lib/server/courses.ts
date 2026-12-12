@@ -6,8 +6,8 @@
  * leave it out from then on, and its slug is free for a new course. Its unfinished jobs stop.
  */
 import { VARIANT_CYCLE, placeIslands } from "@/lib/course/islands";
-import { COURSE_NAME_MAX, type CourseSchedule, shortName, slugify } from "@/lib/data";
-import { CourseScheduleSchema } from "@/lib/supabase/app-rows";
+import { COURSE_NAME_MAX, type CourseSchedule, type ReviewConfig, shortName, slugify } from "@/lib/data";
+import { CourseScheduleSchema, ReviewConfigSchema } from "@/lib/supabase/app-rows";
 import type { Json } from "@/lib/supabase/database.types";
 import { sanitize } from "@/lib/untrusted/sanitize";
 import type { OrcaSupabase } from "@/lib/supabase/server";
@@ -35,7 +35,7 @@ export function cleanCourseName(raw: string): string {
 }
 
 /** Create a course for the student; review settings inherit the account's (null). `name` must already be clean. */
-export async function createCourse(db: OrcaSupabase, ownerId: string, name: string, extra: { schedule?: CourseSchedule | null; notes?: string | null } = {}): Promise<{ id: string; slug: string; name: string }> {
+export async function createCourse(db: OrcaSupabase, ownerId: string, name: string, extra: { schedule?: CourseSchedule | null; notes?: string | null; review?: ReviewConfig | null } = {}): Promise<{ id: string; slug: string; name: string }> {
   // A slug taken between the read and the insert (two creates at once) breaks the unique index: read again and retry.
   for (let attempt = 0; ; attempt++) {
     const { data: mine, error } = await db.from("courses").select("id, slug").eq("owner_id", ownerId).is("deleted_at", null).order("created_at");
@@ -47,7 +47,7 @@ export async function createCourse(db: OrcaSupabase, ownerId: string, name: stri
     const id = crypto.randomUUID();
     const pos = placeIslands([...mine.map((c) => c.id), id])[mine.length];
     const schedule = extra.schedule ? (CourseScheduleSchema.parse(extra.schedule) as unknown as Json) : null;
-    const row = { id, owner_id: ownerId, slug, name, short: shortName(name), variant: VARIANT_CYCLE[mine.length % VARIANT_CYCLE.length], pos_x: pos.x, pos_y: pos.y, trail: null, review_config: null, schedule, orca_notes: extra.notes ?? null };
+    const row = { id, owner_id: ownerId, slug, name, short: shortName(name), variant: VARIANT_CYCLE[mine.length % VARIANT_CYCLE.length], pos_x: pos.x, pos_y: pos.y, trail: null, review_config: extra.review ? (ReviewConfigSchema.parse(extra.review) as unknown as Json) : null, schedule, orca_notes: extra.notes ?? null };
     const inserted = await db.from("courses").insert(row);
     if (!inserted.error) return { id, slug, name };
     if (inserted.error.code !== "23505" || attempt >= 2) throw new Error(`Couldn't create the course: ${inserted.error.message}`);

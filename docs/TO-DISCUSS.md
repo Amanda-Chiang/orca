@@ -6,6 +6,29 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Weak spots from the chat: assumptions (2026-12-11)
+
+The connector's `add_weak_spots` (v0.7) adds a weak spot the course has no objective for, without the
+student confirming first; it shows under Review → "From your AI chats" with Keep and Delete (plan
+`docs/superpowers/plans/2026-12-11-connector-weak-spots-and-settings.md`). Assumed, for the owner to confirm:
+- Strength defaults to struggled (in rotation, back to learning); the AI can pass `check` for "check me".
+- Delete is the existing rejection (the objective is archived): it leaves rotation, and the chat is
+  refused if it tries to add the same name again. A topic the chat made goes with its last weak spot.
+- Keep confirms the objective (and a topic the chat made with it). The weak spot is in reviews from the
+  start either way: review is only where the student says no.
+- At most 5 spots a call and 20 new objectives a course in 24 hours (`LIMITS.weakSpotsPerDay`).
+- Chat-made objectives are inferred (no material teaches them yet), so Orca can't write their questions:
+  the AI writes about 2 each with `add_questions` (stored without an anchor), and `next_questions` names
+  any such objective in `needsQuestions` instead of starting a top-up. A later upload that teaches one
+  matches it by name and adds its pages as a signal, but doesn't take it over: it stays inferred,
+  proposed and the chat's (`added_by`), so it stays under "From your AI chats" until the student keeps
+  or deletes it (`tests/pipeline/run.test.ts`).
+- `added_by` is kept as its own column (owner, 2026-12-12), not worked out from a missing `run_id`,
+  so a future path that makes objectives outside an upload doesn't read as the chat's.
+- Matching is course-wide: an objective the course already has is flagged where it is, whatever topic
+  the AI names.
+- No per-course marker description: the app has none, so `markerNotes` stays account-wide.
+
 ### Recommended pace before an exam: assumptions (2026-12-01)
 
 Course settings show a recommended quick review and dive cadence for the next exam, linked so

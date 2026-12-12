@@ -133,6 +133,29 @@ export function rejectObjective(s: CourseStructure, id: string): CourseStructure
   return withObjectives(s, [id], (o) => ({ ...without(o, "archivedWithTopic", "archivedWithMaterial"), review: "archived" }));
 }
 
+/**
+ * Keep a weak spot the AI chat added (Review, "From your AI chats"): the objective is confirmed, and
+ * so is its topic when the chat made that too and it's still waiting for review.
+ */
+export function keepChatSpot(s: CourseStructure, id: string): CourseStructure {
+  const o = objectiveOf(s, id);
+  const next = withObjectives(s, [id], (x) => ({ ...without(x, "uncertain"), review: "confirmed" }));
+  const t = topicOf(next, o.topicId);
+  return t.addedBy === "connector" && t.review === "proposed" ? withTopic(next, t.id, (x) => ({ ...x, review: "confirmed" })) : next;
+}
+
+/**
+ * Delete a weak spot the AI chat added: the objective is rejected (archived, so the chat can't add
+ * it again), and a topic the chat made with it goes too once nothing live is left in it.
+ */
+export function deleteChatSpot(s: CourseStructure, id: string): CourseStructure {
+  const o = objectiveOf(s, id);
+  const next = rejectObjective(s, id);
+  const t = topicOf(next, o.topicId);
+  const left = objectiveIdsIn(next, t.id).some((x) => next.objectives[x].review !== "archived" && !next.objectives[x].mergedInto);
+  return t.addedBy === "connector" && t.review !== "archived" && !left ? withTopic(next, t.id, (x) => ({ ...x, review: "archived" })) : next;
+}
+
 /** Undo a rejection or a merge. The student chose to keep it, so it comes back confirmed. */
 export function restoreObjective(s: CourseStructure, id: string): CourseStructure {
   const o = objectiveOf(s, id);

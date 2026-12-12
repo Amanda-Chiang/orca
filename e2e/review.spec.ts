@@ -45,7 +45,7 @@ const STATE: SeedState = {
 
 // The uploads test seeds its own state (with runs).
 test.beforeEach(async ({ student }, info) => {
-  if (!info.title.startsWith("the course's uploads")) await seedState(student, STATE);
+  if (!info.title.startsWith("the course's uploads") && !info.title.startsWith("weak spots from the chat")) await seedState(student, STATE);
 });
 
 test("the course page always has Uploads; with nothing building it shows no count, and it opens on the Review tab when there's something to review", async ({ page }) => {
@@ -205,4 +205,38 @@ test("when a save fails, the change queued behind it is cancelled too and the sc
   const s = await stored(page, student);
   expect(s.courses[0].topics.find((t: Topic) => t.id === id.C)).toMatchObject({ review: "proposed", uncertain: { candidateId: id.B } });
   expect(s.objectives[ID][id.b3].uncertain).toMatchObject({ candidateId: id.b1 });
+});
+
+test("weak spots from the chat: listed under From your AI chats, kept or deleted; a chat topic goes with its last one", async ({ page, student }) => {
+  const chat = ids("course", "A", "T", "a1", "a2", "t1", "t2");
+  await seedState(student, {
+    courses: [{ id: chat.course, slug: SLUG, name: "Logic", short: "LOG", variant: "circuit", pos: { x: 70, y: 110 }, topics: laidOut([topic(chat.A, "Boolean Algebra", "confirmed"), topic(chat.T, "Timing diagrams", "proposed", { summary: "Setup and hold.", addedBy: "connector" })]) }],
+    configs: { [chat.course]: STATE.configs![ID] },
+    materials: [fixtureMaterial(chat.course)],
+    objectives: {
+      [chat.course]: {
+        [chat.a1]: objective(chat.a1, chat.A, "Simplify with absorption"),
+        [chat.a2]: objective(chat.a2, chat.A, "Spot a static hazard", { review: "proposed", origin: "inferred", addedBy: "connector" }),
+        [chat.t1]: objective(chat.t1, chat.T, "Read setup time off a waveform", { review: "proposed", origin: "inferred", addedBy: "connector" }),
+        [chat.t2]: objective(chat.t2, chat.T, "Find the critical path", { review: "proposed", origin: "inferred", addedBy: "connector" }),
+      },
+    },
+  });
+  await page.goto(`/course/${SLUG}/review?tab=review`);
+  const rows = page.locator("[data-part=chat-spot]");
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator("[data-part=new-topic]")).toHaveCount(0);
+  await expect(rows.filter({ hasText: "Read setup time off a waveform" })).toContainText("Timing diagrams · new topic");
+
+  await page.locator(`[data-part=chat-spot][data-id="${chat.a2}"]`).getByRole("button", { name: "Keep" }).click();
+  await page.locator(`[data-part=chat-spot][data-id="${chat.t1}"]`).getByRole("button", { name: "Delete" }).click();
+  await page.locator(`[data-part=chat-spot][data-id="${chat.t2}"]`).getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("Nothing to review.")).toBeVisible();
+
+  const s = await stored(page, student);
+  const o = s.objectives[chat.course];
+  expect([o[chat.a2].review, o[chat.t1].review, o[chat.t2].review]).toEqual(["confirmed", "archived", "archived"]);
+  expect(s.courses[0].topics.find((t: Topic) => t.id === chat.T)?.review).toBe("archived");
+  await page.goto(`/course/${SLUG}/objectives`);
+  await expect(page.getByText("From your AI chat").first()).toBeVisible();
 });
