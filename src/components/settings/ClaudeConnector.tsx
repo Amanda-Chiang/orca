@@ -246,7 +246,7 @@ function NewLinkDialog({ open, onClose, onMade }: { open: boolean; onClose: () =
           <p className="text-[13px] font-semibold text-prussian">Shown once. Paste it as the connector URL, no sign-in:</p>
           <ul className="flex flex-col gap-[2px] text-[13px] font-medium text-prussian" data-part="connector-steps">
             <li><b>Claude:</b> Settings → Connectors → Add custom connector.</li>
-            <li><b>ChatGPT:</b> Settings → Connectors → Create (turn on developer mode first), paste it as the MCP server URL.</li>
+            <li><b>ChatGPT</b> (web only): chatgpt.com/plugins → + → Add custom MCP server. Name it Orca, paste it under Connection, choose No authentication, tick the warning, then Create as a plugin and install it. In a chat, type @ and pick Orca.</li>
           </ul>
           <code className="break-all rounded-[12px] border-2 border-alice-deep bg-alice px-[12px] py-[8px] text-[12px] text-prussian" data-part="connector-url">{url}</code>
           <div className="flex items-center gap-[10px]">
