@@ -30,6 +30,28 @@ export function pendingReview(topics: readonly Topic[], objectives: Readonly<Rec
   return { topics: proposed, fromChat, uncertainTopics, uncertainObjectives, count: proposed.length + fromChat.length + uncertainTopics.length + uncertainObjectives.length };
 }
 
+/** What waits for review, as the AI connector lists it (`course_state.toReview`): names and ids, at most `limit` of each. */
+export interface ReviewList {
+  count: number;
+  topics: Array<{ id: string; name: string; objectives: Array<{ id: string; name: string }> }>;
+  duplicates: Array<{ kind: "topic" | "objective"; id: string; name: string; candidateId: string; candidate: string; reasoning: string }>;
+  fromChat: Array<{ objectiveId: string; name: string; topicId: string; topic: string }>;
+}
+
+export function reviewList(topics: readonly Topic[], objectives: Readonly<Record<string, Objective>>, limit = 20): ReviewList {
+  const p = pendingReview(topics, objectives);
+  const topicName = (id: string) => topics.find((t) => t.id === id)?.name ?? id;
+  return {
+    count: p.count,
+    topics: p.topics.slice(0, limit).map((t) => ({ id: t.id, name: t.name, objectives: Object.values(objectives).filter((o) => o.topicId === t.id && o.review !== "archived").map((o) => ({ id: o.id, name: o.name })) })),
+    duplicates: [
+      ...p.uncertainTopics.map((t) => ({ kind: "topic" as const, id: t.id, name: t.name, candidateId: t.uncertain!.candidateId, candidate: topicName(t.uncertain!.candidateId), reasoning: t.uncertain!.reasoning })),
+      ...p.uncertainObjectives.map((o) => ({ kind: "objective" as const, id: o.id, name: o.name, candidateId: o.uncertain!.candidateId, candidate: objectives[o.uncertain!.candidateId]?.name ?? o.uncertain!.candidateId, reasoning: o.uncertain!.reasoning })),
+    ].slice(0, limit),
+    fromChat: p.fromChat.slice(0, limit).map((o) => ({ objectiveId: o.id, name: o.name, topicId: o.topicId, topic: topicName(o.topicId) })),
+  };
+}
+
 /** A course's uploads (their pipeline runs; top-ups and dives aren't uploads), newest first. */
 export function courseUploads(runs: readonly PipelineRun[], courseId: string): PipelineRun[] {
   return runs.filter((r) => r.courseId === courseId && (r.kind ?? "upload") === "upload").sort((a, b) => b.at.localeCompare(a.at));

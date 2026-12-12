@@ -20,11 +20,14 @@ import { LIMITS } from "../limits.ts";
 import { checkNotes } from "../pipeline/notes.ts";
 import type { ScreenHit } from "../untrusted/screen.ts";
 import type { CalendarDay } from "../calendar/days.ts";
+import type { TopicEdit } from "../course/topic-edits.ts";
+import type { ReviewList } from "../course/review.ts";
+import type { StudyTimer } from "../study-timer.ts";
 import type { WeakSpotInput, WeakSpotOutcome } from "../course/weak-spots.ts";
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-export const SERVER_INFO = { name: "orca", version: "0.7" } as const;
+export const SERVER_INFO = { name: "orca", version: "0.8" } as const;
 
 /** What Claude is told when it connects: the study session as a script; the tool descriptions do the rest. */
 /**
@@ -112,7 +115,7 @@ export const INSTRUCTIONS =
   "student gives you in the chat. When they attach or paste course material (slides, notes, a " +
   "syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: " +
   "the text when you can read all of it, else file true for an upload link; a past or practice exam " +
-  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
+  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides, and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
   "ask what the professor said it covers, whether there's a practice exam or study guide " +
   "(add_material: pasted text, or file true for an upload link; past and practice exams are held " +
   "back), and what the student is worried about (flag_check with strength struggled); then record " +
@@ -343,6 +346,10 @@ export interface CourseState {
   review: { config: ReviewConfig; inherited: boolean } | { error: string };
   /** The student's day, YYYY-MM-DD, in their timezone. */
   today: string;
+  /** What waits for the student's review (the app's Review tab): new topics, possible duplicates, weak spots added from chats. */
+  toReview: ToReview;
+  /** The study timer running now (any course), with its minutes so far; null when none runs. */
+  timer: TimerLine | null;
   exams: ExamLine[];
   topics: TopicLine[];
   /** Every live objective (detail "full"); left out for "summary". */
@@ -562,6 +569,25 @@ export interface Preferences {
   reviewDefaults: ReviewConfig;
 }
 
+/** What waits for review in a course, as the Review tab lists it (at most 20 of each). */
+export type ToReview = ReviewList;
+
+/** A study timer with its minutes (so far, or recorded). */
+export type TimerLine = StudyTimer & { minutes: number };
+
+/** What edit_topics or edit_objectives changed, in order, and what's left to review. */
+export interface EditResult {
+  done: string[];
+  toReview: number;
+}
+
+/** The study timer after study_timer: the one running, and the one just recorded (stop). */
+export interface TimerResult {
+  running: TimerLine | null;
+  recorded?: TimerLine;
+  note?: string;
+}
+
 /** What add_weak_spots did with each spot, in order: created (proposed, in review), existing (flagged), or refused (why). */
 export interface AddWeakSpotsResult {
   spots: Array<WeakSpotOutcome & { flaggedAs?: string }>;
@@ -666,6 +692,10 @@ export interface ConnectorTools {
   addWeakSpots(courseId: string, spots: Array<WeakSpotInput & { said: string }>, strength: FlagStrength): Promise<AddWeakSpotsResult | { error: string }>;
   /** Exams, due dates, class meetings and review and dive days from `from` to `to` (the student's days). */
   calendar(range: { from?: string; to?: string }): Promise<CalendarResult | { error: string }>;
+  /** Review topics and objectives (confirm, reject, restore, merge) or rename a topic, as the app does; all or nothing. A new name arrives cleaned and screened. */
+  editStructure(courseId: string, edits: TopicEdit[]): Promise<EditResult | { error: string }>;
+  /** Start (a course, optionally an exam), stop, discard, or read the study timer. */
+  studyTimer(action: "start" | "stop" | "discard" | "status", target: { courseId?: string; examId?: string }): Promise<TimerResult | { error: string }>;
 }
 
 /* ── Tool list, as Claude sees it ── */
@@ -1080,6 +1110,86 @@ export const TOOLS = [
         from: { type: "string", description: "YYYY-MM-DD, the first day (default today, the student's day)." },
         to: { type: "string", description: "YYYY-MM-DD, the last day (default 30 days after from)." },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "edit_topics",
+    description:
+      "Review or tidy the course's topics, as the student would in Orca's Review tab: confirm a new topic (its new objectives with it), " +
+      "reject one (it and its objectives leave the course; restore brings them back), restore, rename, or merge one into another " +
+      "(its objectives and questions move over; a merge can't be undone). Only when the student asks: name what you'll change and " +
+      "confirm a merge or a reject with them first. Changes apply in order, all or none. course_state's toReview lists what's waiting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        courseId: UUID,
+        changes: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              action: { type: "string", enum: ["confirm", "reject", "restore", "rename", "merge"] },
+              topicId: { ...UUID, description: "The topic to change (an id from course_state)." },
+              name: { type: "string", description: "rename: the new name (1 to 50 characters)." },
+              intoTopicId: { ...UUID, description: "merge: the topic it merges into." },
+            },
+            required: ["action", "topicId"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["courseId", "changes"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "edit_objectives",
+    description:
+      "Review the course's objectives, as the student would in Orca: confirm one, reject one (it stops coming up, and uploads " +
+      "and add_weak_spots won't bring it back; restore undoes it), restore, or merge one into another (a duplicate: its questions and " +
+      "answers count for the other). A weak spot added from a chat is kept (confirm) or deleted (reject) with its topic as Review does. " +
+      "Only when the student asks; confirm a reject or merge with them first. Changes apply in order, all or none.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        courseId: UUID,
+        changes: {
+          type: "array",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              action: { type: "string", enum: ["confirm", "reject", "restore", "merge"] },
+              objectiveId: { ...UUID, description: "The objective to change (an id from course_state, detail full)." },
+              intoObjectiveId: { ...UUID, description: "merge: the objective it merges into." },
+            },
+            required: ["action", "objectiveId"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["courseId", "changes"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "study_timer",
+    description:
+      "Orca's study timer, the same one as the app's (its minutes count on Your progress, once where they overlap a logged sitting). " +
+      "start (courseId, optionally examId) when the student sits down to study and wants it timed; stop when they're done (under a minute " +
+      "isn't recorded; it stops counting by itself after 4 hours); discard drops it unrecorded; status reads it. One runs at a time, any course.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["start", "stop", "discard", "status"] },
+        courseId: { ...UUID, description: "start: the course studied." },
+        examId: { ...UUID, description: "start: the exam it's for, optional." },
+      },
+      required: ["action"],
       additionalProperties: false,
     },
   },
@@ -1806,6 +1916,48 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
           if (args[k] !== undefined && !isDayString(args[k])) return toolText({ error: `${k} is a day, YYYY-MM-DD.` }, true);
         }
         const out = await tools.calendar({ ...(args.from !== undefined ? { from: args.from as string } : {}), ...(args.to !== undefined ? { to: args.to as string } : {}) });
+        return toolText(out, "error" in out);
+      }
+      case "edit_topics":
+      case "edit_objectives": {
+        if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
+        if (!Array.isArray(args.changes) || args.changes.length < 1 || args.changes.length > 20) return toolText({ error: "changes is 1 to 20 changes." }, true);
+        const topics = name === "edit_topics";
+        const edits: TopicEdit[] = [];
+        for (const [i, raw] of (args.changes as unknown[]).entries()) {
+          const at = `changes[${i}]`;
+          if (!isObject(raw)) return toolText({ error: `${at} is { action, ${topics ? "topicId" : "objectiveId"}, … }.` }, true);
+          const id = topics ? raw.topicId : raw.objectiveId;
+          if (!isUuid(id)) return toolText({ error: `${at}.${topics ? "topicId" : "objectiveId"} must be an id from course_state.` }, true);
+          const allowed = topics ? ["topicId", "action", "name", "intoTopicId"] : ["objectiveId", "action", "intoObjectiveId"];
+          const extra = Object.keys(raw).find((k) => !allowed.includes(k));
+          if (extra) return toolText({ error: `${at} doesn't take ${extra}.` }, true);
+          const action = raw.action;
+          if (action === "confirm" || action === "reject" || action === "restore") {
+            if (raw.name !== undefined || raw.intoTopicId !== undefined || raw.intoObjectiveId !== undefined) return toolText({ error: `${at}: ${action} takes only the id.` }, true);
+            edits.push(topics ? { action, topicId: id } : { action, objectiveId: id });
+          } else if (action === "merge") {
+            const into = topics ? raw.intoTopicId : raw.intoObjectiveId;
+            if (!isUuid(into)) return toolText({ error: `${at}: merge needs ${topics ? "intoTopicId" : "intoObjectiveId"}, an id from course_state.` }, true);
+            edits.push(topics ? { action, topicId: id, intoTopicId: into } : { action, objectiveId: id, intoObjectiveId: into });
+          } else if (action === "rename" && topics) {
+            if (typeof raw.name !== "string" || raw.name.trim().length === 0 || raw.name.length > COURSE_NAME_MAX) return toolText({ error: `${at}.name is 1 to ${COURSE_NAME_MAX} characters.` }, true);
+            const clean = await screenText(tools, raw.name, COURSE_NAME_MAX, "topic name");
+            if (!clean.ok) return toolText({ error: clean.error }, true);
+            if (!clean.text) return toolText({ error: `${at}.name has nothing readable in it.` }, true);
+            edits.push({ action, topicId: id, name: clean.text });
+          } else return toolText({ error: `${at}.action is ${topics ? "confirm, reject, restore, rename or merge" : "confirm, reject, restore or merge"}.` }, true);
+        }
+        const out = await tools.editStructure(args.courseId, edits);
+        return toolText(out, "error" in out);
+      }
+      case "study_timer": {
+        const action = args.action;
+        if (action !== "start" && action !== "stop" && action !== "discard" && action !== "status") return toolText({ error: "action is start, stop, discard or status." }, true);
+        if (action === "start" && !isUuid(args.courseId)) return toolText({ error: "start needs courseId, a course id from course_state." }, true);
+        if (args.examId !== undefined && (action !== "start" || !isUuid(args.examId))) return toolText({ error: "examId goes with start, an exam id from course_state." }, true);
+        if (action !== "start" && args.courseId !== undefined) return toolText({ error: "courseId goes with start." }, true);
+        const out = await tools.studyTimer(action, { ...(args.courseId !== undefined ? { courseId: args.courseId as string } : {}), ...(args.examId !== undefined ? { examId: args.examId as string } : {}) });
         return toolText(out, "error" in out);
       }
       case "material_for": {

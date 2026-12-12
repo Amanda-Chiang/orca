@@ -9,6 +9,10 @@ import { addQuestions } from "@/lib/server/connector/add-questions";
 import { setCourse } from "@/lib/server/connector/set-course";
 import { readReview, reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
 import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
+import { editStructure } from "@/lib/server/connector/edit-structure";
+import { studyTimer, timerLine } from "@/lib/server/connector/study-timer";
+import { runningTimer } from "@/lib/server/study-timer";
+import { reviewList } from "@/lib/course/review";
 import { calendar } from "@/lib/server/connector/calendar";
 import { checkNotes } from "@/lib/pipeline/notes";
 import { LIMITS } from "@/lib/limits";
@@ -155,8 +159,9 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     const course = await owns(courseId);
     if (!course) return null;
     const [topics, objectives, questions, exams, profile, snapshots, feedback, runs, budget, materials] = await Promise.all([
-      db.from("topics").select("id, name, review, merged_into, sort_order").eq("owner_id", ownerId).eq("course_id", courseId),
-      db.from("objectives").select("id, topic_id, name, review, merged_into, material_id, signals").eq("owner_id", ownerId).eq("course_id", courseId),
+      // Whole rows: toReview reads them as the app does (pendingReview).
+      db.from("topics").select("*").eq("owner_id", ownerId).eq("course_id", courseId),
+      db.from("objectives").select("*").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("questions").select("id, objective_id, deep").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("exams").select("id, title, date, topic_ids, cramming, scope").eq("owner_id", ownerId).eq("course_id", courseId).order("date"),
       db.from("profiles").select("timezone, orca_notes, default_review_config").eq("owner_id", ownerId).maybeSingle(),
@@ -255,6 +260,8 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       notes: { account: readNotes(profile.data?.orca_notes ?? null, LIMITS.notesChars), course: readNotes(course.orca_notes, LIMITS.notesChars) },
       review: readReview(course.review_config, profile.data?.default_review_config ?? null, { userId: ownerId, courseId }),
       today,
+      toReview: reviewList((topics.data ?? []).map(topicFromRow), Object.fromEntries((objectives.data ?? []).map((o) => [o.id, objectiveFromRow(o)]))),
+      timer: await runningTimer(db, ownerId).then((t) => (t ? timerLine(t, at) : null)),
       exams: options.detail === "summary" || options.detail === "weak" ? examLines.map(summarised) : examLines,
       topics: topicLines,
       // weak: the summary plus only the weak spots (in rotation or waiting on a check), so a check-in fits on a screen.
@@ -584,6 +591,8 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     logProblem: (courseId, examId, attempt) => logProblem(db, ownerId, courseId, examId, attempt, now),
     addWeakSpots: (courseId, spots, strength) => addWeakSpots(db, ownerId, courseId, spots, strength, (c, ids, said, s) => tools.flagCheck(c, ids, said, s), now()),
     calendar: (range) => calendar(db, ownerId, range, now()),
+    editStructure: (courseId, edits) => editStructure(db, ownerId, courseId, edits),
+    studyTimer: (action, target) => studyTimer(db, ownerId, action, target, now()),
 
     async screened(hits) {
       await recordSecurityEvents(db, ownerId, "reflection_note", hits);
