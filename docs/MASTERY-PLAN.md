@@ -304,7 +304,7 @@ returns the key; when it can't grade, it hands the key over with `needsSelfGrade
 (`src/lib/connector/mcp.ts`, roadmap Phase 7). `log_study` and `get_material` below aren't built.
 The plan as first written:
 Orca exposes a small MCP server at `/api/mcp` with a per-student token. Students add it once to
-Claude.ai (Settings → Connectors, Pro and up) or ChatGPT (Apps & Connectors, developer mode).
+Claude.ai (Settings → Connectors, Pro and up) or ChatGPT (chatgpt.com/plugins → Add custom MCP server, on the web; Developer mode is gone since late 2026).
 Tools:
 - `log_study(topicOrObjective, note, confusion: boolean)` — the model calls this when the student
   works on course material; records a connector signal (raises priority, never counts toward mastery).
