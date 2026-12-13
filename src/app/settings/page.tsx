@@ -83,7 +83,7 @@ function ConnectorRequest() {
     <div className="flex min-w-0 self-end items-center gap-[12px] px-[4px]" data-part="connector-request">
       <p className="text-[14px] font-medium text-wisteria-deep">
         Missing a connector you&apos;d use?{" "}
-        <FeedbackButton variant="text" label="Request a connector" noteTemplate="Request connector for " />
+        <FeedbackButton variant="text" label="Request a connector" question="" noteTemplate="Request connector for " />
       </p>
     </div>
   );

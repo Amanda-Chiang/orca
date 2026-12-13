@@ -111,7 +111,7 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
           ) : (
             <>
               <div className="flex flex-wrap items-center gap-[10px] pr-[24px]">
-                <span className="text-[14px] font-bold">{question}</span>
+                {question && <span className="text-[14px] font-bold">{question}</span>}
                 <span className="flex gap-[6px]">
                   <Thumb kind="up" picked={rating} onPick={(r) => { setRating(r); if (!note.trim()) void submitQuick(r); }} />
                   <Thumb kind="down" picked={rating} onPick={(r) => setRating(r)} />
