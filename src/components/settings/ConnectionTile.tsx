@@ -43,7 +43,7 @@ export function ConnectionTile({ title, info, summary, status, actions, confirm,
       </h2>
       <div id={panelId} role="region" aria-labelledby={headingId} hidden={!open} data-part="connection-details">
         <div className="flex flex-col gap-[12px] px-[20px] pb-[20px]">
-          <p className="max-w-[640px] text-[13px] font-medium leading-relaxed text-wisteria-deep">{info}</p>
+          <p className="text-[13px] font-medium leading-relaxed text-wisteria-deep">{info}</p>
           <div className="break-words text-[13px] font-semibold leading-snug text-prussian">{status}</div>
           <div className="flex flex-wrap items-center gap-[10px] pt-[2px]">{actions}</div>
           {confirm}
