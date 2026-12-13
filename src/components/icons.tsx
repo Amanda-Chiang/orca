@@ -195,7 +195,10 @@ export function IconFlag({ size = 20, filled = false, ...props }: IconProps & { 
       {filled === "half" && <path d="M4.5 3.5h4.6v7.2H4.5Z" fill="currentColor" stroke="none" />}
       <path d="M4.5 17.5V3" />
       <path d="M4.5 3.5h9.2l-2.1 3.6 2.1 3.6H4.5" fill={filled === true ? "currentColor" : "none"} />
-      
+    </svg>
+  );
+}
+
 /** Figma's icon/chat asset: a speech bubble, used to leave feedback. */
 export function IconChat({ size = 26, ...props }: IconProps) {
   return (
