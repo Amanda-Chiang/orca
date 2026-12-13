@@ -45,6 +45,12 @@
 - Commit as the machine's git user. Fix-mode checks per commit: `npx next typegen` once in a fresh worktree, then `npx tsc --noEmit`, `npx eslint <changed files>`, and the task's tests. Run the merge gate once, at the end (Task 8).
 - Node: `export PATH=$HOME/.nvm/versions/node/v24.20.0/bin:$PATH`.
 
+## Owner additions (2026-12-13): debugging metadata and logs
+
+- **Debugging metadata on the audit log.** `connector_changes` also records which tool call made the change: `tool text` (at most 64 characters) and `request_id text` (at most 100), read from the `x-orca-tool` and `x-request-id` request headers by `private.request_header(name text)` (service role only, null otherwise; same trust check as `private.request_chat()`). The route sends them on the chat's client: `adminClient({ chatId, tool, requestId })`, where `tool` is a known tool name (from `CONNECTOR_TOOLS`, else omitted) and `requestId` is the request's `x-request-id` or a fresh UUID made by the route, also set on the `connector.call` log line as `requestId` so a change row and its log line can be joined.
+- **Log lines for chats** (registered in `EventData`, ids and codes only): `connector.chat` at `info` when a chat is started, mapped from an external id, or has its course set or turned off (`data: { how: "started" | "external" | "course" | "off", client }`, `ids: { chatId, linkId, courseId? }`); `connector.recap` at `info` when `chat_recap` answers (`data: { courses, moves, changes, more, ms }`, `ids: { chatId }`). The `connector.call` line carries `chatId`, `chatHow` and `requestId`.
+- **Backend tests for every new tool call:** `set_chat_course` and `chat_recap` each get unit tests in `tests/connector/mcp.test.ts` (validation and refusals with a fake store and fake tools), a route test in `tests/server/mcp-route.test.ts` (the log line, no student text), and steps in `check:connector` against the real database (Task 7).
+
 ## Assumptions to confirm with the owner (written to `docs/TO-DISCUSS.md` in Task 8)
 
 1. **"Before" in the recap** is the state replayed from the course's log before the chat's first call, and "after" is now. App answers given during the chat count toward "after". The recap says "since this chat started".
@@ -399,6 +405,12 @@ begin
 end $$;
 ```
 
+- [ ] **Step 3b: Debugging metadata (owner addition, 2026-12-13).** In the same migration:
+  - add `tool text check (char_length(tool) <= 64)` and `request_id text check (char_length(request_id) <= 100)` to `connector_changes`;
+  - add `private.request_header(name text) returns text` (stable, security definer, `search_path = ''`, execute revoked from public, anon and authenticated): null unless the request is the service role (the same check as `private.request_chat()`), else `nullif(current_setting('request.headers', true), '')::jsonb ->> lower(name)`;
+  - `private.log_chat_change()` fills `tool` with `left(private.request_header('x-orca-tool'), 64)` and `request_id` with `left(private.request_header('x-request-id'), 100)`;
+  - extend the pgTAP test: with `request.headers` carrying `x-orca-tool: set_exam` and `x-request-id: req-1` alongside the chat, the exam update's change row has `tool = 'set_exam'` and `request_id = 'req-1'` (raise `plan(9)` to `plan(11)`, one assertion each).
+
 - [ ] **Step 4: Run the tests and regenerate.** Run `npm run locked -- npm run test:db`, expecting PASS. Then `npm run locked -- npm run db:types && npx tsc --noEmit`.
 
 - [ ] **Step 5: Commit.**
@@ -514,6 +526,8 @@ export function adminClient(options: { chatId?: string } = {}): OrcaSupabase {
   });
 }
 ```
+
+**Owner addition (2026-12-13):** `adminClient` takes `{ chatId?: string; tool?: string; requestId?: string }` and sends `x-orca-chat`, `x-orca-tool` and `x-request-id` for whichever are given (no headers at all when none are). Extend the first test: `adminClient({ chatId, tool: "set_exam", requestId: "req-1" })` sends all three; `adminClient()` sends none.
 
 `src/lib/connector/chat.ts`: the declarations from Interfaces.
 
@@ -903,6 +917,10 @@ git commit -m "Connector: chatId on every tool, the chat's course (set_chat_cour
     }, { chats, client: agent === "other" ? null : agent }));
     ```
 
+  - **Owner addition (2026-12-13):**
+    - The route makes `requestId = request.headers.get("x-request-id")?.slice(0, 100) || crypto.randomUUID()`, sets it on the `connector.call` line, and builds the chat's client as `adminClient({ chatId, tool: knownTool(name) === "unknown" ? undefined : name, requestId })`. The tools factory therefore takes `(chatId, tool)`: change `handleRpc`'s factory type to `(chatId: string | null, tool: string) => ConnectorTools` and pass the call's tool name (Task 4's code calls `toolsAt(chat?.id ?? null, name)`; `initialize` and `tools/list` pass `""`).
+    - Register `"connector.chat": { how: "started" | "external" | "course" | "off"; client: string | null }` in `EventData`, and log it at `info` from the `chat` observation when `how` is `started` or `external`, and from a new observation `{ kind: "chat-course"; chatId: string; courseId: string | null }` that `handleRpc` emits after a successful `set_chat_course` (`how: courseId ? "course" : "off"`, `ids: { chatId, linkId, ...(courseId ? { courseId } : {}) }`). Add that observation to `RpcObservation` in `mcp.ts`.
+    - Route test cases: a `course_state` call with no `chatId` (stub `POST /rest/v1/connector_chats` to return a chat row) logs `connector.chat` with `how: "started"`; a `set_chat_course` with `"none"` (stub the chat select and update) logs `how: "off"`; the `connector.call` line carries `requestId`, `chatId` and `chatHow`.
   - Check `requestLog`'s `set` against its declared fields in `src/lib/server/log.ts`. If unknown keys are refused, declare `chatId` and `chatHow` there the way `linkId` is.
   - Update the route's header comment: the route never uses MCP sessions; a chat is Orca's own id (`src/lib/connector/chat.ts`).
 
@@ -1021,6 +1039,10 @@ git commit -m "MCP route: resolve the call's chat, give the tools a client that 
   5. Each list is cut at 50 entries, and the cut count is added to `more`.
 
   A Supabase error throws `new Error(\`Couldn't read the chat's <what>: ${error.message}\`)`. The route logs a thrown tool error as `connector.tool-fail` `threw`.
+
+  **Owner addition (2026-12-13):** `chatRecap` writes one `connector.recap` line at `info` through `logEvent` when it answers (register `"connector.recap": { courses: number; moves: number; changes: number; more: number; ms: number }` in `EventData`; `ids: { chatId }`, `userId: ownerId`, `source: "connector"`). The recap's `changes` labels may carry each change's `tool` when it isn't the call's own (for example `Renamed topic "A" → "B" (edit_topics)`); keep `tool` and `request_id` in `ChangeRow` (`tool: string | null; requestId: string | null`) so a debugging read has them.
+
+  **Backend test for the tool (owner addition):** `tests/server/chat-recap.test.ts` runs `chatRecap` against a stubbed `fetch` (pattern of `tests/server/connector-route.test.ts`) answering the chat, one confusion event, one answer, one exam, and one `connector_changes` row, with `supabaseSnapshotStore`'s reads stubbed as the evidence route test does (`grep -n "course_structure\|snapshot" tests/server/*.test.ts`); it asserts the recap's flagged weak spot, the exam under `added.exams`, the change label, the `connector.recap` line's counts, and that a Supabase error throws with the step named. If stubbing the snapshot store's reads is impractical, say so in the report and rely on `check:connector` steps 10–12 (Task 7) for the database path, keeping the pure tests.
 
 - [ ] **Step 5: Add the tool in `mcp.ts`.**
   - Add the tool:
