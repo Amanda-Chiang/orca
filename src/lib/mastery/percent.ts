@@ -14,6 +14,7 @@ const FADING_CAP = 0.8;
 
 /** 0–100. */
 export function masteryPercent(state: ObjectiveState | undefined): number {
+  if (state?.learningProgress !== undefined) return state.learningProgress ?? 0;
   if (!state || state.status === "unseen") return 0;
   if (state.status === "mastered" || state.status === "retired") {
     return state.recall === null ? 100 : Math.round(Math.max(0, Math.min(1, state.recall)) * 100);

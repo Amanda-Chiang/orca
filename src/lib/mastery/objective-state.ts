@@ -5,11 +5,12 @@
  * applyAnswer is the step; stateAt reads the result against the clock.
  */
 import { type Card, type Grade, Rating, type State, createEmptyCard, fsrs, generatorParameters } from "ts-fsrs";
+import { validateAssessment } from "./assessment.ts";
 import { flagStrength } from "./flags.ts";
-import type { AnswerEvent, ConfusionEvent, EvidenceEvent, Help, MarkEvent, ObjectiveState, ObjectiveStatus, Outcome, SignalEvent, UnflagEvent, WorkEvent } from "./types.ts";
+import type { AnswerEvent, AssessmentEvent, ConfusionEvent, EvidenceEvent, Help, MarkEvent, ObjectiveState, ObjectiveStatus, Outcome, ObjectiveRubric, SignalEvent, UnflagEvent, WorkEvent } from "./types.ts";
 
 export const MASTERY_RULES = {
-  /** Credited answers needed for mastery. */
+  /** Historical policy only: credited answers needed for mastery. Adaptive policy has no count gate. */
   requiredCredit: 3,
   /** Distinct days that credit must come from. */
   requiredDays: 2,
@@ -56,8 +57,10 @@ export const MASTERY_RULES = {
  * and signal events, and the connector-struggled flag source.
  * Version 5 (2026-11-22, owner): the student can mark a weak spot mastered (MarkEvent, markedCheckDays).
  * Version 6 (2026-12-13, owner): the student can un-flag a weak spot (UnflagEvent, applyUnflag).
+ * Version 7: adaptive assessment events separate demonstrated understanding from retention. New
+ * policy-2 attempts never grant quota-based mastery; historical unversioned attempts replay unchanged.
  */
-export const RULES_VERSION = 6;
+export const RULES_VERSION = 7;
 
 /** Deterministic (no fuzz), day-based (no same-day learning steps; sessions are daily), capped at 60 days. */
 export const FSRS_PARAMETERS = Object.freeze(
@@ -164,8 +167,28 @@ const toStored = (c: Card): StoredCard => ({
   last_review: c.last_review ? c.last_review.toISOString() : null,
 });
 
+/** Saved assessment state, derived solely from events and safe to cache in snapshots. */
+export interface AdaptiveAccumulator {
+  progress: number | null;
+  confirmed: boolean;
+  pending: boolean;
+  rubric: ObjectiveRubric | null;
+  assessmentId: string | null;
+  assessmentAt: string | null;
+  /** Event ids already fed to FSRS, so linked assessments never repeat the same retrieval. */
+  retrievalEventIds: string[];
+  reviewEnabled: boolean;
+  /** Logical ordering handles performances and contrary evidence recorded in the same millisecond. */
+  sequence: number;
+  contraryRevision: number | null;
+  retrievalRevisions: Record<string, number>;
+  retrievalTimes: Record<string, string>;
+}
+
 /** Everything the rules remember about one objective's history. Plain JSON, so it can be stored as a snapshot. */
 export interface ObjectiveAccumulator {
+  /** Absent for legacy histories. */
+  adaptive?: AdaptiveAccumulator;
   answered: number;
   /** ISO time of the last applied answer. */
   lastAt: string | null;
@@ -279,6 +302,7 @@ export function unaidedAttempt(e: AnswerEvent | WorkEvent): boolean {
 
 /** One step of the fold for an answer. Returns a new accumulator; never mutates the one it was given. */
 export function applyAnswer(acc: ObjectiveAccumulator, e: AnswerEvent, options: ObjectiveStateOptions): ObjectiveAccumulator {
+  if (e.policyVersion === 2 || acc.adaptive) return applyAdaptiveAttempt(acc, e);
   // Self-marked or hinted: assisted. Claude grading against the stored key (grader claude) with no
   // help, like Orca's own graders, is not.
   return applyAttempt(
@@ -294,11 +318,138 @@ export function applyAnswer(acc: ObjectiveAccumulator, e: AnswerEvent, options: 
  * answer it is graded; judged by Claude alone it is assisted (half credit, never verifies).
  */
 export function applyWork(acc: ObjectiveAccumulator, e: WorkEvent, options: ObjectiveStateOptions): ObjectiveAccumulator {
+  if (e.policyVersion === 2 || acc.adaptive) return applyAdaptiveAttempt(acc, e);
   return applyAttempt(
     acc,
     { id: e.id, at: e.at, objectiveId: e.objectiveId, questionId: e.id, tier: null, outcome: effectiveOutcome(e.outcome, e.help), assisted: e.basis === "claude" || e.help === "hint", source: e.source, sessionId: e.sessionId },
     options,
   );
+}
+
+/** The old bar is used only to preserve the last supported value on policy transition. */
+function legacyProgress(acc: ObjectiveAccumulator, at: Date): number {
+  if (!acc.inRotation) return !acc.verifiedUnaided && !acc.checkOpen ? 0 : Math.round(Math.max(0, Math.min(1, acc.credit / MASTERY_RULES.requiredCredit)) * 80);
+  const recall = acc.card === null ? null : scheduler.get_retrievability(toCard(acc.card), at, false);
+  if (acc.mastered && !acc.retired && (acc.missPending || (acc.checkDueAt !== null && at.getTime() >= Date.parse(acc.checkDueAt)))) return Math.round(Math.min(0.8, recall ?? 0.8) * 100);
+  if (acc.mastered) return recall === null ? 100 : Math.round(Math.max(0, Math.min(1, recall)) * 100);
+  return Math.round(Math.max(0, Math.min(1, acc.credit / MASTERY_RULES.requiredCredit)) * (acc.mixedUp ? 40 : 80));
+}
+
+function adaptiveOf(acc: ObjectiveAccumulator, at: Date): AdaptiveAccumulator {
+  return acc.adaptive ?? { progress: acc.lastAt === null ? null : legacyProgress(acc, at), confirmed: acc.mastered && acc.inRotation, pending: false, rubric: null, assessmentId: null, assessmentAt: null, retrievalEventIds: [], reviewEnabled: !acc.mastered || acc.inRotation, sequence: 0, contraryRevision: acc.missPending || (acc.inRotation && !acc.mastered) ? 0 : null, retrievalRevisions: {}, retrievalTimes: {} };
+}
+
+function ensureOrdered(acc: ObjectiveAccumulator, e: Pick<EvidenceEvent, "id" | "at">): number {
+  const t = timeOf(e);
+  if (acc.lastAt !== null && t < Date.parse(acc.lastAt)) throw new Error(`Evidence ${e.id} is older than the last event; rebuild from the log`);
+  return t;
+}
+
+/** Policy-2 answers are performance evidence, never a hidden numerical mastery quota. */
+function applyAdaptiveAttempt(acc: ObjectiveAccumulator, e: AnswerEvent | WorkEvent): ObjectiveAccumulator {
+  const t = ensureOrdered(acc, e);
+  const adaptive = adaptiveOf(acc, new Date(t));
+  if (adaptive.retrievalEventIds.includes(e.id)) return acc;
+  const sequence = adaptive.sequence + 1;
+  const outcome = effectiveOutcome(e.outcome, e.help);
+  const assisted = !unaidedAttempt(e);
+  const card = capInterval(scheduler.next(acc.card === null ? createEmptyCard(new Date(t)) : toCard(acc.card), new Date(t), gradeOf({ outcome, assisted })).card, t);
+  const next: ObjectiveAccumulator = {
+    ...acc, answered: acc.answered + 1, lastAt: e.at, card: toStored(card), markedByStudent: false,
+    adaptive: { ...adaptive, sequence, contraryRevision: outcome !== "correct" ? sequence : adaptive.contraryRevision, retrievalRevisions: { ...adaptive.retrievalRevisions, [e.id]: sequence }, retrievalTimes: { ...adaptive.retrievalTimes, [e.id]: e.at }, pending: true, retrievalEventIds: [...adaptive.retrievalEventIds, e.id], reviewEnabled: adaptive.reviewEnabled || outcome !== "correct" },
+  };
+  if (outcome === "correct" && !assisted) next.verifiedUnaided = true;
+  if (outcome !== "correct") next.inRotation = true;
+  if (acc.mastered && outcome === "incorrect") {
+    next.missPending = true;
+    next.missSessionId = e.sessionId;
+    next.retired = false;
+    next.checkDueAt = e.at;
+  } else if (acc.mastered && outcome === "correct" && !assisted && acc.checkDueAt !== null && t >= Date.parse(acc.checkDueAt)) {
+    next.spacedChecks += 1;
+    next.missPending = false;
+    next.missSessionId = null;
+    next.checkDueAt = e.source === "deep-review" ? stretchedDue(card, t, MASTERY_RULES.deepReviewStretch) : card.due.toISOString();
+    if (card.stability >= MASTERY_RULES.retireStabilityDays && next.spacedChecks >= MASTERY_RULES.retireAfterChecks) next.retired = true;
+  }
+  return next;
+}
+
+/** Apply a saved objective-level judgment; replay never asks a model to judge it again. */
+export function applyAssessment(acc: ObjectiveAccumulator, e: AssessmentEvent): ObjectiveAccumulator {
+  const t = ensureOrdered(acc, e);
+  const parsed = validateAssessment(e.assessment);
+  if (!parsed.ok) throw new Error(`Invalid assessment ${e.id}: ${parsed.error}`);
+  const a = parsed.assessment;
+  const previous = adaptiveOf(acc, new Date(t));
+  const sequence = previous.sequence + 1;
+  const linked = a.evidence.flatMap((item) => item.eventId ? [item.eventId] : []);
+  if (linked.some((id) => !previous.retrievalEventIds.includes(id))) throw new Error(`Assessment ${e.id} references performance not applied to this objective`);
+  const next: ObjectiveAccumulator = {
+    ...acc, lastAt: e.at,
+    adaptive: { ...previous, sequence, progress: a.targetProgress ?? previous.progress, pending: a.targetProgress === null, rubric: a.rubric, assessmentId: e.id, assessmentAt: e.at },
+  };
+  // An inconclusive assessment changes no supported judgment or retention state.
+  if (a.targetProgress === null) return next;
+  const unchangedRubric = previous.rubric !== null && previous.rubric.version === a.rubric.version && previous.rubric.objective === a.rubric.objective && JSON.stringify(previous.rubric.criteria) === JSON.stringify(a.rubric.criteria);
+  const preservesConfirmation = previous.confirmed && unchangedRubric && a.targetProgress === 100 && a.gaps.length === 0 && a.rubric.criteria.filter((c) => c.required).every((c) => a.judgments.some((j) => j.criterionId === c.id && j.verdict === "demonstrated"));
+  next.adaptive!.confirmed = a.confirmed || preservesConfirmation;
+  if (!a.confirmed) {
+    if (!next.adaptive!.confirmed && acc.mastered) {
+      next.mastered = false;
+      next.retired = false;
+      next.checkDueAt = null;
+      next.inRotation = true;
+      next.adaptive!.contraryRevision = sequence;
+      next.markedByStudent = false;
+    }
+    next.checkOpen = !next.adaptive!.confirmed && !next.inRotation;
+    return next;
+  }
+  // Only evidence that supports required independent judgments can supply a retrieval.
+  // Stable evidence ids and same-session content prevent rejudging one performance from counting twice.
+  const requiredIds = new Set(a.rubric.criteria.filter((c) => c.required).map((c) => c.id));
+  const supportingIds = new Set(a.judgments.filter((j) => requiredIds.has(j.criterionId)).flatMap((j) => j.evidenceIds));
+  const confirming = a.evidence.filter((item) => supportingIds.has(item.id) && item.help === "none");
+  const textKey = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+  const direct = confirming.filter((item) => !item.eventId);
+  const keys = direct.flatMap((item) => [`assessment-evidence:${item.id}`, `assessment-content:${e.sessionId}:${textKey(item.prompt)}\n${textKey(item.quote)}`]);
+  const freshDirect = direct.some((item) => !previous.retrievalEventIds.includes(`assessment-evidence:${item.id}`) && !previous.retrievalEventIds.includes(`assessment-content:${e.sessionId}:${textKey(item.prompt)}\n${textKey(item.quote)}`));
+  const directKeys = (item: (typeof confirming)[number]) => [`assessment-evidence:${item.id}`, `assessment-content:${e.sessionId}:${textKey(item.prompt)}\n${textKey(item.quote)}`];
+  const proofRevision = (item: (typeof confirming)[number]) => item.eventId ? previous.retrievalRevisions[item.eventId] : Math.max(...directKeys(item).map((key) => previous.retrievalRevisions[key] ?? -1));
+  const proofTime = (item: (typeof confirming)[number]) => item.eventId ? previous.retrievalTimes[item.eventId] : directKeys(item).map((key) => previous.retrievalTimes[key]).filter(Boolean).sort().at(-1);
+  const isFresh = (item: (typeof confirming)[number]) => !item.eventId && directKeys(item).every((key) => !previous.retrievalEventIds.includes(key));
+  const checkWasDue = acc.checkDueAt !== null && t >= Date.parse(acc.checkDueAt);
+  const sufficientNewProof = confirming.some((item) => {
+    const revision = isFresh(item) ? sequence : proofRevision(item);
+    const when = isFresh(item) ? e.at : proofTime(item);
+    return revision !== undefined && (previous.contraryRevision === null || revision > previous.contraryRevision)
+      && (!checkWasDue || (when !== undefined && Date.parse(when) >= Date.parse(acc.checkDueAt!)));
+  });
+  if ((previous.contraryRevision !== null || checkWasDue) && !sufficientNewProof) throw new Error(`Invalid assessment ${e.id}: confirmation needs a new independent performance after the contrary evidence or due review`);
+  const card = freshDirect ? toStored(capInterval(scheduler.next(acc.card === null ? createEmptyCard(new Date(t)) : toCard(acc.card), new Date(t), Rating.Good).card, t)) : acc.card;
+  if (card === null) throw new Error(`Confirmed assessment ${e.id} has no independent retrieval`);
+  const checkDue = acc.checkDueAt !== null && t >= Date.parse(acc.checkDueAt);
+  next.card = card;
+  next.mastered = true;
+  next.mixedUp = false;
+  next.lastMissQuestion = null;
+  next.verifiedUnaided = true;
+  next.checkOpen = false;
+  next.missPending = false;
+  next.missSessionId = null;
+  next.markedByStudent = false;
+  next.adaptive!.confirmed = true;
+  next.adaptive!.reviewEnabled = true;
+  next.adaptive!.retrievalEventIds = [...new Set([...previous.retrievalEventIds, ...keys])];
+  next.adaptive!.retrievalRevisions = { ...previous.retrievalRevisions, ...Object.fromEntries(keys.filter((key) => previous.retrievalRevisions[key] === undefined).map((key) => [key, sequence])) };
+  next.adaptive!.retrievalTimes = { ...previous.retrievalTimes, ...Object.fromEntries(keys.filter((key) => previous.retrievalTimes[key] === undefined).map((key) => [key, e.at])) };
+  if (!acc.mastered || checkDue || acc.missPending) next.checkDueAt = card.due;
+  if (acc.mastered && checkDue && freshDirect) {
+    next.spacedChecks += 1;
+    if (card.stability >= MASTERY_RULES.retireStabilityDays && next.spacedChecks >= MASTERY_RULES.retireAfterChecks) next.retired = true;
+  }
+  return next;
 }
 
 function applyAttempt(acc: ObjectiveAccumulator, e: GradedAttempt, options: ObjectiveStateOptions): ObjectiveAccumulator {
@@ -398,6 +549,11 @@ export function applyConfusion(acc: ObjectiveAccumulator, e: ConfusionEvent): Ob
     throw new Error(`Evidence ${e.id} is older than the last event applied to objective ${e.objectiveId}; rebuild its state from the log`);
   }
   if (flagStrength(e) === "check") {
+    if (acc.adaptive && acc.mastered) return {
+      ...acc, lastAt: e.at, retired: false,
+      adaptive: { ...acc.adaptive, sequence: acc.adaptive.sequence + 1, contraryRevision: acc.adaptive.sequence + 1, reviewEnabled: true },
+      checkDueAt: acc.checkDueAt !== null && Date.parse(acc.checkDueAt) < t ? acc.checkDueAt : e.at,
+    };
     if (!acc.inRotation) return { ...acc, lastAt: e.at, checkOpen: true };
     // The check is due now, or stays as overdue as it already was.
     if (acc.mastered) return { ...acc, lastAt: e.at, checkDueAt: acc.checkDueAt !== null && Date.parse(acc.checkDueAt) < t ? acc.checkDueAt : e.at, retired: false, markedByStudent: false };
@@ -427,6 +583,7 @@ function struggled(acc: ObjectiveAccumulator, at: string, t: number): ObjectiveA
   const card = acc.card === null ? null : toStored(capInterval(scheduler.next(toCard(acc.card), new Date(t), Rating.Again).card, t));
   return {
     ...acc,
+    ...(acc.adaptive ? { adaptive: { ...acc.adaptive, sequence: acc.adaptive.sequence + 1, contraryRevision: acc.adaptive.sequence + 1, confirmed: false, pending: true, reviewEnabled: true } } : {}),
     lastAt: at,
     card,
     inRotation: true,
@@ -461,10 +618,11 @@ export function applyMark(acc: ObjectiveAccumulator, e: MarkEvent): ObjectiveAcc
     throw new Error(`Evidence ${e.id} is older than the last event applied to objective ${e.objectiveId}; rebuild its state from the log`);
   }
   const checkDue = acc.missPending || (acc.checkDueAt !== null && t >= Date.parse(acc.checkDueAt));
-  if (acc.mastered && !checkDue) return { ...acc, lastAt: e.at };
+  if (acc.mastered && !checkDue) return { ...acc, ...(acc.adaptive ? { adaptive: { ...acc.adaptive, progress: 100, confirmed: true, pending: false, reviewEnabled: true } } : {}), lastAt: e.at };
   return {
     ...acc,
     lastAt: e.at,
+    ...(acc.adaptive ? { adaptive: { ...acc.adaptive, progress: 100, confirmed: true, pending: false, reviewEnabled: true } } : {}),
     inRotation: true,
     checkOpen: false,
     mastered: true,
@@ -489,12 +647,14 @@ export function applyUnflag(acc: ObjectiveAccumulator, e: UnflagEvent): Objectiv
   if (acc.lastAt !== null && t < Date.parse(acc.lastAt)) {
     throw new Error(`Evidence ${e.id} is older than the last event applied to objective ${e.objectiveId}; rebuild its state from the log`);
   }
-  return { ...acc, lastAt: e.at, inRotation: false, checkOpen: false, missPending: false, missSessionId: null, markedByStudent: false };
+  return { ...acc, ...(acc.adaptive ? { adaptive: { ...acc.adaptive, pending: false, reviewEnabled: false } } : {}), lastAt: e.at, inRotation: false, checkOpen: false, missPending: false, missSessionId: null, markedByStudent: false };
 }
 
 /** One step of the fold for any event. */
 export function applyEvidence(acc: ObjectiveAccumulator, e: EvidenceEvent, options: ObjectiveStateOptions): ObjectiveAccumulator {
   switch (e.kind) {
+    case "assessment":
+      return applyAssessment(acc, e);
     case "answer":
       return applyAnswer(acc, e, options);
     case "confusion":
@@ -513,7 +673,9 @@ export function applyEvidence(acc: ObjectiveAccumulator, e: EvidenceEvent, optio
 /** Read an accumulator against the clock. Fading is computed here, never by a timer. */
 export function stateAt(objectiveId: string, acc: ObjectiveAccumulator, now: Date): ObjectiveState {
   let status: ObjectiveStatus;
-  if (!acc.inRotation) status = acc.checkOpen ? "check-due" : acc.verifiedUnaided ? "verified" : "unseen";
+  if (acc.adaptive?.confirmed && acc.mastered && acc.adaptive.reviewEnabled) {
+    status = acc.retired ? "retired" : acc.missPending || (acc.checkDueAt !== null && now.getTime() >= Date.parse(acc.checkDueAt)) ? "fading" : "mastered";
+  } else if (!acc.inRotation) status = acc.checkOpen ? "check-due" : acc.verifiedUnaided ? "verified" : "unseen";
   else if (!acc.mastered) status = acc.mixedUp ? "mixed-up" : "learning";
   else if (acc.retired) status = "retired";
   else if (acc.missPending || (acc.checkDueAt !== null && now.getTime() >= Date.parse(acc.checkDueAt))) status = "fading";
@@ -522,6 +684,15 @@ export function stateAt(objectiveId: string, acc: ObjectiveAccumulator, now: Dat
   return {
     objectiveId,
     status,
+    ...(acc.adaptive ? {
+      learningProgress: acc.adaptive.progress,
+      confirmationPending: !acc.adaptive.confirmed && acc.adaptive.reviewEnabled,
+      assessmentPending: acc.adaptive.pending,
+      assessmentId: acc.adaptive.assessmentId,
+      assessmentAt: acc.adaptive.assessmentAt,
+      rubric: acc.adaptive.rubric,
+      inRotation: acc.inRotation,
+    } : {}),
     credit: acc.credit,
     creditDays: acc.creditDays.length,
     stabilityDays: acc.mastered && acc.card ? acc.card.stability : null,

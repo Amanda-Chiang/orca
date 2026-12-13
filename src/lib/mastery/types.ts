@@ -31,6 +31,8 @@ export interface AnswerEvent {
   topicId: string;
   objectiveId: string;
   questionId: string;
+  /** Absent/1 replays historical credit rules; 2 requires objective-level assessment. */
+  policyVersion?: 1 | 2;
   tier: QuestionTier | null;
   outcome: Outcome;
   grader: Grader;
@@ -62,6 +64,7 @@ export interface GraderNote {
  * solution or a known answer count as graded; Claude alone counts as assisted (half credit).
  */
 export interface WorkEvent {
+  policyVersion?: 1 | 2;
   kind: "work";
   id: string;
   /** ISO timestamp. */
@@ -160,8 +163,63 @@ export interface ConfusionEvent {
   page: number | null;
 }
 
+/** A course-grounded criterion. Rubric definitions are evidence, not per-learner course structure. */
+export interface AssessmentCriterion {
+  id: string;
+  description: string;
+  required: boolean;
+}
+export interface ObjectiveRubric {
+  version: string;
+  objective: string;
+  criteria: AssessmentCriterion[];
+}
+export type CriterionVerdict = "demonstrated" | "partial" | "not-demonstrated" | "unknown";
+export interface AssessmentJudgment {
+  criterionId: string;
+  verdict: CriterionVerdict;
+  evidenceIds: string[];
+  explanation: string;
+}
+/** The client's verbatim report; authenticity is not implied by structural validation. */
+export interface AssessmentEvidence {
+  id: string;
+  prompt: string;
+  quote: string;
+  help: Help;
+  basis: "official-solution" | "known-answer" | "rubric";
+  /** Existing answer/work event, when the performance has already been recorded. */
+  eventId?: string;
+}
+export interface AssessmentPayload {
+  idempotencyKey: string;
+  /** Current objective snapshot revision, checked atomically by the persistence layer. */
+  expectedRevision: number;
+  targetProgress: number | null;
+  rubric: ObjectiveRubric;
+  judgments: AssessmentJudgment[];
+  evidence: AssessmentEvidence[];
+  gaps: string[];
+  rationale: string;
+  confirmed: boolean;
+  guideVersion: string;
+  provenance?: { client?: string; model?: string };
+}
+export interface AssessmentEvent {
+  kind: "assessment";
+  id: string;
+  at: string;
+  courseId: string;
+  topicId: string;
+  objectiveId: string;
+  source: EvidenceSource;
+  sessionId: string;
+  policyVersion: 2;
+  assessment: AssessmentPayload;
+}
+
 /** The append-only learner log. Every learner-facing state is computed from it. */
-export type EvidenceEvent = AnswerEvent | ConfusionEvent | WorkEvent | SignalEvent | MarkEvent | UnflagEvent;
+export type EvidenceEvent = AnswerEvent | ConfusionEvent | WorkEvent | SignalEvent | MarkEvent | UnflagEvent | AssessmentEvent;
 
 /** The part of an objective the mastery code reads. */
 export type ObjectiveInfo = Pick<Objective, "id" | "topicId" | "name" | "review" | "mergedInto">;
@@ -174,6 +232,15 @@ export type ObjectiveInfo = Pick<Objective, "id" | "topicId" | "name" | "review"
 export type ObjectiveStatus = "unseen" | "verified" | "check-due" | "learning" | "mixed-up" | "mastered" | "fading" | "retired";
 
 export interface ObjectiveState {
+  /** For adaptive policy: demonstrated understanding, distinct from FSRS recall. */
+  learningProgress?: number | null;
+  confirmationPending?: boolean;
+  assessmentPending?: boolean;
+  assessmentId?: string | null;
+  assessmentAt?: string | null;
+  rubric?: ObjectiveRubric | null;
+  /** Explicit rotation membership: adaptive mastery can be visible without being a weak point. */
+  inRotation?: boolean;
   objectiveId: string;
   status: ObjectiveStatus;
   /** Credit toward mastery: 1 per first-try unaided correct question, 0.5 for self-marked or partial. */

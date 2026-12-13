@@ -146,6 +146,14 @@ const isWeak = (s: string) => s !== "unseen" && s !== "verified";
 function HistoryRow({ entry, questions }: { entry: HistoryEntry; questions: ReadonlyMap<string, QuizQuestion> }) {
   const e = entry.event;
   const [open, setOpen] = useState(false);
+  // Expanded assessment presentation is built with the History task; retain the evidence meanwhile.
+  if (e.kind === "assessment") return (
+    <li className="border-b border-alice/70 py-[9px] text-[14px]" data-part="history-assessment">
+      <p className="font-semibold">{shortDate(e.at)} · Understanding assessment · {entry.before}% → {entry.after}%</p>
+      <p className="whitespace-pre-wrap">{e.assessment.rationale}</p>
+      {e.assessment.evidence.map((quote) => <blockquote key={quote.id} className="whitespace-pre-wrap">{quote.quote}</blockquote>)}
+    </li>
+  );
   if (e.kind === "confusion" || e.kind === "mark" || e.kind === "unflag" || e.kind === "signal") {
     return (
       <li className="flex items-center gap-[12px] py-[6px] text-[13px] text-wisteria-deep" data-part="history-marker" data-kind={e.kind}>

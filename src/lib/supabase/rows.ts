@@ -84,6 +84,8 @@ export function eventToRow(e: EvidenceEvent): Omit<EvidenceRow, "owner_id"> {
   // chat_id: set by the database from the request's chat (stamp_chat); never by app code.
   const empty = { chat_id: null, question_id: null, tier: null, outcome: null, grader: null, source: null, session_id: null, material_id: null, note: null, flag_source: null, page: null, help: null, confidence: null, error_type: null, problem: null, basis: null, signal: null, grader_note: null };
   switch (e.kind) {
+    case "assessment":
+      throw new Error("Assessment persistence requires the adaptive evidence migration and row mapping.");
     case "answer":
       return { ...common, ...empty, question_id: e.questionId, tier: e.tier, outcome: e.outcome, grader: e.grader, source: e.source, session_id: e.sessionId, note: e.response ?? null, help: e.help ?? null, confidence: e.confidence ?? null, error_type: e.errorType ?? null, grader_note: e.graderNote ? { ...e.graderNote } : null };
     case "confusion":

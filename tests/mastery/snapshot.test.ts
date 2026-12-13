@@ -102,9 +102,11 @@ const RULES_HASHES: Record<number, string> = {
   // 2026-12-13 (owner): the student can un-flag a weak spot (UnflagEvent, applyUnflag). Logic only:
   // no constant moved, so the hash is version 5's (LOGIC_ONLY below).
   6: "f6da1fd47ff4d876a366429773ab31b51839c8176399c06e40ec8d2a968ece1f",
+  // Adaptive policy is explicit on new evidence; historical logs retain their exact behavior.
+  7: "f6da1fd47ff4d876a366429773ab31b51839c8176399c06e40ec8d2a968ece1f",
 };
 /** Versions that changed only the fold's logic (a new event kind), so they share the previous version's hash. */
-const LOGIC_ONLY = new Set([6]);
+const LOGIC_ONLY = new Set([6, 7]);
 
 /**
  * The golden log's accumulator under each RULES_VERSION, just before the confusion event and at the
@@ -185,6 +187,7 @@ GOLDEN[5] = {
 };
 // Version 6 adds the un-flag; a log without one folds as version 5 did.
 GOLDEN[6] = GOLDEN[5];
+GOLDEN[7] = GOLDEN[6];
 
 // Version 1 was hashed before flag strengths existed; from version 2 they're part of the rules.
 const rulesHash = () => createHash("sha256").update(JSON.stringify({ rules: MASTERY_RULES, fsrs: FSRS_PARAMETERS, flags: FLAG_STRENGTH })).digest("hex");
@@ -317,6 +320,7 @@ GOLDEN_FLAGS[5] = {
   end: { ...GOLDEN_FLAGS[3].end, markedByStudent: false },
 };
 GOLDEN_FLAGS[6] = GOLDEN_FLAGS[5];
+GOLDEN_FLAGS[7] = GOLDEN_FLAGS[6];
 
 test("the flags log reads check-due, verified, fading, mastered, fading, learning as it goes", () => {
   const statuses = FLAGS_LOG.map((e, i) => stateAt("o", replayObjective("o", FLAGS_LOG.slice(0, i + 1), GOLDEN_OPTIONS), new Date(Date.parse(e.at) + 60_000)).status);

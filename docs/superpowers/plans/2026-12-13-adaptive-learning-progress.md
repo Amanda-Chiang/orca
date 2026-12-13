@@ -1,0 +1,20 @@
+# Adaptive learning progress implementation
+
+Approved principles: objective-level AI assessments replace fixed credit increments, the 80% ceiling, question-count and day-count mastery gates for new evidence, across MCP chats and in-app practice. Tutor proposes an absolute 0–100 demonstrated-understanding estimate with an objective-specific rubric, exact quotes, assistance, remaining gaps and rationale. Mastery requires independent whole-objective evidence; one revealing unaided demonstration can suffice. 100% can remain confirmation pending. Keep retention/FSRS separate. Preserve the explicit manual override and seven-day check. Historical evidence retains its original interpretation.
+
+Worktree: `/private/tmp/orca-adaptive-learning-progress`, branch `adaptive-learning-progress`, based on fetched `origin/main` (2285ce9). Preserve dirty `instant-progress` and unrelated work. Fresh subagent per sequential task; root reviews changes/tests and resolves findings before starting the next task. Ask user for material newly discovered design choices. No production deployment in this task.
+
+1. Domain contract and rules: dedicated assessment events, versioned objective rubrics, independent confirmation, progress/retention separation, historical replay. Tests for immediate mastery, 100% pending, insufficient coverage, help, misconception resolution, unflagged mastery, FSRS, manual marks, historical compatibility.
+2. Persistence: append-only storage with ownership, atomic snapshots, idempotency and expected revision. Test malformed data, foreign/missing references, exact/conflicting retries, stale revisions, rollback and old events.
+3. MCP: record_assessment, course_state rubric/progress/confirmation/revision, shared guide, validated evidence and contradictions. Test protocol and real HTTP including invalid inputs and failed calls. Keep existing tools.
+4. Shared in-app assessor: consume normal exact/prose grading and attempt evidence; objective-level assessment through same policy. Keep saved attempts and last supported estimate on model/schema/budget/network failure; show assessment pending and retry. Avoid double-counted retrievals. Never silently fall back to count gates.
+5. History/UI: exact quotes, criterion judgments, AI rationale, before/after, confirmation and reason. Include zero-change/downward assessments; historical missing quotes explicit; history accessible for topics without current weak points. Stable progress meaning and separate recall/review indicators.
+6. Evaluation/docs: repeated offline assessment harness with expert-reviewed cases (five trials), report numeric variation/mastery flips and unnecessary checks. Automated functional tests use fake providers; real model evaluation separately identified. Document contracts/migrations/activation/rollback. Run unit tests, typecheck, lint, build, DB and real MCP/browser flows using prescribed local workflow. Final feature-only diff review.
+
+Reliability: save accepted assessments; replay never calls AI. Exact retries return accepted result; conflicting key reuse rejected. Stale expected revisions rejected, not automatically rebased. Check quotes/owned references, criterion coverage, independence and unresolved gaps. No invented transcript provenance or promise that model confidence is calibrated. General earlier teaching is not task-specific help; independent corrections can resolve misconceptions. No mandatory extra question when current evidence suffices.
+
+Baseline update: fetched main already has History, connector v0.8 and mastery rules v6. Extend those; do not transplant older draft or downgrade versions.
+
+## Reviewed checkpoints
+
+- Task 1 complete: root reviewed domain/schema and requested fixes for vacuous optional rubrics, repeated retrievals, reuse of old success after contrary evidence, and rubric changes inheriting confirmation. Builder resolved with regressions. Root independently ran 40 focused tests plus typecheck; all passed. Existing broad unit suite passed during builder validation. Temporary assessment serialization guard is intentionally replaced by Task 2; full History rendering remains Task 5.
