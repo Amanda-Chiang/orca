@@ -16,3 +16,9 @@ export async function fakeCalls(): Promise<string[]> {
   const res = await fetch(`${base}/__calls`);
   return ((await res.json()) as Array<{ step: string }>).map((c) => c.step);
 }
+
+/** Finish calls deliberately held by a cancellation test, while its student still exists. */
+export async function releaseFakeCalls(): Promise<void> {
+  const res = await fetch(`${base}/__release`, { method: "POST" });
+  if (!res.ok) throw new Error(`The fake model could not release held calls (${res.status})`);
+}

@@ -35,6 +35,9 @@ test("This topic is hard flags every objective in the topic", async ({ page, stu
   await page.locator('[data-part="flag-topic"]').click();
   await expect(page.locator('[data-part="topic-ring"]')).toHaveCount(1);
   await expect(page.locator('[data-part="topic-ring"][data-mastered="0"][data-of="2"]')).toHaveCount(1);
+  const after = await stored(page, student);
+  const flags = after.evidence.filter((e) => e.kind === "confusion" && e.flagSource === "manual");
+  expect(flags.map((e) => e.objectiveId).sort()).toEqual([F.convert, F.signExtend].sort());
 });
 
 test("caught up: Practice other topics opens a dive over objectives nobody flagged", async ({ page, student }) => {

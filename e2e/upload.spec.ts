@@ -400,6 +400,12 @@ test("uploading the same deck again adds a second copy, built like any upload (n
   await upload(page);
   await expect.poll(async () => (await student.db.from("materials").select("id")).data?.length, { timeout: 30_000 }).toBe(2);
   await expect.poll(async () => (await student.db.from("pipeline_runs").select("id")).data?.length, { timeout: 30_000 }).toBe(2);
+  // A hash only proves file reading finished. Both uploads must actually build successfully.
+  await expect.poll(async () => {
+    const { data, error } = await student.db.from("pipeline_runs").select("status");
+    expect(error).toBeNull();
+    return data?.map((r) => r.status).sort();
+  }, { timeout: 60_000 }).toEqual(["done", "done"]);
   // The fingerprint is stored once the server has read a copy: both read, both the same file.
   await expect.poll(async () => {
     const { data: copies } = await student.db.from("materials").select("content_hash");
