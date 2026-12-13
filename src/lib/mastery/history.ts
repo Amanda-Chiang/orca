@@ -10,10 +10,10 @@ import type { EvidenceEvent, ObjectiveStatus } from "./types.ts";
 
 export interface HistoryEntry {
   event: EvidenceEvent;
-  /** 0–100 just before the event, at its time. */
-  before: number;
-  /** 0–100 just after it. */
-  after: number;
+  /** 0–100 just before the event, at its time; null when not judged yet. */
+  before: number | null;
+  /** 0–100 just after it; null when not judged yet. */
+  after: number | null;
   statusBefore: ObjectiveStatus;
   statusAfter: ObjectiveStatus;
   /** After it: understanding shown in full but not yet confirmed unaided ("100% · Confirmation needed"). */

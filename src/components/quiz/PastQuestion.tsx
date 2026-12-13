@@ -29,8 +29,8 @@ export interface PastAnswer {
   grade: GradeResult | null;
   outcome: Outcome;
   objectiveName: string;
-  before: number;
-  after: number;
+  before: number | null;
+  after: number | null;
   reviewLine: string;
 }
 

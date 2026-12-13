@@ -18,7 +18,7 @@ test("each event's percent before and after chains, oldest first, and ends at th
   assert.deepEqual(h.map((x) => x.event.at), [day(1), day(1, 13), day(2), day(3), day(4)]);
   assert.equal(h[0].before, 0);
   // A right answer after a flag moves the percent up; marking mastered takes it to the top.
-  assert.ok(h[1].after > h[1].before);
+  assert.ok(h[1].after! > h[1].before!);
   assert.equal(h[4].statusAfter, "mastered");
   assert.equal(h[4].after, masteryPercent(computeObjectiveState("o", events, new Date(day(4)), options)));
 });
@@ -37,19 +37,19 @@ test("every kind of event has an entry, and each entry's before is the previous 
   // Before mastery the percent is progress toward the bar, so it doesn't move between events; once
   // mastered it's predicted recall, which drifts down with time (the got-it a day after the mark).
   for (let i = 1; i < 6; i++) assert.equal(h[i].before, h[i - 1].after, `entry ${i} starts where entry ${i - 1} ended`);
-  assert.ok(h[6].before <= h[5].after);
+  assert.ok(h[6].before! <= h[5].after!);
   // Claude's problem counts like an answer; asking for something harder changes nothing.
-  assert.ok(h[1].after > h[1].before);
+  assert.ok(h[1].after! > h[1].before!);
   assert.equal(h[2].after, h[2].before);
 });
 
 test("a flag on a mastered objective takes the percent down; marking it mastered takes it back up", () => {
   const h = objectiveHistory("o", [flag(day(1)), mark(day(2)), flag(day(3)), mark(day(4))], options);
   assert.equal(h[1].statusAfter, "mastered");
-  assert.ok(h[2].after < h[2].before, "the flag after a mark");
+  assert.ok(h[2].after! < h[2].before!, "the flag after a mark");
   assert.equal(h[2].statusAfter, "learning");
   assert.equal(h[3].statusAfter, "mastered");
-  assert.ok(h[3].after > h[3].before);
+  assert.ok(h[3].after! > h[3].before!);
 });
 
 test("events in the same millisecond replay in id order, as replayObjective does", () => {
@@ -63,5 +63,5 @@ test("a miss on a mastered objective shows it falling", () => {
   const events: EvidenceEvent[] = [flag(day(1)), mark(day(2))];
   const miss = answer(day(3), "incorrect");
   const h = objectiveHistory("o", [...events, miss], options);
-  assert.ok(h[2].after < h[2].before);
+  assert.ok(h[2].after! < h[2].before!);
 });

@@ -34,7 +34,6 @@ test("contradictory or malformed judgments are dropped as assessment-invalid", (
     ["confirmed below 100", keep(part({ targetProgress: 90 }))],
     ["a criterion left unjudged", keep(part({ judgments: [] }))],
     ["a judgment of a criterion that doesn't exist", keep(part({ judgments: [{ criterionId: "other", verdict: "demonstrated", explanation: "x" }] }))],
-    ["progress with nothing demonstrated", keep(part({ confirmed: false, targetProgress: 40, judgments: [{ criterionId: "why", verdict: "not-demonstrated", explanation: "Missing." }] }))],
     ["confirmed on a partly right answer", keep(part(), { outcome: "partial" })],
     ["confirmed after a hint", keep(part(), { help: "hint" })],
     ["no required criterion", keep(part({ criteria: [{ id: "why", description: "Explain", required: false }] }))],
@@ -42,13 +41,20 @@ test("contradictory or malformed judgments are dropped as assessment-invalid", (
   for (const [what, out] of cases) assert.deepEqual(out, { ok: false, reason: "assessment-invalid" }, what);
 });
 
-test("the stored rubric's criteria must come back exactly", () => {
+test("a stored rubric is Orca's: verdicts are matched by id, whatever criteria the model sent", () => {
   const stored: ObjectiveRubric = { version: "mcp-1", objective: "Explain absorption", criteria: [{ id: "why", description: "Explain why the covered term adds nothing", required: true }] };
-  const same = keep(part(), { stored });
-  assert.ok(same.ok);
-  assert.equal(same.judgment.rubric, stored, "the stored rubric is recorded as it is");
-  const changed = keep(part({ criteria: [{ id: "why", description: "Something easier", required: true }] }), { stored });
-  assert.deepEqual(changed, { ok: false, reason: "assessment-rubric-changed" });
+  for (const criteria of [null, [{ id: "why", description: "Something easier", required: true }]]) {
+    const kept = keep(part({ criteria }), { stored });
+    assert.ok(kept.ok);
+    assert.equal(kept.judgment.rubric, stored, "the stored rubric is recorded as it is");
+  }
+  assert.deepEqual(keep(part({ judgments: [{ criterionId: "other", verdict: "demonstrated", explanation: "x" }] }), { stored }), { ok: false, reason: "assessment-invalid" }, "a verdict for a criterion the rubric hasn't");
+  assert.deepEqual(keep(part({ criteria: null })), { ok: false, reason: "assessment-invalid" }, "no stored rubric and none written");
+});
+
+test("a lower positive value on a wrong answer is kept: it may rest on what earlier answers showed", () => {
+  const kept = keep(part({ confirmed: false, targetProgress: 30, gaps: ["Explain the covered term"], judgments: [{ criterionId: "why", verdict: "not-demonstrated", explanation: "Wrong reason." }] }), { outcome: "incorrect" });
+  assert.ok(kept.ok);
 });
 
 test("the payload quotes the saved answer, links it, and cites it for every verdict but unknown (so a lower progress has evidence)", () => {

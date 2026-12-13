@@ -76,8 +76,8 @@ const ASSESSMENT_GUIDE =
   "targetProgress is an absolute 0–100 estimate of demonstrated understanding, not an additive reward. Indicative anchors: unknown is null, 0 is observed absence of understanding, low scores reflect isolated fragments, middle scores partial reasoning, high scores broad understanding with identifiable gaps, and 100 complete required coverage with no substantive gaps. Legitimate large jumps and decreases follow evidence; no fixed increments, 80% cap, question counts or waiting days. " +
   "100 alone is not mastery: confirmed false leaves confirmationPending. Set confirmed true only when every required criterion has independently demonstrated quoted proof and no substantive gaps. A single revealing independent task can establish understanding and confirm immediately; do not ask an extra question after sufficient demonstration. General prior teaching is not a task-specific hint; report hint or shown when assistance applied to this task. " +
   "Supply exact student quotes, their prompts, assistance, grading basis, criterion judgments, remaining gaps and a rationale explaining the absolute estimate. Exposure or the tutor's solutions are not student proof. Never infer weakness or a miss merely from a question or a repeated question; never automatically reflag already supported mastery. " +
-  "Use course_state objective revision as expectedRevision and a stable idempotencyKey for each judgment. On uncertain save, retry the exact payload and key: exact retries return the original result. Changed payloads need a new key. On stale-revision read course_state, reconsider against new evidence and submit a new judgment; never automatically rebase. History is immutable. " +
-  "Progress moves only on new evidence: raising targetProgress or confirming must ground a demonstrated or partial judgment in evidence (an eventId, or a prompt and quote) no earlier assessment of this objective cited; lowering it (or a first 0) must cite new evidence under any verdict but unknown (e.g. a fresh answer judged not-demonstrated). Otherwise it is refused with no-new-evidence; then cite the student's new work or keep progress unchanged. " +
+  "Use the objective's latest revision as expectedRevision: the revision from the check_answer, record_answer or log_evidence reply you just got (which also gives the saved answer's eventId to link as evidence), else course_state's. Use a stable idempotencyKey for each judgment. On uncertain save, retry the exact payload and key: exact retries return the original result. Changed payloads need a new key. On stale-revision, the refusal's currentRevision says where the objective stands: if the only evidence since is what this judgment already covers, resubmit with it and a new key; otherwise read course_state, reconsider against the new evidence and submit a new judgment. History is immutable. " +
+  "Progress moves only on new evidence: raising targetProgress or confirming must ground a demonstrated or partial judgment in evidence (an eventId, or a prompt and quote) no earlier assessment of this objective cited; lowering it (or a first 0, or withdrawing a confirmation) must cite new evidence under any verdict but unknown (e.g. a fresh answer judged not-demonstrated). A lowered value above 0 may rest on what earlier evidence showed; cite the new evidence that lowered it. Otherwise it is refused with no-new-evidence; then cite the student's new work or keep progress unchanged. " +
   "Multiple choice and one-word answers: a pick shows little on its own (it can be a guess). Count it as a fragment unless the student says why; never confirm from picks alone, and ask for the reasoning behind a right pick when the objective needs it. " +
   "Optional eventId links saved recent answer/work evidence: preserve its quote, help and original outcome. To reinterpret linked self/partial/incorrect work for a narrower objective, evidence.reassessmentReason must explain why its quoted reasoning demonstrates that objective despite the original verdict. Reusing a link does not create another retrieval. Historical links predating adaptive assessment are refused. " +
   "provenance is optional: report only client/model identity you actually know; never invent model provenance. log_problem tracks exam readiness and log_session tracks sitting time; neither automatically assesses objective understanding. Retention/FSRS remains separate from learningProgress. ";
@@ -518,6 +518,10 @@ export interface CheckedAnswer extends AnswerKey {
   /** The kind of mistake the rubric grader named, from the fixed list; null for choice and exact answers, or when none fits. */
   errorType: ErrorType | null;
   objectiveId: string;
+  /** The saved event, for record_assessment's evidence `eventId`. */
+  eventId?: string;
+  /** The objective's revision after it, for record_assessment's `expectedRevision`. */
+  revision?: number;
   /** The objective's status after the answer. */
   status: string;
   note?: string;
@@ -532,6 +536,10 @@ export interface SelfGradeNeeded extends AnswerKey {
 export interface RecordedAnswer {
   recorded: boolean;
   objectiveId: string;
+  /** The saved event, for record_assessment's evidence `eventId`. */
+  eventId?: string;
+  /** The objective's revision after it, for record_assessment's `expectedRevision`. */
+  revision?: number;
   /** The objective's status after the answer. */
   status: string;
   /** The stored key for a choice or exact question disagreed with the outcome sent: Orca's result was recorded instead. */
@@ -685,6 +693,10 @@ export type EvidenceEntry =
 export interface LoggedEvidence {
   recorded: true;
   objectiveId: string;
+  /** The saved event, for record_assessment's evidence `eventId`. */
+  eventId?: string;
+  /** The objective's revision after it, for record_assessment's `expectedRevision`. */
+  revision?: number;
   /** The objective's status after the event. */
   status: string;
 }
@@ -1124,7 +1136,7 @@ const TOOL_DEFS = [
   },
   {
     name: "record_assessment",
-    description: "Save an evidence-grounded absolute assessment of one objective, with quoted student reasoning and independent confirmation. " + ASSESSMENT_GUIDE,
+    description: "Save an evidence-grounded absolute assessment of one objective, with quoted student reasoning and independent confirmation. Follow the OBJECTIVE ASSESSMENT part of the instructions.",
     inputSchema: z.toJSONSchema(RecordAssessmentInput),
   },
   {

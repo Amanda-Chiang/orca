@@ -124,7 +124,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   /** Objectives that already got a sibling question this session (one each). */
   const siblinged = useRef(new Set<string>());
   /** The objective's display percent before the answer was recorded (Figma: Your mastery, 60% → 52%). */
-  const [before, setBefore] = useState(0);
+  const [before, setBefore] = useState<number | null>(0);
   /** The result banner's outcome; the nonce restarts its timer for each answer. */
   const [banner, setBanner] = useState<{ outcome: Outcome; line: string | null; nonce: number }>({ outcome: "correct", line: null, nonce: 0 });
   const [correct, setCorrect] = useState(resume?.correct ?? 0);

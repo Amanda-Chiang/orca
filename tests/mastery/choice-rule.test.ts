@@ -7,7 +7,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EMPTY_ACCUMULATOR, MASTERY_RULES, adaptiveOf, applyAssessment, applyEvidence, replayObjective, stateAt } from "../../src/lib/mastery/objective-state.ts";
 import { objectiveHistory } from "../../src/lib/mastery/history.ts";
-import { citesNewEvidence } from "../../src/lib/mastery/assessment.ts";
+import { citesNewEvidence, evidenceKey, validateAssessment } from "../../src/lib/mastery/assessment.ts";
+import { masteryPercent, percentText } from "../../src/lib/mastery/percent.ts";
 import type { AnswerEvent, AssessmentEvent, AssessmentPayload, EvidenceEvent } from "../../src/lib/mastery/types.ts";
 
 const at = (day: number, hour = 12) => new Date(Date.UTC(2027, 1, day, hour)).toISOString();
@@ -141,4 +142,53 @@ test("v1 answers give the adaptive part their old percent, so a chat assessment 
   const lower = { ...assessed(3, 0).assessment, targetProgress: Math.max(0, start! - 10), judgments: [{ criterionId: "c", verdict: "not-demonstrated" as const, evidenceIds: ["e"], explanation: "Not shown." }] };
   assert.equal(citesNewEvidence(lower, { progress: start, cited: [] }), true, "lowering the old percent on new evidence");
   assert.equal(citesNewEvidence(lower, { progress: null, cited: [] }), false, "read as a raise from nothing, it would be refused");
+});
+
+/** An assessment on day `day` with the given target, confirmation, gaps and verdict. */
+const judged = (day: number, over: Partial<AssessmentPayload>, verdict: "demonstrated" | "partial" | "not-demonstrated" = "demonstrated", help: "none" | "hint" = "none"): AssessmentEvent => {
+  const base = assessed(day, 100);
+  return { ...base, id: `j${day}${verdict}${help}`, assessment: { ...base.assessment, gaps: [], judgments: [{ criterionId: "c", verdict, evidenceIds: ["e"], explanation: "x" }], evidence: [{ id: "e", prompt: `Day ${day}`, quote: "x", help, basis: "rubric" }], ...over } };
+};
+
+test("a confirmation stands while an assessment still shows every required part, whatever its rubric or help", () => {
+  const ruled = [flagged(1), answer("q1", 1), answer("q2", 1)];
+  assert.equal(read(ruled).status, "mastered", "the rule confirmed it, with no rubric");
+  const hinted = [...ruled, judged(2, { targetProgress: 100, confirmed: false }, "demonstrated", "hint")];
+  assert.equal(read(hinted).status, "mastered", "100, every part shown, a hint reported honestly: still mastered");
+  const newRubric = judged(3, { targetProgress: 100, confirmed: false, rubric: { version: "v2", objective: "Simplify", criteria: [{ id: "c", description: "Simplify fully", required: true }] } });
+  assert.equal(read([...ruled, newRubric]).status, "mastered", "a new rubric version that still shows everything keeps it");
+  const lower = judged(4, { targetProgress: 60, confirmed: false, gaps: ["Name the law"] }, "not-demonstrated");
+  assert.equal(read([...ruled, lower]).status, "learning", "a lower judgment takes it away");
+});
+
+test("taking a confirmation away needs new evidence, even at the same progress", () => {
+  const away = judged(2, { targetProgress: 100, confirmed: false, gaps: ["Name the law"] }, "partial").assessment;
+  const keyOf = evidenceKey(away.evidence[0]);
+  assert.equal(citesNewEvidence(away, { progress: 100, confirmed: true, cited: [keyOf] }), false, "same evidence: refused");
+  assert.equal(citesNewEvidence(away, { progress: 100, confirmed: true, cited: [] }), true, "new evidence of any verdict: accepted");
+  const keeps = judged(2, { targetProgress: 100, confirmed: false }).assessment;
+  assert.equal(citesNewEvidence(keeps, { progress: 100, confirmed: true, cited: [evidenceKey(keeps.evidence[0])] }), true, "keeping it needs nothing new");
+});
+
+test("a chat assessment with a null target shows nothing pending; a grader's judgment waits at most assessmentWaitMs", () => {
+  const unsure = judged(2, { targetProgress: null, confirmed: false, gaps: ["Not enough to tell"] }, "partial");
+  assert.equal(read([flagged(1), unsure]).assessmentPending, false);
+  const prose = answer("p1", 3, { grader: "rubric" });
+  const acc = fold([flagged(1), prose]);
+  assert.equal(stateAt("o", acc, new Date(Date.parse(prose.at) + 60_000)).assessmentPending, true);
+  assert.equal(stateAt("o", acc, new Date(Date.parse(prose.at) + MASTERY_RULES.assessmentWaitMs + 1)).assessmentPending, false, "a dropped judgment stops showing");
+});
+
+test("progress not judged yet is null and shows as —, never 0%", () => {
+  const s = read([answer("q1", 1, { source: "connector" })]);
+  assert.equal(s.learningProgress ?? null, null);
+  assert.equal(masteryPercent(s), null);
+  assert.equal(percentText(masteryPercent(s)), "—");
+});
+
+test("stored assessments read under any guide version; new ones must follow the current guide", () => {
+  const old = { ...assessed(1, 60).assessment, guideVersion: "0" };
+  assert.equal(validateAssessment(old).ok, true);
+  assert.equal(validateAssessment(old, true).ok, false);
+  assert.equal(validateAssessment(assessed(1, 60).assessment, true).ok, true);
 });

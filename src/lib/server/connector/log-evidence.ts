@@ -47,7 +47,7 @@ export async function logEvidence(db: OrcaSupabase, ownerId: string, courseId: s
   try {
     const r = await recordEvent(supabaseSnapshotStore(db, ownerId, courseId), event);
     const status = r.objectiveId && r.accumulator ? stateAt(r.objectiveId, r.accumulator, at).status : "unseen";
-    return { recorded: true, objectiveId: r.objectiveId ?? objective.id, status };
+    return { recorded: true, objectiveId: r.objectiveId ?? objective.id, status, ...(r.objectiveId !== null && r.version !== null ? { eventId: event.id, revision: r.version } : {}) };
   } catch (e) {
     if (e instanceof VersionConflictError) return { error: "Another answer was being saved at the same moment; this wasn't recorded. Try again." };
     if (e instanceof NewerRulesError) return { error: "Orca is being updated; this wasn't recorded. Try again in a moment." };

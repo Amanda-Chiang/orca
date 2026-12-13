@@ -83,11 +83,14 @@ export async function readAssessmentContext(db: OrcaSupabase, ownerId: string, c
 }
 
 /** Screen every free-text field, preserving exact accepted quotes instead of silently cleaning them. */
-async function screenAssessment(db: OrcaSupabase, ownerId: string, assessment: AssessmentPayload): Promise<string | null> {
+async function screenAssessment(db: OrcaSupabase, ownerId: string, assessment: AssessmentPayload, recordQuotes: boolean): Promise<string | null> {
   const texts = (value: unknown): string[] => typeof value === "string" ? [value] : Array.isArray(value) ? value.flatMap(texts) : value !== null && typeof value === "object" ? Object.values(value).flatMap(texts) : [];
+  // Only the student's quoted words count toward their security record (and the grading lockout it
+  // feeds); the assessor's own text is refused on a hit but never held against the student.
+  const quotes = new Set(assessment.evidence.map((e) => e.quote));
   for (const text of texts(assessment)) {
     const checked = checkNotes(text, 4000);
-    if (checked.hits.length) await recordSecurityEvents(db, ownerId, "student_answer", checked.hits);
+    if (checked.hits.length && recordQuotes && quotes.has(text)) await recordSecurityEvents(db, ownerId, "student_answer", checked.hits);
     if (!checked.ok) return "Orca can't record assessment text that gives its AI instructions. Supply the student's actual words and a plain-language assessment.";
     const sanitized = sanitize(text, 4000);
     if (sanitized.removed || sanitized.truncated) return "Assessment text contains hidden/control characters or exceeds the text limit. Orca won't silently change a student's quote.";
@@ -123,7 +126,7 @@ async function validateLinks(db: OrcaSupabase, ownerId: string, context: Assessm
 
 /** No automatic rebase: a judgment made against older evidence must be reconsidered by its author. */
 export async function recordAssessment(db: OrcaSupabase, ownerId: string, courseId: string, objectiveId: string, raw: unknown, options: { source?: EvidenceSource; sessionId: string; now?: () => Date } ): Promise<AssessmentReply> {
-  const parsed = validateAssessment(raw);
+  const parsed = validateAssessment(raw, true);
   if (!parsed.ok) return refuse("invalid-input", parsed.error);
   if (!uuid(ownerId) || !uuid(courseId) || !uuid(objectiveId) || !options.sessionId.trim() || options.sessionId.length > 200) return refuse("invalid-input", "Supply course/objective UUIDs and a valid session.");
   const assessment = parsed.assessment;
@@ -144,16 +147,17 @@ export async function recordAssessment(db: OrcaSupabase, ownerId: string, course
       const { data: raced, error: raceError } = await db.from("assessment_receipts").select("request_hash,result").eq("owner_id", ownerId).eq("course_id", courseId).eq("objective_id", objectiveId).eq("idempotency_key", assessment.idempotencyKey).maybeSingle();
       if (raceError) throw new Error("Couldn't read assessment receipt");
       if (raced) return raced.request_hash === hash ? raced.result as unknown as AssessmentAccepted : refuse("idempotency-conflict", "This idempotency key already belongs to another payload.");
-      return refuse("stale-revision", "New evidence changed this objective. Read course_state and reconsider the assessment before resubmitting.", context.revision);
+      return refuse("stale-revision", "New evidence changed this objective (currentRevision). If this judgment already covers it, resubmit with currentRevision and a new key; else read course_state and reconsider.", context.revision);
     }
     // The rubric keeps the name it was made under (a rename doesn't change what the objective asks); its criteria can't change within a version.
     const currentRubric = context.state.rubric;
     if (currentRubric?.version === assessment.rubric.version && canonicalAssessment(currentRubric.criteria) !== canonicalAssessment(assessment.rubric.criteria)) return refuse("invalid-input", "A rubric version cannot silently change its criteria; submit an explicitly new version.");
-    const screenError = await screenAssessment(db, ownerId, assessment);
+    const screenError = await screenAssessment(db, ownerId, assessment, (options.source ?? "connector") === "connector");
     if (screenError) return refuse("invalid-input", screenError);
     const linkError = await validateLinks(db, ownerId, context, assessment);
     if (linkError) return refuse("invalid-input", linkError);
-    if (!citesNewEvidence(assessment, { progress: adaptiveOf(context.accumulator, now()).progress, cited: context.accumulator.adaptive?.citedEvidence ?? [] })) return refuse("no-new-evidence", NO_NEW_EVIDENCE);
+    const start = adaptiveOf(context.accumulator, now());
+    if (!citesNewEvidence(assessment, { progress: start.progress, confirmed: start.confirmed, rubric: start.rubric, cited: start.citedEvidence ?? [] })) return refuse("no-new-evidence", NO_NEW_EVIDENCE);
     const last = context.accumulator.lastAt === null ? 0 : Date.parse(context.accumulator.lastAt) + 1;
     const at = new Date(Math.max(now().getTime(), last)).toISOString();
     const event: AssessmentEvent = { kind: "assessment", id: crypto.randomUUID(), at, courseId, objectiveId, topicId: context.topicId, source: options.source ?? "connector", sessionId: options.sessionId, policyVersion: 2, assessment };

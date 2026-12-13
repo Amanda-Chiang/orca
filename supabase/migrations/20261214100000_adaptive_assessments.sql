@@ -6,6 +6,7 @@ alter table public.evidence_events
 alter table public.evidence_events drop constraint evidence_events_kind_check;
 alter table public.evidence_events add constraint evidence_events_kind_check check (kind in ('answer', 'confusion', 'work', 'signal', 'mark', 'unflag', 'assessment'));
 
+-- Also the evidence_events check: a later guide version must keep accepting '1' here, or updating an old row fails.
 create function private.valid_assessment(a jsonb) returns boolean
 language plpgsql immutable set search_path = '' as $$
 declare c jsonb; j jsonb; e jsonb; required_count integer := 0; ids text[] := '{}'; evid text[] := '{}'; judged text[] := '{}'; ref text;
@@ -66,7 +67,6 @@ begin
   for e in select value from jsonb_array_elements(a->'gaps') loop
     if jsonb_typeof(e) <> 'string' or length(btrim(e #>> '{}')) not between 1 and 1000 then return false; end if;
   end loop;
-  if (a->>'targetProgress')::numeric > 0 and not exists (select 1 from jsonb_array_elements(a->'judgments') as entry where entry->>'verdict' in ('demonstrated','partial') and jsonb_array_length(entry->'evidenceIds') > 0) then return false; end if;
   if (a->>'confirmed')::boolean and (a->>'targetProgress' is null or (a->>'targetProgress')::numeric <> 100) then return false; end if;
   if (a->>'targetProgress')::numeric = 100 then
     if jsonb_array_length(a->'gaps') > 0 then return false; end if;
@@ -119,6 +119,7 @@ revoke execute on function private.assessment_evidence_keys(jsonb, boolean) from
 create function public.record_assessment(owner uuid, event jsonb, accumulator jsonb, rules_version integer, expected_version integer, request_hash text, result jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare receipt public.assessment_receipts; written boolean; course uuid := (event->>'course_id')::uuid; objective uuid := (event->>'objective_id')::uuid; key text := event->'assessment'->>'idempotencyKey';
+  a jsonb := event->'assessment'; prev jsonb; target numeric; unconfirms boolean; lowers boolean;
 begin
   if owner is null or not exists(select 1 from public.courses c where c.id=course and c.owner_id=owner and c.deleted_at is null) then raise exception 'No such course' using errcode='42501'; end if;
   if event->>'kind' <> 'assessment' or not coalesce(private.valid_assessment(event->'assessment'),false) or expected_version is null or (event->'assessment'->>'expectedRevision')::integer <> expected_version then raise exception 'Invalid assessment' using errcode='22023'; end if;
@@ -133,14 +134,21 @@ begin
   -- A stale judgment is reported as stale before anything else is checked (record_evidence decides it atomically below).
   if coalesce((select s.version from public.objective_state s where s.owner_id=owner and s.objective_id=objective),0) <> expected_version then return jsonb_build_object('error','stale-revision'); end if;
   -- Progress moves only on new evidence (backstop for recordAssessment's check, which also follows merges).
-  if (event->'assessment'->>'confirmed')::boolean or (event->'assessment'->>'targetProgress' is not null and (event->'assessment'->>'targetProgress')::numeric is distinct from (select (s.accumulator->'adaptive'->>'progress')::numeric from public.objective_state s where s.owner_id=owner and s.objective_id=objective)) then
+  prev := (select s.accumulator from public.objective_state s where s.owner_id=owner and s.objective_id=objective);
+  target := (a->>'targetProgress')::numeric;
+  -- Taking a confirmation away is a move, unless everything required is still shown at 100 with no gaps
+  -- (the code also requires the same rubric; this backstop is looser there).
+  unconfirms := coalesce((prev->'adaptive'->>'confirmed')::boolean, false) and not (a->>'confirmed')::boolean and target is not null
+    and not (target = 100 and jsonb_array_length(a->'gaps') = 0 and not exists (
+      select 1 from jsonb_array_elements(a->'rubric'->'criteria') c where (c->>'required')::boolean
+        and not exists (select 1 from jsonb_array_elements(a->'judgments') j where j->>'criterionId' = c->>'id' and j->>'verdict' = 'demonstrated')));
+  -- Lowering (or un-confirming, or a first 0, or any target over v1 answers, whose old percent the code compares) takes any new evidence.
+  lowers := not (a->>'confirmed')::boolean and target is not null
+    and (unconfirms or coalesce(target < (prev->'adaptive'->>'progress')::numeric, target = 0 or prev->>'lastAt' is not null));
+  if (a->>'confirmed')::boolean or unconfirms or (target is not null and target is distinct from (prev->'adaptive'->>'progress')::numeric) then
     if not exists (
       -- Raising or confirming needs new evidence behind a demonstrated/partial verdict; lowering, any new evidence.
-      select 1 from private.assessment_evidence_keys(event->'assessment', not (
-        not (event->'assessment'->>'confirmed')::boolean and event->'assessment'->>'targetProgress' is not null and coalesce(
-          (event->'assessment'->>'targetProgress')::numeric < (select (s.accumulator->'adaptive'->>'progress')::numeric from public.objective_state s where s.owner_id=owner and s.objective_id=objective),
-          -- No adaptive progress yet: a first 0, or any target over v1 answers (the code compares their old percent).
-          (event->'assessment'->>'targetProgress')::numeric = 0 or exists (select 1 from public.objective_state s where s.owner_id=owner and s.objective_id=objective and s.accumulator->>'lastAt' is not null)))) as k(key)
+      select 1 from private.assessment_evidence_keys(a, not lowers) as k(key)
       where k.key not in (select private.assessment_evidence_keys(prior.assessment, false) from public.evidence_events prior where prior.owner_id=owner and prior.course_id=course and prior.objective_id=objective and prior.kind='assessment')
     ) then return jsonb_build_object('error','no-new-evidence'); end if;
   end if;

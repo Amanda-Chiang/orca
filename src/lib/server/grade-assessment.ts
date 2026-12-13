@@ -34,7 +34,7 @@ interface StoredJudgment {
 }
 
 /** Why a grader's judgment was dropped, as the log's `reason`. */
-export type DropReason = "assessment-missing" | "assessment-context" | "assessment-rubric-changed" | "assessment-invalid" | "assessment-save-failed" | "assessment-not-found" | "assessment-mismatch" | "assessment-stale" | "no-new-evidence" | "assessment-unavailable";
+export type DropReason = "assessment-missing" | "assessment-context" | "assessment-invalid" | "assessment-save-failed" | "assessment-not-found" | "assessment-mismatch" | "assessment-stale" | "no-new-evidence" | "assessment-unavailable";
 
 /**
  * The payload recorded for one graded app answer. The answer is the only evidence (`answer`, linked
@@ -53,21 +53,26 @@ export function appAssessment(j: StoredJudgment, a: { gradeId: string; revision:
     confirmed: j.confirmed,
     guideVersion: ASSESSMENT_GUIDE_VERSION,
     provenance: { client: "orca-app", model: a.model },
-  });
+  }, true);
 }
 
 /**
- * The grader's judgment checked before it is kept: the stored rubric's criteria returned exactly (a
- * new rubric gets a version from its criteria), a confirmation only on a correct, unaided answer, and
+ * The grader's judgment checked before it is kept: verdicts by id against the stored rubric (a new
+ * rubric, written when none is stored, gets a version from its criteria), a confirmation only on a correct, unaided answer, and
  * the whole payload valid as it will be recorded. Pure.
  */
 export function judgmentToKeep(
   part: ObjectiveJudgment,
   a: { objective: string; stored: ObjectiveRubric | null; outcome: GradeOutcome; help: "none" | "hint"; prompt: string; quote: string; model: string },
 ): { ok: true; judgment: StoredJudgment } | { ok: false; reason: DropReason } {
-  const criteria = part.criteria.map((c) => ({ id: c.id, description: c.description, required: c.required }));
-  if (a.stored && canonicalAssessment(a.stored.criteria) !== canonicalAssessment(criteria)) return { ok: false, reason: "assessment-rubric-changed" };
-  const rubric = a.stored ?? { version: `orca-app-${sha256(canonicalAssessment(criteria)).slice(0, 16)}`, objective: a.objective, criteria };
+  // A stored rubric is Orca's, never copied back by the model: its verdicts are matched to it by id.
+  let rubric: ObjectiveRubric;
+  if (a.stored) rubric = a.stored;
+  else {
+    if (!part.criteria?.length) return { ok: false, reason: "assessment-invalid" };
+    const criteria = part.criteria.map((c) => ({ id: c.id, description: c.description, required: c.required }));
+    rubric = { version: `orca-app-${sha256(canonicalAssessment(criteria)).slice(0, 16)}`, objective: a.objective, criteria };
+  }
   const judgment: StoredJudgment = { prompt: a.prompt, rubric, judgments: part.judgments, targetProgress: part.targetProgress, gaps: part.gaps, rationale: part.rationale, confirmed: part.confirmed };
   // A confirmation from a hinted or not fully right answer contradicts the grade itself.
   if (judgment.confirmed && (a.outcome !== "correct" || a.help !== "none")) return { ok: false, reason: "assessment-invalid" };

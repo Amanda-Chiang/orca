@@ -32,6 +32,22 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 - **Evaluation cases** in `scripts/fixtures/assessment-cases.json` were drafted by Claude; they need an expert's review,
   and no real-model run has been recorded yet.
 - **Grader output cap** rose from 1,024 to 3,000 tokens for grade calls that also assess.
+- **Pending expires.** "Assessment pending" shows for at most 10 minutes after a prose answer
+  (`MASTERY_RULES.assessmentWaitMs`); a judgment dropped in between stops showing rather than waiting forever.
+  Progress not judged yet shows "—", not 0%.
+- **Keeping a confirmation.** A confirmation made without a rubric (the choice rule, the student's mark) stands
+  under any later rubric while everything required is shown at 100 with no gaps, help aside; one made under a
+  rubric stands only under that rubric (a new version is a new scope). Taking a confirmation away needs new
+  evidence, like lowering progress.
+- **Lowering on a wrong answer.** A lower positive progress may rest on what earlier answers showed, so a
+  judgment with only not-demonstrated verdicts can set 30 after 50.
+- **The app grader** returns verdicts by criterion id when a rubric is stored (Orca keeps the rubric), and
+  writes criteria for the objective's full scope only when none is.
+- **Security screening** of assessments records events only for the student's quoted words, and only from
+  chats (app answers were screened when graded). Text that looks like instructions is still refused, so an
+  answer about prompt injection itself (e.g. a security course) can be refused, as notes are.
+- **Known, not fixed:** an assessment saved under a merged-away objective brings its rubric along on the
+  merge; receipts store the whole snapshot and its id lists grow with the objective's history.
 
 ### Connector chats and the recap: assumptions (2026-12-13)
 

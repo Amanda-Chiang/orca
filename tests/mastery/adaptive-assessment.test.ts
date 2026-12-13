@@ -75,7 +75,7 @@ test("assessment rejects malformed or contradictory claims rather than letting a
     payload({ gaps: ["Cannot explain the assumption"] }), payload({ evidence: [] }),
     payload({ judgments: [] }), payload({ guideVersion: "unknown" }),
     { ...payload(), score: 100 }, allOptional, assisted, partial,
-  ]) assert.equal(validateAssessment(bad).ok, false, JSON.stringify(bad));
+  ]) assert.equal(validateAssessment(bad, true).ok, false, JSON.stringify(bad));
   assert.equal(validateAssessment(payload({ confirmed: false })).ok, true, "100 alone does not confirm mastery");
 });
 
@@ -141,7 +141,7 @@ test("insufficient evidence preserves the last supported score and manual/unflag
   let acc = applyAssessment(EMPTY_ACCUMULATOR, assessment(1, { targetProgress: 65, confirmed: false }));
   acc = applyAssessment(acc, assessment(2, uncertain));
   assert.equal(acc.adaptive?.progress, 65);
-  assert.equal(acc.adaptive?.pending, true);
+  assert.equal(acc.adaptive?.pending, false, "nothing is coming after an inconclusive judgment, so nothing shows pending");
   acc = applyMark(acc, { kind: "mark", id: "mark", at: at(3), courseId: "c", topicId: "t", objectiveId: "o" });
   assert.equal(acc.adaptive?.pending, false);
   assert.equal(acc.adaptive?.progress, 100);
@@ -272,6 +272,8 @@ test("History and the progress note tell 100% unconfirmed from mastered, and say
   const pending = stateAt("o", replayObjective("o", [helped], options), new Date(at(3)));
   assert.equal(progressNote(pending), "Confirmation needed");
   assert.equal(progressNote(stateAt("o", replayObjective("o", [helped, proof], options), new Date(at(3)))), null);
-  assert.equal(progressNote(stateAt("o", replayObjective("o", [answer(1, { grader: "rubric" })], options), new Date(at(3)))), "Assessment pending");
+  const graded = answer(1, { grader: "rubric" });
+  assert.equal(progressNote(stateAt("o", replayObjective("o", [graded], options), new Date(Date.parse(graded.at) + 60_000))), "Assessment pending");
+  assert.equal(progressNote(stateAt("o", replayObjective("o", [graded], options), new Date(at(3)))), null, "a judgment that never came stops showing");
   assert.equal(progressNote(undefined), null);
 });

@@ -389,7 +389,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     try {
       const r = await recordEvent(supabaseSnapshotStore(db, ownerId, a.courseId), event);
       const status = r.objectiveId && r.accumulator ? stateAt(r.objectiveId, r.accumulator, at).status : "unseen";
-      return { recorded: true, objectiveId: r.objectiveId ?? a.objectiveId, status, ...(r.objectiveId === null ? { note: "Recorded, but this question's objective isn't live, so it counts for nothing." } : {}) };
+      return { recorded: true, objectiveId: r.objectiveId ?? a.objectiveId, status, ...(r.objectiveId !== null && r.version !== null ? { eventId: event.id, revision: r.version } : {}), ...(r.objectiveId === null ? { note: "Recorded, but this question's objective isn't live, so it counts for nothing." } : {}) };
     } catch (e) {
       if (e instanceof VersionConflictError) return { error: "Another answer was being saved at the same moment; this one wasn't recorded. Try again." };
       if (e instanceof NewerRulesError) return { error: "Orca is being updated; the answer wasn't recorded. Try again in a moment." };
@@ -586,7 +586,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
       }
       const recorded = await record({ courseId, topicId, objectiveId, questionId, tier, outcome, grader, sessionId, response: words, help: report.help, confidence: report.confidence, ...(errorType ? { errorType } : {}), ...(graderNote ? { graderNote } : {}) });
       if ("error" in recorded) return recorded;
-      return { recorded: true, outcome, grader, feedback, errorType, ...key, objectiveId: recorded.objectiveId, status: recorded.status, ...(recorded.note ? { note: recorded.note } : {}) };
+      return { recorded: true, outcome, grader, feedback, errorType, ...key, objectiveId: recorded.objectiveId, status: recorded.status, ...(recorded.eventId ? { eventId: recorded.eventId, revision: recorded.revision } : {}), ...(recorded.note ? { note: recorded.note } : {}) };
     },
 
     // An answer Claude graded against the key (grader claude: full credit unless `help` says

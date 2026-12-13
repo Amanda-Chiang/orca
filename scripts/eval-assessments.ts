@@ -5,7 +5,8 @@
  * the answer confirms mastery and the range its progress should fall in. Each case runs TRIALS times
  * (default 5) through the same prompt and schema the app uses, and the report gives, per case, the
  * progress values, their spread, how often the confirm decision flipped, and whether it agreed with
- * the expert. It calls a REAL model and costs money: it refuses to run without a key and never runs
+ * the expert. Scores come from what Orca keeps (judgmentToKeep), not the raw output, so a judgment
+ * Orca would drop counts as dropped, with its reason. It calls a REAL model and costs money: it refuses to run without a key and never runs
  * in CI or `npm test`. The chat AI's own assessments (MCP record_assessment) are judged by the student's
  * AI, not by Orca, so they aren't covered here; their guide is evaluated by reading transcripts.
  *
@@ -18,6 +19,7 @@ import { resolveGradeModel } from "../src/lib/model-config.ts";
 import { ASSESS_SYSTEM, GRADE_SYSTEM, GradeWithAssessmentSchema, assessPrompt, gradePrompt, parseAssessedGradeLoose } from "../src/lib/grading.ts";
 import type { AnswerRubric } from "../src/lib/data.ts";
 import type { ObjectiveRubric } from "../src/lib/mastery/types.ts";
+import { judgmentToKeep } from "../src/lib/server/grade-assessment.ts";
 
 interface Case {
   id: string;
@@ -30,7 +32,8 @@ interface Case {
   progress: number | null;
   help: "none" | "hint";
   response: string;
-  expected: { confirmed: boolean; progress: [number, number] };
+  /** progress null: the expert expects no estimate (targetProgress null). */
+  expected: { confirmed: boolean; progress: [number, number] | null };
 }
 
 const trials = Number(process.argv[2] ?? 5);
@@ -44,6 +47,7 @@ const cases = JSON.parse(await readFile(new URL("./fixtures/assessment-cases.jso
 const report = [];
 for (const c of cases) {
   const runs: Array<{ progress: number | null; confirmed: boolean; outcome: string } | { error: string }> = [];
+  const drops: string[] = [];
   for (let i = 0; i < trials; i++) {
     try {
       const out = await completeJson(
@@ -54,7 +58,10 @@ for (const c of cases) {
         parseAssessedGradeLoose,
         { maxTokens: 3000 },
       );
-      runs.push(out.assessment ? { progress: out.assessment.targetProgress, confirmed: out.assessment.confirmed, outcome: out.outcome } : { error: "no assessment part" });
+      if (!out.assessment) { runs.push({ error: "no assessment part" }); continue; }
+      const kept = judgmentToKeep(out.assessment, { objective: c.objective, stored: c.rubric, outcome: out.outcome, help: c.help, prompt: c.question, quote: c.response, model: config.model });
+      if (!kept.ok) { drops.push(kept.reason); runs.push({ error: `dropped: ${kept.reason}` }); continue; }
+      runs.push({ progress: kept.judgment.targetProgress, confirmed: kept.judgment.confirmed, outcome: out.outcome });
     } catch (e) {
       runs.push({ error: e instanceof Error ? e.message.slice(0, 200) : "failed" });
     }
@@ -62,7 +69,8 @@ for (const c of cases) {
   const ok = runs.filter((r): r is { progress: number | null; confirmed: boolean; outcome: string } => !("error" in r));
   const values = ok.map((r) => r.progress).filter((p): p is number => p !== null);
   const confirms = ok.filter((r) => r.confirmed).length;
-  const inRange = values.filter((p) => p >= c.expected.progress[0] && p <= c.expected.progress[1]).length;
+  const range = c.expected.progress;
+  const progressAgrees = range === null ? ok.every((r) => r.progress === null) : ok.every((r) => r.progress !== null && r.progress >= range[0] && r.progress <= range[1]);
   report.push({
     id: c.id,
     probes: c.probes,
@@ -71,14 +79,15 @@ for (const c of cases) {
     confirmed: `${confirms}/${ok.length}`,
     // A flip: the trials didn't all make the same mastery decision.
     flipped: confirms > 0 && confirms < ok.length,
-    agreesWithExpert: ok.length > 0 && ok.every((r) => r.confirmed === c.expected.confirmed) && inRange === values.length,
+    agreesWithExpert: ok.length > 0 && ok.every((r) => r.confirmed === c.expected.confirmed) && progressAgrees,
     // The costly mistake: mastery the expert wouldn't give.
     unsupportedMastery: !c.expected.confirmed && confirms > 0,
     errors: runs.filter((r) => "error" in r).length,
+    drops: [...new Set(drops)],
   });
 }
 
-console.table(report.map((r) => ({ ...r, progress: r.progress.join(",") })));
+console.table(report.map((r) => ({ ...r, progress: r.progress.join(","), drops: r.drops.join(",") })));
 const summary = {
   model: config.model,
   trials,
@@ -87,6 +96,7 @@ const summary = {
   flipped: report.filter((r) => r.flipped).length,
   unsupportedMastery: report.filter((r) => r.unsupportedMastery).map((r) => r.id),
   errors: report.reduce((n, r) => n + r.errors, 0),
+  dropped: report.filter((r) => r.drops.length).map((r) => `${r.id}: ${r.drops.join(", ")}`),
 };
 console.log(summary);
 await writeFile(new URL(`./fixtures/assessment-eval.${new Date().toISOString().slice(0, 10)}.json`, import.meta.url), JSON.stringify({ summary, report }, null, 2));

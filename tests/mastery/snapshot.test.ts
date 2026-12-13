@@ -106,8 +106,8 @@ const RULES_HASHES: Record<number, string> = {
   7: "f6da1fd47ff4d876a366429773ab31b51839c8176399c06e40ec8d2a968ece1f",
   // 2026-12-13 (owner): app choice/exact answers confirm by rule (ruleConfirmQuestions, ruleFirstProgress);
   // assessments remember the evidence they cited; adaptive mixed-up; a struggled flag caps progress at
-  // struggledProgressCap; unflagged confirmed objectives are never due. Legacy logs replay unchanged (GOLDEN[8] = GOLDEN[7]).
-  8: "da6bf723c4e8fbbd7463ef338cf89857a2e85c327e82a67192adb8ca9fdbbd41",
+  // struggledProgressCap and assessmentWaitMs; unflagged confirmed objectives are never due. Legacy logs replay unchanged (GOLDEN[8] = GOLDEN[7]).
+  8: "9a656bea1cc689bd0eb8aa8efc9e2f4ca914dfb830fb1b09cc14665126620fc7",
 };
 /** Versions that changed only the fold's logic (a new event kind), so they share the previous version's hash. */
 const LOGIC_ONLY = new Set([6, 7]);

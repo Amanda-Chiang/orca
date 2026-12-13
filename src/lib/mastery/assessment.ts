@@ -1,6 +1,6 @@
 /** Shared structural contract. Semantic assessment belongs to the tutor, not a numerical threshold. */
 import { z } from "zod";
-import type { AssessmentPayload } from "./types.ts";
+import type { AssessmentPayload, ObjectiveRubric } from "./types.ts";
 
 export const ASSESSMENT_GUIDE_VERSION = "1";
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -20,7 +20,8 @@ export const AssessmentSchema = z.object({
   rubric: z.object({ version: text(120), objective: text(1000), criteria: z.array(Criterion).min(1).max(20) }).strict(),
   judgments: z.array(z.object({ criterionId: text(120), verdict: z.enum(["demonstrated", "partial", "not-demonstrated", "unknown"]), evidenceIds: z.array(text(120)).max(30), explanation: text(1000) }).strict()).min(1).max(20),
   evidence: z.array(Evidence).max(30), gaps: z.array(text(1000)).max(20), rationale: text(2000),
-  confirmed: z.boolean(), guideVersion: z.literal(ASSESSMENT_GUIDE_VERSION),
+  // Any guide version reads (stored rows outlive a guide change); writes take only the current one (validateAssessment).
+  confirmed: z.boolean(), guideVersion: text(20),
   provenance: z.object({ client: text(200).optional(), model: text(200).optional() }).strict().optional(),
 }).strict().superRefine((a, ctx) => {
   const issue = (message: string) => ctx.addIssue({ code: "custom", message });
@@ -34,7 +35,8 @@ export const AssessmentSchema = z.object({
     if (new Set(j.evidenceIds).size !== j.evidenceIds.length || j.evidenceIds.some((id) => !evidenceIds.includes(id))) issue("Judgments must reference distinct evidence supplied in this assessment.");
     if ((j.verdict === "demonstrated" || j.verdict === "partial") && !j.evidenceIds.length) issue("Demonstrated or partial understanding needs quoted evidence.");
   }
-  if (a.targetProgress !== null && a.targetProgress > 0 && !a.judgments.some((j) => (j.verdict === "demonstrated" || j.verdict === "partial") && j.evidenceIds.length)) issue("Positive progress needs demonstrated understanding supported by evidence.");
+  // A positive value needn't rest on this evidence alone: a lower one can stand on what was shown before.
+  // Raising it still needs new evidence of something shown (citesNewEvidence).
   if (a.targetProgress !== null && !a.evidence.length) issue("An estimated progress value needs quoted evidence.");
   if (a.targetProgress === 100 && (a.gaps.length > 0 || a.rubric.criteria.filter((c) => c.required).some((c) => !a.judgments.some((j) => j.criterionId === c.id && j.verdict === "demonstrated")))) issue("Complete progress needs every required criterion demonstrated with no unresolved gaps; independence is a separate confirmation decision.");
   if (a.confirmed) {
@@ -47,9 +49,12 @@ export const AssessmentSchema = z.object({
   }
 });
 
-export function validateAssessment(raw: unknown): { ok: true; assessment: AssessmentPayload } | { ok: false; error: string } {
+/** `write`: a new assessment, which must follow the current guide; stored ones read under any version. */
+export function validateAssessment(raw: unknown, write = false): { ok: true; assessment: AssessmentPayload } | { ok: false; error: string } {
   const parsed = AssessmentSchema.safeParse(raw);
-  return parsed.success ? { ok: true, assessment: parsed.data } : { ok: false, error: parsed.error.issues.map((i) => i.message).join(" ") };
+  if (!parsed.success) return { ok: false, error: parsed.error.issues.map((i) => i.message).join(" ") };
+  if (write && parsed.data.guideVersion !== ASSESSMENT_GUIDE_VERSION) return { ok: false, error: `Follow assessment guide version ${ASSESSMENT_GUIDE_VERSION}.` };
+  return { ok: true, assessment: parsed.data };
 }
 
 /** A short, stable, non-cryptographic digest (cyrb53): keys only need to tell evidence apart, and the fold runs in the browser too. */
@@ -77,13 +82,29 @@ export function evidenceKey(item: Pick<AssessmentPayload["evidence"][number], "e
  * confirms must ground a demonstrated or partial judgment in evidence no earlier accepted assessment
  * of this objective cited. Same progress without confirming is always allowed.
  */
-export function citesNewEvidence(assessment: AssessmentPayload, current: { progress: number | null; cited: readonly string[] }): boolean {
-  const moves = assessment.confirmed || (assessment.targetProgress !== null && assessment.targetProgress !== current.progress);
+/**
+ * An earlier confirmation stands (help aside) when this assessment shows every required criterion at
+ * 100 with no gaps, under the rubric it was confirmed with; one made without a rubric (the choice rule,
+ * the student's mark) stands under any. A new rubric version is a new scope: it confirms afresh.
+ */
+export function keepsConfirmation(a: AssessmentPayload, confirmedUnder: ObjectiveRubric | null): boolean {
+  return (confirmedUnder === null || sameRubric(confirmedUnder, a.rubric)) && a.targetProgress === 100 && a.gaps.length === 0 && a.rubric.criteria.filter((c) => c.required).every((c) => a.judgments.some((j) => j.criterionId === c.id && j.verdict === "demonstrated"));
+}
+
+/** Field by field: a rubric read back from a jsonb snapshot has its keys in another order. */
+export function sameRubric(x: ObjectiveRubric, y: ObjectiveRubric): boolean {
+  return x.version === y.version && x.objective === y.objective && x.criteria.length === y.criteria.length && x.criteria.every((c, i) => c.id === y.criteria[i].id && c.description === y.criteria[i].description && c.required === y.criteria[i].required);
+}
+
+export function citesNewEvidence(assessment: AssessmentPayload, current: { progress: number | null; cited: readonly string[]; confirmed?: boolean; rubric?: ObjectiveRubric | null }): boolean {
+  // Taking a confirmation away is a move too, even at the same progress.
+  const unconfirms = current.confirmed === true && !assessment.confirmed && assessment.targetProgress !== null && !keepsConfirmation(assessment, current.rubric ?? null);
+  const moves = assessment.confirmed || unconfirms || (assessment.targetProgress !== null && assessment.targetProgress !== current.progress);
   if (!moves) return true;
   const cited = new Set(current.cited);
   // Raising progress or confirming needs new evidence of something shown; lowering it (or a first
-  // 0) needs new evidence of any verdict, e.g. a fresh answer judged not shown.
-  const lowers = !assessment.confirmed && assessment.targetProgress !== null && (current.progress === null ? assessment.targetProgress === 0 : assessment.targetProgress < current.progress);
+  // 0, or un-confirming) needs new evidence of any verdict, e.g. a fresh answer judged not shown.
+  const lowers = !assessment.confirmed && assessment.targetProgress !== null && (unconfirms || (current.progress === null ? assessment.targetProgress === 0 : assessment.targetProgress < current.progress));
   const counts = (v: string) => lowers ? v !== "unknown" : v === "demonstrated" || v === "partial";
   const supporting = new Set(assessment.judgments.filter((j) => counts(j.verdict)).flatMap((j) => j.evidenceIds));
   return assessment.evidence.some((item) => supporting.has(item.id) && !cited.has(evidenceKey(item)));

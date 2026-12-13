@@ -664,7 +664,7 @@ async function objectiveAssessments(A: Student, link: string, courseId: string) 
   const conflict = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, rationale: "A different judgment." } });
   const stale = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, idempotencyKey: "stale-mcp" } });
   const invalid = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, targetProgress: 101 } });
-  check("an exact retry returns the original event without duplicating evidence", !accepted.isError && !retry.isError && retry.value.event?.id === accepted.value.event?.id && (await rows(`evidence_events?course_id=eq.${courseId}&objective_id=eq.${objective.id}&kind=eq.assessment&select=id`)).length === 1, retry.value);
+  check("an exact retry returns the original event without duplicating evidence", !accepted.isError && !retry.isError && retry.value.recorded === true && retry.value.revision === accepted.value.revision && (await rows(`evidence_events?course_id=eq.${courseId}&objective_id=eq.${objective.id}&kind=eq.assessment&select=id`)).length === 1, retry.value);
   check("changed-key payload, stale revision and malformed score are actionable tool errors", conflict.isError && conflict.value.code === "idempotency-conflict" && stale.isError && stale.value.code === "stale-revision" && invalid.isError && invalid.value.code === "invalid-input", { conflict: conflict.value, stale: stale.value, invalid: invalid.value });
   const unflagged = initial.value.objectives?.find((o: { name: string }) => o.name === "Use don't-cares");
   if (!unflagged) throw new Error("Setup: unflagged don't-cares objective is missing");
@@ -691,7 +691,22 @@ async function objectiveAssessments(A: Student, link: string, courseId: string) 
   const fresh = { ...assessment, idempotencyKey: "fresh-proof", expectedRevision: await revisionNow(), evidence: [{ ...assessment.evidence[0], prompt: "Simplify x + xy and explain.", quote: "x + xy = x: factor out x to get x(1 + y), and 1 + y is always one." }] };
   const accepted2 = await tool(link, "record_assessment", { ...args, assessment: fresh });
   const retried2 = await tool(link, "record_assessment", { ...args, assessment: fresh });
-  check("new evidence is accepted, and its exact retry returns the original receipt", !accepted2.isError && accepted2.value.recorded === true && !retried2.isError && retried2.value.event?.id === accepted2.value.event?.id, { accepted2: accepted2.value, retried2: retried2.value });
+  const countNow = async () => (await rows(`evidence_events?course_id=eq.${courseId}&objective_id=eq.${objective.id}&kind=eq.assessment&select=id`)).length;
+  const before2 = await countNow();
+  const retried3 = await tool(link, "record_assessment", { ...args, assessment: fresh });
+  check("new evidence is accepted, and its exact retry returns the original receipt", !accepted2.isError && accepted2.value.recorded === true && !retried2.isError && retried2.value.revision === accepted2.value.revision && !retried3.isError && (await countNow()) === before2, { accepted2: accepted2.value, retried2: retried2.value });
+
+  // Withdrawing a confirmation is a move: on evidence already cited it's refused, like any other.
+  // A new rubric version is a new scope: at 100 on old evidence it would withdraw the confirmation, so it needs new evidence.
+  const withdraw = await tool(link, "record_assessment", { ...args, assessment: { ...fresh, idempotencyKey: "withdraw-on-old", expectedRevision: await revisionNow(), confirmed: false, rubric: { ...fresh.rubric, version: "mcp-2" }, rationale: "Same work under a wider rubric." } });
+  check("taking a confirmation away on evidence already cited (a new rubric, same progress) is refused with no-new-evidence", withdraw.isError && withdraw.value.code === "no-new-evidence", withdraw.value);
+
+  // The answer tools hand back the saved event and the new revision, so the next assessment links it without a stale refusal.
+  const problem = "Simplify a + a'b.";
+  const work = await tool(link, "log_evidence", { courseId, objectiveId: objective.id, kind: "work", problem, response: "a + a'b = ab", basis: "known-answer", outcome: "incorrect", help: "none" });
+  check("log_evidence returns the saved event and the objective's new revision", !work.isError && typeof work.value.eventId === "string" && work.value.revision === (await revisionNow()), work.value);
+  const lowered = await tool(link, "record_assessment", { ...args, assessment: { ...fresh, idempotencyKey: "lower-on-linked-work", expectedRevision: work.value.revision, targetProgress: 60, confirmed: false, gaps: ["Apply absorption to a complemented term"], judgments: [{ ...fresh.judgments[0], verdict: "not-demonstrated", evidenceIds: ["slip"] }], evidence: [{ id: "slip", eventId: work.value.eventId, prompt: problem, quote: "a + a'b = ab", help: "none", basis: "known-answer" }], rationale: "A fresh wrong answer shows the method doesn't carry over yet." } });
+  check("an assessment on that revision, linking that event and judged not shown, lowers progress (no stale, no refusal)", !lowered.isError && lowered.value.progress === 60 && lowered.value.status !== "mastered", lowered.value);
 }
 
 async function anotherStudentsLink(A: Student, B: Student, courseId: string, objectiveIds: string[]) {

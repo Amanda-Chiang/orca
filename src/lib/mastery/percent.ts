@@ -12,9 +12,9 @@ import type { ObjectiveState } from "./types.ts";
 /** The most a fading objective shows (the same ceiling as learning). */
 const FADING_CAP = 0.8;
 
-/** 0–100. */
-export function masteryPercent(state: ObjectiveState | undefined): number {
-  if (state?.learningProgress !== undefined) return state.learningProgress ?? 0;
+/** 0–100; null when the adaptive rules have no judged progress yet (shown as "—", never as 0%). */
+export function masteryPercent(state: ObjectiveState | undefined): number | null {
+  if (state?.learningProgress !== undefined) return state.learningProgress;
   if (!state || state.status === "unseen") return 0;
   if (state.status === "mastered" || state.status === "retired") {
     return state.recall === null ? 100 : Math.round(Math.max(0, Math.min(1, state.recall)) * 100);
@@ -27,6 +27,11 @@ export function masteryPercent(state: ObjectiveState | undefined): number {
   const progress = Math.max(0, Math.min(1, state.credit / MASTERY_RULES.requiredCredit));
   const cap = state.status === "mixed-up" ? 40 : 80;
   return Math.round(progress * cap);
+}
+
+/** "60%", or "—" when progress isn't judged yet. */
+export function percentText(p: number | null): string {
+  return p === null ? "—" : `${p}%`;
 }
 
 /** Confirmed under the adaptive rules: every required part shown unaided (rule, grader, chat or the student's mark). */

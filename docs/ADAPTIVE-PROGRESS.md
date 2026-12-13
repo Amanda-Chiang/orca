@@ -31,7 +31,15 @@ migration `20261214100000_adaptive_assessments.sql`.
 
 Answers alone (any source, `policyVersion: 2`) update recall and rotation but never confirm mastery,
 except through the choice/exact rule. Only a rubric-graded app answer shows "Assessment pending" while
-its judgment is on its way; self-marked and chat answers show nothing extra.
+its judgment is on its way, for at most `MASTERY_RULES.assessmentWaitMs` (10 minutes: a dropped judgment
+stops showing); self-marked and chat answers, and a chat assessment with a null target, show nothing
+extra. Progress not judged yet shows as "—", never as 0%.
+
+The two judges can disagree on the same evidence: the chat guide treats right picks as fragments, while
+the app's rule confirms on two right picks to different questions (owner's rule). A chat's judgment is
+only as honest as the student's client: the student controls the chat, so "new evidence" there can't be
+proven new (the owner chose to trust the chat; the checks stop accidents and replays, not a determined
+student).
 
 ### States that aren't progress
 
@@ -61,22 +69,29 @@ post-session top-up is written for the objective (top-ups are for weak points st
   later assessment reuses it exactly; a scope change is a new version and doesn't inherit confirmation.
 - `judgments`: one per criterion, `demonstrated | partial | not-demonstrated | unknown`, citing evidence ids.
 - `evidence`: the prompt, the student's **verbatim** quote, `help` (`none | hint | shown`), `basis`, and
-  `eventId` when it's a saved answer or work. `reassessmentReason` when a self-marked, partial or wrong
+  `eventId` when it's a saved answer or work (`check_answer`, `record_answer` and `log_evidence` return
+  it with the objective's new `revision`, the next assessment's `expectedRevision`). `reassessmentReason` when a self-marked, partial or wrong
   answer's reasoning is used as proof (the original grade is kept).
 - `targetProgress` (0–100 or null when there's not enough to tell), `gaps`, `rationale`, `confirmed`,
   `idempotencyKey`, `expectedRevision`, `guideVersion`, optional `provenance` (only what's actually known).
 
 Orca checks structure and consistency, not the judgment itself:
 
-- every criterion judged once; demonstrated/partial verdicts cite evidence; positive progress needs evidence;
+- every criterion judged once; demonstrated/partial verdicts cite evidence; a non-null target needs
+  evidence (a lowered positive value may rest on what earlier evidence showed);
 - 100 needs every required criterion demonstrated and no gaps;
 - `confirmed` needs 100, no gaps, and every required criterion demonstrated by evidence with `help: "none"`;
 - **new evidence**: raising progress or confirming must cite, under a demonstrated/partial verdict,
   evidence no earlier assessment of this objective cited (by `eventId`, else a hash of prompt + quote);
-  lowering it (or a first 0) must cite new evidence under any verdict but unknown. A same-progress,
-  non-confirming assessment is accepted;
+  lowering it (or a first 0, or withdrawing a confirmation) must cite new evidence under any verdict but
+  unknown. A same-progress, non-confirming assessment that keeps any confirmation is accepted;
+- a confirmation stands while an assessment still shows every required criterion at 100 with no gaps,
+  whatever its help, under the rubric it was confirmed with (any rubric when it was confirmed without one:
+  the rule or the student's mark);
 - the rubric keeps the objective name it was made under (a rename doesn't refuse it); its criteria
-  can't change within a version;
+  can't change within a version. In the app the grader returns verdicts by criterion id when a rubric is
+  stored (Orca keeps the rubric; the model never copies it back), and writes 1–5 criteria only when none is;
+- `guideVersion` must be the current guide's on writes; stored assessments read under any version;
 - a confirmation must rest on a performance newer than the last miss, flag or due check (checked when
   recording; replay applies saved judgments as accepted, so merges never break a course's state);
 - `expectedRevision` must be the objective's current revision (stale is refused, never rebased);
@@ -87,14 +102,14 @@ Orca checks structure and consistency, not the judgment itself:
 | Code | Meaning | What the caller does |
 |---|---|---|
 | `invalid-input` | Shape or consistency failed (message says which) | Fix the payload |
-| `not-found` | Objective, course or cited event isn't this student's | Re-read `course_state` |
+| `not-found` | Objective or course isn't this student's (a cited event that isn't is `invalid-input`) | Re-read `course_state` |
 | `stale-revision` | Newer evidence arrived (`currentRevision` in the reply) | Re-read and reconsider |
 | `no-new-evidence` | Progress changed or confirmed without citing new evidence | Cite the new evidence, or leave progress as is |
 | `idempotency-conflict` | Key reused with a different payload | Use a new key for a new judgment |
 | `unavailable` | Storage failed | Retry the exact payload and key |
 
 App path drops (log `grade.assessment-dropped`, the answer stays saved, the objective shows
-"Assessment pending"): `assessment-missing`, `assessment-invalid`, `assessment-rubric-changed`,
+"Assessment pending"): `assessment-missing`, `assessment-invalid`,
 `assessment-mismatch`, `assessment-stale`, `assessment-not-found`, `assessment-context` (the objective
 couldn't be read at grading), `no-new-evidence`, `assessment-save-failed`, `assessment-unavailable`.
 A grade id is used once (read and deleted together), so a judgment whose save fails is dropped, not

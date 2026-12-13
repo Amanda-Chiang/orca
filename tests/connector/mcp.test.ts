@@ -1441,8 +1441,10 @@ test("record_assessment tells the chat AI that progress moves only on new eviden
   const { tools, COURSE, OBJ } = fakeTools();
   const list = await handleRpc(rpc("tools/list"), tools, "s");
   const description = (list.body as { result: { tools: Array<{ name: string; description: string }> } }).result.tools.find((t) => t.name === "record_assessment")?.description ?? "";
-  assert.match(description, /no-new-evidence/);
-  assert.match(description, /cite the student's new work or keep progress unchanged/);
+  assert.match(description, /OBJECTIVE ASSESSMENT part of the instructions/, "the guide is sent once, in the instructions");
+  assert.match(INSTRUCTIONS, /no-new-evidence/);
+  assert.match(INSTRUCTIONS, /cite the student's new work or keep progress unchanged/);
+  assert.match(INSTRUCTIONS, /revision from the check_answer, record_answer or log_evidence reply/);
   tools.recordAssessment = async () => ({ code: "no-new-evidence", error: "Cite the new evidence or leave progress unchanged.", status: 409 });
   const r = await handleRpc(call("record_assessment", { courseId: COURSE, objectiveId: OBJ, assessment: assessment() }), tools, "s");
   assert.equal(isError(r), true);

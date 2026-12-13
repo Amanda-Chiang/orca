@@ -174,22 +174,24 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   expect(held.rubric?.requiredIdeas).toEqual(["The top bit is the sign"]);
   // Claude graded it against the key, with a hint along the way (cram mode: grader claude, help on the event).
   const recorded = toolText(await call(page, url, "record_answer", { courseId: F.course, questionId: id.prose, outcome: "partial", response: "copy it", help: "hint", confidence: 2, errorType: "concept" }));
-  expect(recorded).toEqual({ recorded: true, objectiveId: F.signExtend, status: "learning" });
+  expect(recorded).toMatchObject({ recorded: true, objectiveId: F.signExtend, status: "learning" });
+  // The saved answer and the objective's revision, for the chat's record_assessment (eventId, expectedRevision).
+  expect(recorded).toMatchObject({ eventId: expect.any(String), revision: expect.any(Number) });
   // An exact answer Claude marked right that the stored key disagrees with: Orca's result is recorded instead (corrected).
   const corrected = toolText(await call(page, url, "record_answer", { courseId: F.course, questionId: F.ba2, outcome: "correct", response: "a" }));
-  expect(corrected).toEqual({ recorded: true, objectiveId: F.simplify, status: "learning", corrected: true });
+  expect(corrected).toMatchObject({ recorded: true, objectiveId: F.simplify, status: "learning", corrected: true });
   // The key agrees, but Claude showed the answer first: recorded as given, and the fold counts it as a miss (the objective's third: mixed up).
   const shown = toolText(await call(page, url, "record_answer", { courseId: F.course, questionId: F.ba1, outcome: "correct", response: "it is x", help: "shown" }));
-  expect(shown).toEqual({ recorded: true, objectiveId: F.simplify, status: "mixed-up" });
+  expect(shown).toMatchObject({ recorded: true, objectiveId: F.simplify, status: "mixed-up" });
 
   // A cram: a problem Claude set and judged, and what the student did, logged on the objective.
   const work = toolText(await call(page, url, "log_evidence", { courseId: F.course, objectiveId: F.signExtend, kind: "work", problem: "Sign-extend 1011 to 8 bits.", response: "11111011", basis: "known-answer", outcome: "correct", help: "none", confidence: 3 }));
-  expect(work).toEqual({ recorded: true, objectiveId: F.signExtend, status: "learning" });
+  expect(work).toMatchObject({ recorded: true, objectiveId: F.signExtend, status: "learning" });
   const harder = toolText(await call(page, url, "log_evidence", { courseId: F.course, objectiveId: F.signExtend, kind: "signal", signal: "asked-harder", note: "wanted a 16-bit one" }));
-  expect(harder).toEqual({ recorded: true, objectiveId: F.signExtend, status: "learning" });
+  expect(harder).toMatchObject({ recorded: true, objectiveId: F.signExtend, status: "learning" });
   // "Got it" on an objective not in rotation opens a check.
   const gotIt = toolText(await call(page, url, "log_evidence", { courseId: F.course, objectiveId: id.noq, kind: "signal", signal: "got-it" }));
-  expect(gotIt).toEqual({ recorded: true, objectiveId: id.noq, status: "check-due" });
+  expect(gotIt).toMatchObject({ recorded: true, objectiveId: id.noq, status: "check-due" });
   const noSuch = await call(page, url, "log_evidence", { courseId: F.course, objectiveId: "f0000000-0000-4000-8000-000000000099", kind: "signal", signal: "lost" });
   expect(noSuch.body!.result!.isError).toBe(true);
 
@@ -370,7 +372,7 @@ test("in a cram Orca makes no model calls: prose is handed back for Claude to gr
   expect(unanchored.materialId).toBeUndefined();
   // Claude marked an exact answer wrong with a kind of mistake; the key says it's right: Orca's result wins and no errorType is stored.
   const corrected = toolText(await call(page, url, "record_answer", { courseId: F.course, questionId: F.ba1, outcome: "incorrect", response: "x", errorType: "sign" }));
-  expect(corrected).toEqual({ recorded: true, objectiveId: F.simplify, status: "verified", corrected: true });
+  expect(corrected).toMatchObject({ recorded: true, objectiveId: F.simplify, status: "verified", corrected: true });
   const s = await stored(page, student);
   const answers = s.evidence.filter((e) => e.kind === "answer");
   expect(answers).toHaveLength(1);

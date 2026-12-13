@@ -5,7 +5,7 @@
  * applyAnswer is the step; stateAt reads the result against the clock.
  */
 import { type Card, type Grade, Rating, type State, createEmptyCard, fsrs, generatorParameters } from "ts-fsrs";
-import { evidenceKey, validateAssessment } from "./assessment.ts";
+import { evidenceKey, keepsConfirmation, validateAssessment } from "./assessment.ts";
 import { flagStrength } from "./flags.ts";
 import type { AnswerEvent, AssessmentEvent, ConfusionEvent, EvidenceEvent, Help, MarkEvent, ObjectiveState, ObjectiveStatus, Outcome, ObjectiveRubric, SignalEvent, UnflagEvent, WorkEvent } from "./types.ts";
 
@@ -55,6 +55,11 @@ export const MASTERY_RULES = {
    * still count; confirming again takes a right answer to a new question after the flag.
    */
   struggledProgressCap: 50,
+  /**
+   * How long an app prose answer shows "Assessment pending": its judgment comes back with the save
+   * within seconds, so after this a dropped one (invalid, stale, a failed save) stops showing.
+   */
+  assessmentWaitMs: 10 * 60_000,
 } as const;
 
 /**
@@ -188,7 +193,10 @@ const toStored = (c: Card): StoredCard => ({
 interface AdaptiveAccumulator {
   progress: number | null;
   confirmed: boolean;
+  /** A rubric-graded app answer waits for its grader's judgment (shown "Assessment pending" until assessmentWaitMs passes). */
   pending: boolean;
+  /** When that answer was given. */
+  pendingAt?: string | null;
   rubric: ObjectiveRubric | null;
   assessmentId: string | null;
   assessmentAt: string | null;
@@ -389,7 +397,7 @@ function applyAdaptiveAttempt(acc: ObjectiveAccumulator, e: AnswerEvent | WorkEv
   const next: ObjectiveAccumulator = {
     // Any answer is the check a check-me flag asked for (a miss puts it in rotation below).
     ...acc, answered: acc.answered + 1, lastAt: e.at, card: toStored(card), markedByStudent: false, checkOpen: false,
-    adaptive: { ...adaptive, sequence, contraryRevision: outcome !== "correct" ? sequence : adaptive.contraryRevision, retrievalRevisions: { ...adaptive.retrievalRevisions, [e.id]: sequence }, retrievalTimes: { ...adaptive.retrievalTimes, [e.id]: e.at }, pending: awaitsGrader ? true : adaptive.pending, retrievalEventIds: [...adaptive.retrievalEventIds, e.id], reviewEnabled: adaptive.reviewEnabled || outcome !== "correct", ruleQuestionIds },
+    adaptive: { ...adaptive, sequence, contraryRevision: outcome !== "correct" ? sequence : adaptive.contraryRevision, retrievalRevisions: { ...adaptive.retrievalRevisions, [e.id]: sequence }, retrievalTimes: { ...adaptive.retrievalTimes, [e.id]: e.at }, pending: awaitsGrader ? true : adaptive.pending, pendingAt: awaitsGrader ? e.at : adaptive.pendingAt ?? null, retrievalEventIds: [...adaptive.retrievalEventIds, e.id], reviewEnabled: adaptive.reviewEnabled || outcome !== "correct", ruleQuestionIds },
   };
   if (outcome === "correct" && !assisted) next.verifiedUnaided = true;
   if (outcome !== "correct") next.inRotation = true;
@@ -452,14 +460,13 @@ export function applyAssessment(acc: ObjectiveAccumulator, e: AssessmentEvent, s
   if (strict && linked.some((id) => !previous.retrievalEventIds.includes(id))) throw new Error(`Assessment ${e.id} references performance not applied to this objective`);
   const next: ObjectiveAccumulator = {
     ...acc, lastAt: e.at,
-    adaptive: { ...previous, sequence, progress: a.targetProgress ?? previous.progress, pending: a.targetProgress === null, rubric: a.rubric, assessmentId: e.id, assessmentAt: e.at, citedEvidence: [...new Set([...(previous.citedEvidence ?? []), ...a.evidence.map(evidenceKey)])], progressBasis: a.targetProgress === null ? previous.progressBasis ?? null : "assessment" },
+    adaptive: { ...previous, sequence, progress: a.targetProgress ?? previous.progress, pending: false, rubric: a.rubric, assessmentId: e.id, assessmentAt: e.at, citedEvidence: [...new Set([...(previous.citedEvidence ?? []), ...a.evidence.map(evidenceKey)])], progressBasis: a.targetProgress === null ? previous.progressBasis ?? null : "assessment" },
   };
   // An inconclusive assessment changes no supported judgment or retention state.
   if (a.targetProgress === null) return next;
-  // Field by field: a rubric read back from a jsonb snapshot has its keys in another order.
-  const sameCriteria = (x: ObjectiveRubric["criteria"], y: ObjectiveRubric["criteria"]) => x.length === y.length && x.every((c, i) => c.id === y[i].id && c.description === y[i].description && c.required === y[i].required);
-  const unchangedRubric = previous.rubric !== null && previous.rubric.version === a.rubric.version && previous.rubric.objective === a.rubric.objective && sameCriteria(previous.rubric.criteria, a.rubric.criteria);
-  const preservesConfirmation = previous.confirmed && unchangedRubric && a.targetProgress === 100 && a.gaps.length === 0 && a.rubric.criteria.filter((c) => c.required).every((c) => a.judgments.some((j) => j.criterionId === c.id && j.verdict === "demonstrated"));
+  // A confirmation stands while everything required is still shown under its rubric (any rubric when it
+  // was made without one: the rule, a mark); taking it away needs new evidence (citesNewEvidence).
+  const preservesConfirmation = previous.confirmed && keepsConfirmation(a, previous.rubric);
   next.adaptive!.confirmed = a.confirmed || preservesConfirmation;
   if (!a.confirmed) {
     if (!next.adaptive!.confirmed && acc.mastered) {
@@ -757,7 +764,8 @@ export function stateAt(objectiveId: string, acc: ObjectiveAccumulator, now: Dat
     ...(acc.adaptive ? {
       learningProgress: acc.adaptive.progress,
       confirmationPending: !acc.adaptive.confirmed && acc.adaptive.reviewEnabled,
-      assessmentPending: acc.adaptive.pending,
+      // Waits only as long as a grade's judgment can take to arrive; a dropped one stops showing.
+      assessmentPending: acc.adaptive.pending && acc.adaptive.pendingAt != null && now.getTime() - Date.parse(acc.adaptive.pendingAt) < MASTERY_RULES.assessmentWaitMs,
       assessmentId: acc.adaptive.assessmentId,
       assessmentAt: acc.adaptive.assessmentAt,
       rubric: acc.adaptive.rubric,

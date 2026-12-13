@@ -9,7 +9,7 @@ import { MASTERY_LABEL } from "@/components/review/parts";
 import type { QuizQuestion } from "@/lib/data";
 import type { CourseMastery } from "@/lib/mastery/course-mastery";
 import { objectiveHistory, type HistoryEntry } from "@/lib/mastery/history";
-import { masteryPercent, progressNote } from "@/lib/mastery/percent";
+import { masteryPercent, percentText, progressNote } from "@/lib/mastery/percent";
 import type { AssessmentPayload, EvidenceEvent, EvidenceSource, FlagSource, ObjectiveInfo, Outcome } from "@/lib/mastery/types";
 
 type AssessmentJudgmentVerdict = AssessmentPayload["judgments"][number]["verdict"];
@@ -124,7 +124,7 @@ export function TopicHistory({
                         <MathText text={s.name} />
                       </h3>
                       <p className="shrink-0 text-[13px] font-semibold text-wisteria-deep">
-                        {MASTERY_LABEL[s.state.status]} · {masteryPercent(s.state)}%
+                        {MASTERY_LABEL[s.state.status]} · {percentText(masteryPercent(s.state))}
                         {progressNote(s.state) && <span data-part="history-progress-note"> · {progressNote(s.state)}</span>}
                       </p>
                     </div>
@@ -279,9 +279,9 @@ function AssessmentRow({ entry, event }: { entry: HistoryEntry; event: Extract<E
     ? "Mastered: every required part was shown without help."
     : entry.confirmationPendingAfter
       ? "100% · Confirmation needed: every part was shown, but not yet on their own."
-      : entry.after > entry.before
+      : (entry.after ?? 0) > (entry.before ?? 0)
         ? "Progress: new parts of the objective were shown."
-        : entry.after < entry.before
+        : entry.after !== null && entry.before !== null && entry.after < entry.before
           ? "Lower: this evidence showed a gap."
           : a.targetProgress === null
             ? "No change: not enough to judge yet."
@@ -356,14 +356,14 @@ function Label({ children }: { children: React.ReactNode }) {
 
 /** The change in mastery, "0% → 13%", coloured by direction. */
 function Change({ entry }: { entry: HistoryEntry }) {
-  const d = entry.after - entry.before;
+  const d = entry.after === null ? 0 : entry.after - (entry.before ?? 0);
   return (
     <span
       className={cn("w-[112px] shrink-0 text-right text-[13px] font-bold tabular-nums", d > 0 ? "text-good-deep" : d < 0 ? "text-bad-text" : "text-wisteria-deep")}
       data-part="history-change"
       title={`${MASTERY_LABEL[entry.statusBefore]} → ${MASTERY_LABEL[entry.statusAfter]}`}
     >
-      {entry.before}% → {entry.after}%
+      {percentText(entry.before)} → {percentText(entry.after)}
     </span>
   );
 }
