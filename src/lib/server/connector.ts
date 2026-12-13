@@ -4,6 +4,7 @@
  * query scoped to that student.
  */
 import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode, CourseState, ExamLine, FlagCheckResult, MaterialLine, NextQuestions, ObjectiveLine, QuestionLine, RecordedAnswer, ScopeInput, ScopeSummary, SelfGradeNeeded, TopicLine, VaultLine, WritingLine } from "@/lib/connector/mcp";
+import { recordAssessment } from "@/lib/server/assessment";
 import { addMaterial } from "@/lib/server/connector/add-material";
 import { readFeatureMap } from "@/lib/server/connector/help";
 import { addQuestions } from "@/lib/server/connector/add-questions";
@@ -195,6 +196,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     const down = new Set((feedback.data ?? []).map((f) => f.question_id));
     const questionCount = new Map<string, number>();
     for (const q of questions.data ?? []) if (q.objective_id && !q.deep && !down.has(q.id)) questionCount.set(q.objective_id, (questionCount.get(q.objective_id) ?? 0) + 1);
+    const revisionOf = new Map(snapshots.objectives.map((s) => [s.objectiveId, s.version]));
     const stateOf = new Map(snapshots.objectives.map((s) => [s.objectiveId, stateAt(s.objectiveId, s.accumulator, at)]));
     const materialLines: MaterialLine[] = (materials.data ?? []).map((m) => ({ id: m.id, filename: m.filename, type: m.type as MaterialType, heldBack: m.held_back }));
     const knownMaterials = new Set(materialLines.map((m) => m.id));
@@ -212,6 +214,11 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
         name: o.name,
         status: state?.status ?? "unseen",
         recall: state?.recall ?? null,
+        learningProgress: state?.learningProgress ?? null,
+        confirmationPending: state?.confirmationPending === true,
+        assessmentPending: state?.assessmentPending === true,
+        rubric: state?.rubric ?? null,
+        revision: revisionOf.get(o.id) ?? 0,
         questions: questionCount.get(o.id) ?? 0,
         // The materials it's taught in, among the course's (a removed one is no longer listed).
         materialIds: objectiveMaterialIds({ materialId: o.material_id, signals: (o.signals as unknown as ObjectiveSignal[] | null) ?? [] }).filter((id) => knownMaterials.has(id)),
@@ -275,7 +282,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       exams: options.detail === "summary" || options.detail === "weak" ? examLines.map(summarised) : examLines,
       topics: topicLines,
       // weak: the summary plus only the weak spots (in rotation or waiting on a check), so a check-in fits on a screen.
-      ...(options.detail === "summary" ? {} : options.detail === "weak" ? { objectives: lines.filter((l) => !NOT_WEAK.has(l.status as ObjectiveStatus) && (!shown || shown.has(l.topicId))) } : { objectives: shown ? lines.filter((l) => shown.has(l.topicId)) : lines, materials: materialLines }),
+      ...(options.detail === "summary" ? {} : options.detail === "weak" ? { objectives: lines.filter((l) => !NOT_WEAK.has(l.status as ObjectiveStatus) && (stateOf.get(l.id)?.inRotation !== false || l.status === "check-due") && (!shown || shown.has(l.topicId))) } : { objectives: shown ? lines.filter((l) => shown.has(l.topicId)) : lines, materials: materialLines }),
       dueNow,
       examFocus,
       budget: budget.ok ? { ok: true, resetsAt } : { ok: false, reason: budget.message, resetsAt },
@@ -393,6 +400,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
 
   const tools: ConnectorTools = {
     orcaHelp: readFeatureMap,
+    recordAssessment: (courseId, objectiveId, assessment, sessionId) => recordAssessment(db, ownerId, courseId, objectiveId, assessment, { sessionId, source: "connector", now }),
     async preferences() {
       const { data, error } = await db.from("profiles").select("orca_notes, marker_notes, default_review_config").eq("owner_id", ownerId).maybeSingle();
       if (error) throw new Error(`Couldn't read the account: ${error.message}`);
