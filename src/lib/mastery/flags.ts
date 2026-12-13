@@ -15,8 +15,8 @@ export function flagStrength(e: Pick<ConfusionEvent, "flagSource">): FlagStrengt
   return FLAG_STRENGTH[e.flagSource];
 }
 
-/** The sources the browser may send through POST /api/evidence; the others (handwritten-marker, connector, connector-struggled) are written on the server. */
-export const BROWSER_FLAG_SOURCES = ["homework", "slide", "manual"] as const satisfies readonly FlagSource[];
+/** The sources the browser may send through POST /api/evidence; slides use /api/evidence/slides. The others (handwritten-marker, connector, connector-struggled) are written on the server. */
+export const BROWSER_FLAG_SOURCES = ["homework", "manual"] as const satisfies readonly FlagSource[];
 
 const OUT_OF_ROTATION: ReadonlySet<ObjectiveStatus> = new Set(["unseen", "verified", "check-due"]);
 

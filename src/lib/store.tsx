@@ -899,15 +899,15 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       .catch(() => undefined);
   }, []);
 
-  /** Record a batch of the student's struggle flags (manual or slide), then ask for questions for the ones with none. */
+  /** Record manual struggle flags, then ask for questions for the ones with none. */
   const saveFlags = useCallback(
-    (courseId: string, items: ReadonlyArray<{ objectiveId: string; flagSource: "manual" | "slide"; materialId: string | null; page: number | null }>) => {
+    (courseId: string, objectiveIds: readonly string[]) => {
       const at = new Date().toISOString();
       const catalogue = stateRef.current.objectives[courseId] ?? {};
-      const flags: ConfusionEvent[] = items.map((item) => {
-        const o = catalogue[item.objectiveId];
-        if (!o) throw new Error(`Objective ${item.objectiveId} is not in course ${courseId}`);
-        return { kind: "confusion", id: crypto.randomUUID(), at, courseId, topicId: o.topicId, objectiveId: item.objectiveId, materialId: item.materialId, note: null, flagSource: item.flagSource, page: item.page };
+      const flags: ConfusionEvent[] = objectiveIds.map((objectiveId) => {
+        const o = catalogue[objectiveId];
+        if (!o) throw new Error(`Objective ${objectiveId} is not in course ${courseId}`);
+        return { kind: "confusion", id: crypto.randomUUID(), at, courseId, topicId: o.topicId, objectiveId, materialId: null, note: null, flagSource: "manual", page: null };
       });
       if (!flags.length) return;
       const ids = new Set(flags.map((f) => f.id));
@@ -915,7 +915,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       save(
         async () => {
           for (const f of flags) {
-            await postEvidence(f, { kind: "confusion", id: f.id, courseId, objectiveId: f.objectiveId, flagSource: f.flagSource, ...(f.materialId ? { materialId: f.materialId } : {}), ...(f.page !== null ? { page: f.page } : {}) });
+            await postEvidence(f, { kind: "confusion", id: f.id, courseId, objectiveId: f.objectiveId, flagSource: "manual" });
           }
         },
         // A flag that couldn't be saved isn't counted.
@@ -927,7 +927,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
   );
 
   const flagObjectives = useCallback<OrcaActions["flagObjectives"]>(
-    (courseId, objectiveIds) => saveFlags(courseId, objectiveIds.map((objectiveId) => ({ objectiveId, flagSource: "manual", materialId: null, page: null }))),
+    (courseId, objectiveIds) => saveFlags(courseId, objectiveIds),
     [saveFlags],
   );
 
@@ -981,7 +981,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
           problem = error;
           throw error;
         }
-      });
+      }, { op: "flagSlides" });
       await queue.current;
       if (!completed) throw problem ?? new Error("The save was interrupted by another failed change. Try again.");
       if (replayed) await refreshSnapshots(courseId);

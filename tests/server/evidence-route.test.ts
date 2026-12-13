@@ -49,6 +49,7 @@ test("POST /api/evidence refuses work and signal events, claude-graded answers a
       return { status: res.status, body: (await res.json()) as { error: string; issues?: Record<string, string[]> } };
     };
     const refused: Array<[string, unknown]> = [
+      ["a slide sent to the obsolete single-event path", { kind: "confusion", id, courseId: course, objectiveId: objective, flagSource: "slide", materialId: question, page: 1 }],
       ["a work event", { kind: "work", id, courseId: course, objectiveId: objective, problem: "Add 0110 and 0011.", basis: "known-answer", outcome: "correct", source: "connector", sessionId: "s" }],
       ["a signal", { kind: "signal", id, courseId: course, objectiveId: objective, signal: "lost", source: "connector", sessionId: "s" }],
       ["an answer graded by Claude", { kind: "answer", id, courseId: course, questionId: question, outcome: "correct", grader: "claude", source: "quiz", sessionId: "s" }],

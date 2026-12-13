@@ -54,6 +54,10 @@ transaction. Revision and snapshot-version conflicts roll back the entire select
 from fresh state. Stable event IDs make a lost-response retry safe without another stored table.
 The popup confirms only after the save succeeds. One top-up is requested after commit, with its
 run ID returned for the existing watcher; model writing remains outside the transaction.
+The former single-slide branch of `/api/evidence` is removed; that endpoint still records
+answers, marks, homework and manual flags. CI discovers the backend cases through `npm test`
+(`tests/server/slide-flags*.test.ts`) and `npm run test:db` (`33_slide_flags.test.sql`), including
+final-item rollback, cancellation, lost HTTP replies and safe retries.
 
 ## Model costs and limits
 

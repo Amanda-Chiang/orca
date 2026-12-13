@@ -9,8 +9,8 @@ test("only the connector's flag_check asks for a check; every other source, Clau
   assert.deepEqual(Object.keys(FLAG_STRENGTH).sort(), ["connector", "connector-struggled", "handwritten-marker", "homework", "manual", "slide"]);
 });
 
-test("the browser may send homework, slide and manual flags only", () => {
-  assert.deepEqual([...BROWSER_FLAG_SOURCES], ["homework", "slide", "manual"]);
+test("the single-event endpoint accepts homework and manual flags; slides use the batch endpoint", () => {
+  assert.deepEqual([...BROWSER_FLAG_SOURCES], ["homework", "manual"]);
 });
 
 test("in rotation is every status but unseen, verified and check-due", () => {
