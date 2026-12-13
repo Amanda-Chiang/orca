@@ -97,7 +97,7 @@ test("which calls count as writes", () => {
 });
 
 // Tools that need no chatId: reads, and send_feedback (TO-DISCUSS 2026-12-13 #8). A new tool must be put here or in WRITE_TOOLS.
-const NO_CHAT_NEEDED = ["calendar", "chat_recap", "course_state", "material_for", "next_questions", "questions_for", "send_feedback", "vault_material"];
+const NO_CHAT_NEEDED = ["calendar", "chat_recap", "course_state", "material_for", "next_questions", "orca_help", "questions_for", "send_feedback", "vault_material"];
 
 test("every tool is either a write or needs no chat, OFF_OK names real tools, and the log's tool names are the tools", () => {
   const names = TOOLS.map((t) => t.name).sort();

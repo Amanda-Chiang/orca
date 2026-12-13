@@ -5,6 +5,7 @@
  */
 import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode, CourseState, ExamLine, FlagCheckResult, MaterialLine, NextQuestions, ObjectiveLine, QuestionLine, RecordedAnswer, ScopeInput, ScopeSummary, SelfGradeNeeded, TopicLine, VaultLine, WritingLine } from "@/lib/connector/mcp";
 import { addMaterial } from "@/lib/server/connector/add-material";
+import { readFeatureMap } from "@/lib/server/connector/help";
 import { addQuestions } from "@/lib/server/connector/add-questions";
 import { setCourse } from "@/lib/server/connector/set-course";
 import { sendFeedback } from "@/lib/server/connector/send-feedback";
@@ -390,6 +391,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
   };
 
   const tools: ConnectorTools = {
+    orcaHelp: readFeatureMap,
     async preferences() {
       const { data, error } = await db.from("profiles").select("orca_notes, marker_notes, default_review_config").eq("owner_id", ownerId).maybeSingle();
       if (error) throw new Error(`Couldn't read the account: ${error.message}`);

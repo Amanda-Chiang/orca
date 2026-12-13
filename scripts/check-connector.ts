@@ -31,6 +31,7 @@
  *   npm run check:connector                                   # local stack; starts next dev + fake model
  */
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { type Reply, type Student, call, check, createCourse, createUser, db, deleteUsers, fakeScenario, report, rows, section, seed, startApp, startFakeModel, stopChildren } from "./support/http-check.ts";
 
 let APP = "";
@@ -146,6 +147,12 @@ async function linkLifecycle(A: Student, B: Student): Promise<string> {
   const init = await rpc(claudePath, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude", version: "1" } });
   check("Claude's handshake: initialize answers with Orca's instructions", init.status === 200 && typeof body<{ result: { instructions?: string } }>(init).result.instructions === "string", init);
   check("and the other link works too", (await rpc(chatgptPath, "tools/list")).status === 200, "");
+
+  const guide = await readFile(new URL("../docs/FEATURE-MAP.md", import.meta.url), "utf8");
+  const help = await tool(claudePath, "orca_help", {}, { raw: true });
+  check("setup help returns the maintained feature map verbatim", !help.isError && help.value.guide === guide, { status: help.status });
+  check("help refuses arguments instead of reading another file", (await tool(claudePath, "orca_help", { path: "../CLAUDE.md" })).isError, "");
+  check("help requires a valid connector link", (await tool(`/api/mcp/${"x".repeat(43)}`, "orca_help", {}, { raw: true })).status === 401, "");
 
   // Bad names.
   check("a second link called claude (any case) is refused (409)", (await make(A, "claude")).status === 409, "");
@@ -619,6 +626,8 @@ async function chatsAndRecap(A: Student, B: Student, link: string, courseId: str
   );
   const recap2 = await tool(link, "chat_recap", { chatId: c2 }, { raw: true });
   check("chat_recap for chat 2 (Orca off there) lists the exam it added", !recap2.isError && (recap2.value?.courses ?? []).some((c: { added: { exams: Array<{ id: string }> } }) => c.added.exams.some((e) => e.id === made.value?.id)), recap2.value);
+  const helpOff = await tool(link, "orca_help", { chatId: c2 }, { raw: true });
+  check("product help is still available with tracking off", !helpOff.isError && helpOff.value.guide === await readFile(new URL("../docs/FEATURE-MAP.md", import.meta.url), "utf8"), { status: helpOff.status });
   const recapNone = await tool(link, "chat_recap", { chatId: "none" }, { raw: true });
   check("chat_recap with chatId \"none\" is refused and names course_state", recapNone.isError && /course_state/.test(recapNone.value?.error ?? ""), recapNone.value);
 
@@ -682,6 +691,8 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
 async function chatgptStyleClient(C: Student) {
   section("4. A ChatGPT-style MCP client");
   const link = await mintLink(C);
+  const help = await tool(link, "orca_help", {});
+  check("another account gets the same general help, without student data", !help.isError && help.value.guide === await readFile(new URL("../docs/FEATURE-MAP.md", import.meta.url), "utf8"), { status: help.status });
   const init = await rpc(link, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "openai-mcp", version: "1.0.0" } });
   check("an older protocol version is answered in kind", body<{ result: { protocolVersion: string } }>(init).result?.protocolVersion === "2025-03-26", init);
   const unknown = await rpc(link, "initialize", { protocolVersion: "1999-01-01", capabilities: {} });

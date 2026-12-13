@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { readFeatureMap } from "../../src/lib/server/connector/help.ts";
 import { type AddMaterialInput, type AddQuestion, type SetCourseInput, type Preferences, type AnswerReport, type ConnectorTools, type EvidenceEntry, type ExamLine, type RpcObservation, type ScopeInput, type SessionLine, INSTRUCTIONS, PLAYBOOK, PROTOCOL_VERSION, SERVER_INFO, TOOLS, handleRpc } from "../../src/lib/connector/mcp.ts";
 import type { ChatRow, ChatStore } from "../../src/lib/connector/chat.ts";
 import type { FlagStrength } from "../../src/lib/mastery/types.ts";
@@ -49,6 +51,7 @@ function fakeTools() {
     return { ...rest, scopeSummary: scope ? { inScope: scope.objectives.filter((o) => o.weight > 0).length, excluded: scope.objectives.filter((o) => o.weight === 0).length, sources: scope.sources, ...(scope.budget ? { budget: scope.budget } : {}) } : null };
   };
   const tools: ConnectorTools = {
+    orcaHelp: readFeatureMap,
     async courses() {
       return [{ id: COURSE, name: "ALD" }];
     },
@@ -235,6 +238,7 @@ test("initialize answers with the protocol version, the tools capability and the
   assert.deepEqual(body.result.capabilities, { tools: { listChanged: false }, prompts: { listChanged: false } });
   assert.equal(body.result.instructions, `This student's courses in Orca: "ALD". Any homework, problem or question on these subjects is a study session, whatever its source. ${INSTRUCTIONS}`);
   assert.equal(body.result.serverInfo.name, "orca");
+  assert.ok(body.result.instructions.includes("call orca_help"), "setup questions are directed to the guide");
   const unknown = await handleRpc(rpc("initialize", { protocolVersion: "1999-01-01" }), tools, "s");
   assert.equal((unknown.body as { result: { protocolVersion: string } }).result.protocolVersion, PROTOCOL_VERSION);
 });
@@ -245,12 +249,22 @@ test("notifications get 202 and no body; ping and tools/list answer", async () =
   assert.deepEqual((await handleRpc(rpc("ping"), tools, "s")).body, { jsonrpc: "2.0", id: 1, result: {} });
   const list = await handleRpc(rpc("tools/list"), tools, "s");
   const names = (list.body as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["course_state", "next_questions", "set_exam", "set_course", "set_preferences", "send_feedback", "set_chat_course", "chat_recap", "questions_for", "check_answer", "record_answer", "flag_check", "add_weak_spots", "calendar", "edit_topics", "edit_objectives", "study_timer", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
+  assert.deepEqual(names, ["orca_help", "course_state", "next_questions", "set_exam", "set_course", "set_preferences", "send_feedback", "set_chat_course", "chat_recap", "questions_for", "check_answer", "record_answer", "flag_check", "add_weak_spots", "calendar", "edit_topics", "edit_objectives", "study_timer", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
   for (const t of TOOLS) {
     assert.ok(t.description.length > 80, `${t.name} explains when to use it`);
     assert.equal(t.inputSchema.type, "object");
   }
-  assert.equal(SERVER_INFO.version, "0.9");
+  assert.equal(SERVER_INFO.version, "0.10");
+  const help = TOOLS.find((t) => t.name === "orca_help")!;
+  assert.equal(help.annotations.readOnlyHint, true);
+  const guide = await readFile(new URL("../../docs/FEATURE-MAP.md", import.meta.url), "utf8");
+  assert.deepEqual(text(await handleRpc(call("orca_help", {}), tools, "s")), { guide }, "the tool returns the repo guide verbatim");
+  assert.equal(isError(await handleRpc(call("orca_help", { path: "../CLAUDE.md" }), tools, "s")), true, "the caller cannot select a file");
+  for (const off of [false, true]) {
+    const { chats } = fakeChats({ id: CHAT, courseId: null, off });
+    const reply = await handleRpc(call("orca_help", { chatId: CHAT }), tools, "s", undefined, { chats, client: null });
+    assert.deepEqual(text(reply), { guide }, `help is available without a course, tracking off: ${off}`);
+  }
 });
 
 test("the study-session-recap prompt is listed and names chat_recap; another prompt is -32602", async () => {
