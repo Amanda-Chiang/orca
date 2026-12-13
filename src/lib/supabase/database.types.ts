@@ -204,13 +204,13 @@ isOneToOne: false
                   ]
                 },"evidence_events": {
                   Row: {
-                    "at": string,"basis": string | null,"chat_id": string | null,"confidence": number | null,"course_id": string,"error_type": string | null,"flag_source": string | null,"grader": string | null,"grader_note": Json | null,"help": string | null,"id": string,"kind": string,"material_id": string | null,"note": string | null,"objective_id": string,"outcome": string | null,"owner_id": string,"page": number | null,"problem": string | null,"question_id": string | null,"session_id": string | null,"signal": string | null,"source": string | null,"tier": string | null,"topic_id": string
+                    "assessment": Json | null,"at": string,"basis": string | null,"chat_id": string | null,"confidence": number | null,"course_id": string,"error_type": string | null,"flag_source": string | null,"grader": string | null,"grader_note": Json | null,"help": string | null,"id": string,"kind": string,"material_id": string | null,"note": string | null,"objective_id": string,"outcome": string | null,"owner_id": string,"page": number | null,"policy_version": number | null,"problem": string | null,"question_id": string | null,"session_id": string | null,"signal": string | null,"source": string | null,"tier": string | null,"topic_id": string
                   }
                   Insert: {
-                    "at": string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id": string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id": string,"kind": string,"material_id"?: string | null,"note"?: string | null,"objective_id": string,"outcome"?: string | null,"owner_id": string,"page"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id": string
+                    "assessment"?: Json | null,"at": string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id": string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id": string,"kind": string,"material_id"?: string | null,"note"?: string | null,"objective_id": string,"outcome"?: string | null,"owner_id": string,"page"?: number | null,"policy_version"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id": string
                   }
                   Update: {
-                    "at"?: string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id"?: string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"note"?: string | null,"objective_id"?: string,"outcome"?: string | null,"owner_id"?: string,"page"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id"?: string
+                    "assessment"?: Json | null,"at"?: string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id"?: string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"note"?: string | null,"objective_id"?: string,"outcome"?: string | null,"owner_id"?: string,"page"?: number | null,"policy_version"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id"?: string
                   }
                   Relationships: [
                     {
@@ -1047,8 +1047,6 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            slide_flags_context: { Args: { owner: string; course: string; material: string; event_ids: string[] }; Returns: Json },
-            commit_slide_flags: { Args: { owner: string; course: string; material: string; revision: number; structure: Json; writes: Json }; Returns: undefined },
             "add_material_with_pages":
 { Args: { "material": Json,"pages": Json }; Returns: {
               "assigned": string | null,
@@ -1086,7 +1084,6 @@ isOneToOne: false
 { Args: { "p_limit": number,"p_offset": number }; Returns: Json
                            },
 "admin_feedback":
-
 { Args: { "down_only"?: boolean,"lim"?: number,"off"?: number,"owner"?: string,"reason"?: string }; Returns: Json
                            },
 "admin_feedback_counts":
@@ -1118,6 +1115,9 @@ isOneToOne: false
                            },
 "app_feedback_spots":
 { Args: { "p_owner": string }; Returns: Json
+                           },
+"commit_slide_flags":
+{ Args: { "course": string,"material": string,"owner": string,"revision": number,"structure": Json,"writes": Json }; Returns: undefined
                            },
 "course_structure":
 { Args: { "course": string,"owner": string }; Returns: Json
@@ -1247,6 +1247,9 @@ isOneToOne: false
                            },
 "save_structure_rows":
 { Args: { "course": string,"rows": Json }; Returns: undefined
+                           },
+"slide_flags_context":
+{ Args: { "course": string,"event_ids": (string)[],"material": string,"owner": string }; Returns: Json
                            },
 "touch_activity":
 { Args: { "p_owner": string }; Returns: undefined

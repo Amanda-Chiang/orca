@@ -961,7 +961,7 @@ test("tools/list names the student's courses in course_state, so a pasted proble
 test("the instructions treat homework, solution write-ups and concept questions as study sessions", () => {
   assert.match(INSTRUCTIONS, /homework or a problem set \(solving it, checking it, or writing up solutions or notes for it\)/);
   assert.match(INSTRUCTIONS, /even when Orca has none of the material/);
-  assert.match(INSTRUCTIONS, /Solutions or notes you write for them are not their work: record nothing as answered/);
+  assert.match(INSTRUCTIONS, /Solutions or notes you write for them are not their work: .*record nothing as answered/);
 });
 
 test("add_weak_spots passes cleaned spots through, defaults to struggled, and refuses what doesn't fit", async () => {
