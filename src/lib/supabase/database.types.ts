@@ -44,6 +44,37 @@ export type Database = {
                   Relationships: [
                     
                   ]
+                },"assessment_receipts": {
+                  Row: {
+                    "course_id": string,"event_id": string,"idempotency_key": string,"objective_id": string,"owner_id": string,"request_hash": string,"result": NonNullable<Json>
+                  }
+                  Insert: {
+                    "course_id": string,"event_id": string,"idempotency_key": string,"objective_id": string,"owner_id": string,"request_hash": string,"result": NonNullable<Json>
+                  }
+                  Update: {
+                    "course_id"?: string,"event_id"?: string,"idempotency_key"?: string,"objective_id"?: string,"owner_id"?: string,"request_hash"?: string,"result"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "assessment_receipts_course_id_owner_id_fkey"
+      columns: ["course_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "courses"
+      referencedColumns: ["id","owner_id"]
+    },{
+      foreignKeyName: "assessment_receipts_event_id_fkey"
+      columns: ["event_id"]
+isOneToOne: true
+      referencedRelation: "evidence_events"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "assessment_receipts_objective_id_course_id_fkey"
+      columns: ["objective_id","course_id"]
+isOneToOne: false
+      referencedRelation: "objectives"
+      referencedColumns: ["id","course_id"]
+    }
+                  ]
                 },"calendar_events": {
                   Row: {
                     "course_id": string | null,"created_at": string,"date": string,"id": string,"kind": string,"material_id": string | null,"owner_id": string,"title": string
@@ -1201,6 +1232,9 @@ isOneToOne: false
                            },
 "record_app_feedback":
 { Args: { "p_dismissed": boolean,"p_note": string,"p_owner": string,"p_page": string,"p_rating": string,"p_spot": string }; Returns: string
+                           },
+"record_assessment":
+{ Args: { "accumulator": Json,"event": Json,"expected_version": number,"owner": string,"request_hash": string,"result": Json,"rules_version": number }; Returns: Json
                            },
 "record_evidence":
 { Args: { "accumulator": Json,"event": Json,"expected_version": number,"objective": string,"owner": string,"rules_version": number }; Returns: boolean

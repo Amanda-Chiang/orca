@@ -190,6 +190,8 @@ export interface AssessmentEvidence {
   basis: "official-solution" | "known-answer" | "rubric";
   /** Existing answer/work event, when the performance has already been recorded. */
   eventId?: string;
+  /** Why objective-level reasoning differs from the original whole-answer verdict. */
+  reassessmentReason?: string;
 }
 export interface AssessmentPayload {
   idempotencyKey: string;

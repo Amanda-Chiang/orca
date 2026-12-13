@@ -423,7 +423,7 @@ export function applyAssessment(acc: ObjectiveAccumulator, e: AssessmentEvent): 
   const sufficientNewProof = confirming.some((item) => {
     const revision = isFresh(item) ? sequence : proofRevision(item);
     const when = isFresh(item) ? e.at : proofTime(item);
-    return revision !== undefined && (previous.contraryRevision === null || revision > previous.contraryRevision)
+    return revision !== undefined && (previous.contraryRevision === null || revision > previous.contraryRevision || (Boolean(item.eventId && item.reassessmentReason) && revision === previous.contraryRevision))
       && (!checkWasDue || (when !== undefined && Date.parse(when) >= Date.parse(acc.checkDueAt!)));
   });
   if ((previous.contraryRevision !== null || checkWasDue) && !sufficientNewProof) throw new Error(`Invalid assessment ${e.id}: confirmation needs a new independent performance after the contrary evidence or due review`);

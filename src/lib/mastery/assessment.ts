@@ -10,6 +10,7 @@ const Evidence = z.object({
   help: z.enum(["none", "hint", "shown"]),
   basis: z.enum(["official-solution", "known-answer", "rubric"]),
   eventId: text(120).optional(),
+  reassessmentReason: text(1000).optional(),
 }).strict();
 
 /** Shape and consistency only: server also checks ownership, revisions, references and screened text. */

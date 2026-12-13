@@ -361,6 +361,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     const at = now();
     const event: AnswerEvent = {
       kind: "answer",
+      policyVersion: 2,
       id: crypto.randomUUID(),
       at: at.toISOString(),
       courseId: a.courseId,

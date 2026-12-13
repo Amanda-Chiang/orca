@@ -33,6 +33,7 @@ export async function logEvidence(db: OrcaSupabase, ownerId: string, courseId: s
     entry.kind === "work"
       ? {
           kind: "work",
+          policyVersion: 2,
           ...common,
           problem: entry.problem,
           ...(entry.response ? { response: entry.response } : {}),

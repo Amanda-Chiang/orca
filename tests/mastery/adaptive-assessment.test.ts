@@ -234,3 +234,15 @@ test("entering adaptive policy after a legacy unflag preserves the supported dis
   assert.equal(state.confirmationPending, false);
   assert.equal(state.learningProgress, before);
 });
+
+
+test("an explained reassessment can confirm the objective from the same partial performance without another retrieval", () => {
+  const performance = answer(1, { outcome: "partial", grader: "self" });
+  const before = applyAnswer(EMPTY_ACCUMULATOR, performance, options);
+  const a = payload();
+  a.evidence[0].eventId = performance.id;
+  a.evidence[0].reassessmentReason = "The whole problem was self-marked partial for arithmetic; its quoted reasoning demonstrates this objective.";
+  const after = applyAssessment(before, { ...assessment(1, a), at: at(1, 13) });
+  assert.equal(stateAt("o", after, new Date(at(1, 13))).status, "mastered");
+  assert.equal(after.card?.reps, before.card?.reps);
+});

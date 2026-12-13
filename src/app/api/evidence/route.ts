@@ -140,6 +140,7 @@ async function record(request: Request, studentId: string, db: OrcaSupabase, log
     if (!objective) throw new Error(`Question ${body.questionId} points at objective ${q.objective_id}, which isn't in the course`);
     event = {
       kind: "answer",
+      policyVersion: 2,
       id: body.id,
       at,
       courseId: body.courseId,
