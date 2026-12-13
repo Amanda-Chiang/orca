@@ -11,6 +11,8 @@ const nextConfig: NextConfig = {
   // over route paths: written as `/api/materials/[id]/process`, the brackets read as a character
   // class and never match, and the deployed function lacked the file ("Setting up fake worker failed").
   outputFileTracingIncludes: {
+    // orca_help reads the shared guide at runtime, including in serverless deployments.
+    "/api/mcp/*": ["./docs/FEATURE-MAP.md"],
     "/api/materials/*/process": ["./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"],
   },
 };

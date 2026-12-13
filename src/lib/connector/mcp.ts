@@ -25,10 +25,17 @@ import type { ReviewList } from "../course/review.ts";
 import type { StudyTimer } from "../study-timer.ts";
 import type { WeakSpotInput, WeakSpotOutcome } from "../course/weak-spots.ts";
 import { pagedText } from "../material/paged-text.ts";
+import type { ChatRecap } from "./recap.ts";
+import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow, type ChatRow, type ChatStore, type RefusalCode } from "./chat.ts";
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-export const SERVER_INFO = { name: "orca", version: "0.8" } as const;
+export const SERVER_INFO = { name: "orca", version: "0.10" } as const;
+
+/** The one prompt Orca offers: a recap of this chat's study session, through chat_recap. */
+export const RECAP_PROMPT = { name: "study-session-recap", description: "Recap this chat's study session from Orca: weak spots, mastery changes and what changed." } as const;
+export const RECAP_TEXT =
+  "Recap this study session: call Orca's chat_recap with this chat's chatId, then tell me in a few short lines the weak spots found or added, how each objective's mastery moved (and from which results), and what was added or changed in Orca. Say plainly when nothing moved. Use plain words: no tool names or ids.";
 
 /** What Claude is told when it connects: the study session as a script; the tool descriptions do the rest. */
 /**
@@ -60,6 +67,7 @@ export const PLAYBOOK =
   "key, ask which ones they missed and record those: a key handed over with no report teaches Orca nothing.";
 
 export const INSTRUCTIONS =
+  "For questions about Orca's purpose, features, setup or how to use it, call orca_help and explain only the relevant steps; use course_state for the student's actual configuration and progress. " +
   "Orca keeps this student's courses: what each exam covers, every learning objective and how well " +
   "the student can do it, a bank of questions from their course material, and a vault of past and " +
   "practice exams kept for a practice test. Orca stores, counts and schedules; you teach. Run a " +
@@ -68,8 +76,12 @@ export const INSTRUCTIONS =
   "problem set (solving it, checking it, or writing up solutions or notes for it), a practice, pasted or " +
   "made-up problem, a concept question ('explain this', a why), exam prep. At the first such message, " +
   "even one that only sets the work up ('I'll send the photos next'), call course_state (summary) once per " +
-  "chat, before you reply, and pick the course; with no matching course, answer without Orca " +
-  "and don't ask. " +
+  "chat, before you reply. It returns chat: pass chat.id as chatId on every later Orca call in this chat, " +
+  "course_state included. When chat.courseId is null, propose the course in one line ('This looks like <course>. " +
+  "Track it in Orca?') and call set_chat_course with what the student says: the course, another course, or \"none\" " +
+  "when they don't want Orca in this chat (then don't call Orca again in this chat unless they ask). With no matching " +
+  "course, answer without Orca and don't ask. When Orca refuses a call about the chat (chatId, the chat's course, Orca " +
+  "off), do what the refusal says; when it's about another course, ask the student before switching the chat's course. Talk to the student in plain words: never show them tool names, ids or field names. " +
   "In your first reply of a chat that uses Orca, add one line saying they can tell you any time if they have feedback on Orca; send it with send_feedback. " +
   "Then, as the work goes: flag_check the objectives touched (asked about means to be " +
   "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +
@@ -118,7 +130,7 @@ export const INSTRUCTIONS =
   "student gives you in the chat. When they attach or paste course material (slides, notes, a " +
   "syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: " +
   "the text when you can read all of it (material with pages or slides as pages, each with its own number), else file true for an upload link; a past or practice exam " +
-  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides, and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
+  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides, and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
   "ask what the professor said it covers, whether there's a practice exam or study guide " +
   "(add_material: pasted text or its pages, or file true for an upload link; past and practice exams are held " +
   "back), and what the student is worried about (flag_check with strength struggled); then record " +
@@ -666,6 +678,8 @@ export interface FlagCheckResult {
 
 /** What the route implements against the student's data. Every method is scoped to one student. */
 export interface ConnectorTools {
+  /** The shared product guide; reads no student data and changes nothing. */
+  orcaHelp(): Promise<string>;
   courses(): Promise<CourseSummary[]>;
   /** The course in full, or a summary without the objective lines (or only some topics' objectives). Null: no such course. */
   courseState(courseId: string, options?: { detail?: "summary" | "weak" | "full"; topicIds?: string[]; asOf?: string }): Promise<CourseState | null>;
@@ -714,6 +728,8 @@ export interface ConnectorTools {
   editStructure(courseId: string, kind: "topics" | "objectives", edits: TopicEdit[]): Promise<EditResult | { error: string }>;
   /** Start (a course, optionally an exam), stop, discard, or read the study timer. */
   studyTimer(action: "start" | "stop" | "discard" | "status", target: { courseId?: string; examId?: string }): Promise<TimerResult | { error: string }>;
+  /** What the chat did: weak spots, mastery moves since it started, and what it added or changed (one course, or all it touched). A refusal's `code` is logged, never shown. */
+  chatRecap(chatId: string, courseId?: string): Promise<ChatRecap | { error: string; code?: string }>;
 }
 
 /* ── Tool list, as Claude sees it ── */
@@ -766,7 +782,16 @@ const MATERIALS_MAX = 200;
 /** Most a page's number may be (add_material's pages): any real document's numbering fits. */
 const PAGE_NUMBER_MAX = 100_000;
 
-export const TOOLS = [
+const TOOL_DEFS = [
+  {
+    name: "orca_help",
+    description:
+      "Read Orca's maintained feature map: what Orca is for, its features, setup and study workflows, " +
+      "connections and boundaries. Call when the student asks what Orca does or needs help using it. " +
+      "This is general product guidance; use course_state for their actual courses, settings and progress.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
   {
     name: "course_state",
     description:
@@ -1007,6 +1032,29 @@ export const TOOLS = [
         note: { type: "string", maxLength: LIMITS.feedbackNoteChars, description: "The student's feedback on Orca, in their words (1 to " + LIMITS.feedbackNoteChars + " characters). Required unless rating is given." },
         rating: { type: "string", enum: ["up", "down"], description: "A thumb, when the student gave one." },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "set_chat_course",
+    description:
+      "Which course this chat is for, as the student confirmed it; \"none\" turns Orca off for this chat. Setting a course turns it back on.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        courseId: { type: "string", description: "A course id from course_state, or \"none\" when the student doesn't want Orca in this chat." },
+      },
+      required: ["courseId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "chat_recap",
+    description:
+      "Recap of this chat's study session from Orca: weak spots found or added, how each objective's mastery moved since the chat started (and the results behind it), and what the chat added or changed in Orca. This chat's course unless courseId says another. Read only. Tell it to the student in plain words: the labels end with the tool that made each change, which is for you, not them; leave out tool names and ids.",
+    inputSchema: {
+      type: "object",
+      properties: { courseId: { ...UUID, description: "Only this course (optional)." } },
       additionalProperties: false,
     },
   },
@@ -1464,6 +1512,9 @@ export const TOOLS = [
   },
 ] as const;
 
+/** Every tool takes the chat's id (chatId); Orca reads it before the tool runs and strips it. */
+export const TOOLS = TOOL_DEFS.map((t) => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, chatId: CHAT_ID_PROPERTY } } }));
+
 /* ── JSON-RPC over one POST ── */
 
 interface RpcRequest {
@@ -1733,7 +1784,10 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
 export type RpcObservation =
   | { kind: "session"; client: unknown }
   | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown; code?: string }
-  | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown };
+  | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown }
+  | { kind: "chat"; tool: unknown; how: ChatHow | RefusalCode; chatId: string | null }
+  | { kind: "chat-course"; chatId: string; courseId: string | null }
+  | { kind: "recap"; chatId: string; courseId: string | null; courses: number; moves: number; changes: number; more: number };
 type Observe = (o: RpcObservation) => void;
 const ignore: Observe = () => {};
 
@@ -1780,7 +1834,14 @@ export async function instructionsFor(tools: ConnectorTools, onError: (e: unknow
  * Answer one JSON-RPC message. `session` names the chat for evidence (`sessionId`): the route passes
  * a stable value per connection where it has one, else the day.
  */
-export async function handleRpc(raw: unknown, tools: ConnectorTools, session: string, observe: Observe = ignore): Promise<RpcReply> {
+export async function handleRpc(
+  raw: unknown,
+  tools: ConnectorTools | ((chatId: string | null, tool: string) => ConnectorTools),
+  session: string,
+  observe: Observe = ignore,
+  options?: { chats: ChatStore; client: ChatClient | null },
+): Promise<RpcReply> {
+  const toolsAt = typeof tools === "function" ? tools : () => tools;
   if (!isObject(raw) || raw.jsonrpc !== "2.0" || typeof raw.method !== "string") {
     return failure(null, -32600, "Send one JSON-RPC 2.0 request.", 400);
   }
@@ -1794,9 +1855,9 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : PROTOCOL_VERSION;
       return result(req.id, {
         protocolVersion: KNOWN_VERSIONS.has(asked) ? asked : PROTOCOL_VERSION,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions: await instructionsFor(tools, (error) => observe({ kind: "courses-fail", step: "initialize", error })),
+        instructions: await instructionsFor(toolsAt(null, ""), (error) => observe({ kind: "courses-fail", step: "initialize", error })),
       });
     }
     case "notifications/initialized":
@@ -1805,12 +1866,43 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
       return { status: 202, body: null };
     case "ping":
       return result(req.id, {});
+    case "prompts/list":
+      return result(req.id, { prompts: [RECAP_PROMPT] });
+    case "prompts/get":
+      if (params.name !== RECAP_PROMPT.name) return failure(req.id, -32602, `Orca has no prompt "${String(params.name).slice(0, 64)}".`);
+      return result(req.id, { description: RECAP_PROMPT.description, messages: [{ role: "user", content: { type: "text", text: RECAP_TEXT } }] });
     case "tools/list":
-      return result(req.id, { tools: await toolsFor(tools, (error) => observe({ kind: "courses-fail", step: "tools/list", error })) });
+      return result(req.id, { tools: await toolsFor(toolsAt(null, ""), (error) => observe({ kind: "courses-fail", step: "tools/list", error })) });
     case "tools/call":
       if (isNotification) return { status: 202, body: null };
       {
-        const out = await callTool(params, tools, session, observe);
+        const name = typeof params.name === "string" ? params.name : "";
+        const args = isObject(params.arguments) ? { ...params.arguments } : {};
+        let chat: ChatRow | null = null;
+        if (options) {
+          try {
+            const resolved = await resolveChat(name, args, params._meta, options.chats, options.client);
+            if ("refuse" in resolved) return refuseCall(req.id, params.name, resolved, observe);
+            const gate = resolved.chat ? chatGate(name, args, resolved.chat) : null;
+            if (gate) return refuseCall(req.id, params.name, gate, observe, resolved.chat!.id);
+            observe({ kind: "chat", tool: params.name, how: resolved.how, chatId: resolved.chat?.id ?? null });
+            chat = resolved.chat;
+            if (name === "set_chat_course") {
+              const out = await setChatCourse(args, chat, options.chats);
+              if ("error" in out) {
+                observe({ kind: "tool-fail", tool: params.name, outcome: "refused", code: out.code });
+                return result(req.id, toolText({ error: out.error }, true));
+              }
+              observe({ kind: "chat-course", chatId: out.chatId, courseId: out.courseId });
+              return result(req.id, toolText(out));
+            }
+          } catch (error) {
+            observe({ kind: "tool-fail", tool: params.name, outcome: "threw", error, code: "chat-store" });
+            return result(req.id, toolText({ error: "Orca couldn't read this chat; try again." }, true));
+          }
+        }
+        delete args.chatId;
+        const out = await callTool({ ...params, arguments: args }, toolsAt(chat?.id ?? null, name), session, observe, chat);
         if (out.isError && !out.threw) observe({ kind: "tool-fail", tool: params.name, outcome: "refused", ...(out.code ? { code: out.code } : {}) });
         return result(req.id, { content: out.content, isError: out.isError });
       }
@@ -1820,22 +1912,44 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
   }
 }
 
-async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string, observe: Observe): Promise<{ content: { type: string; text: string }[]; isError: boolean; threw?: boolean; code?: string }> {
+/** A call the chat check refused: logged with its code, answered as the tool's error. */
+function refuseCall(id: RpcRequest["id"], tool: unknown, refusal: { refuse: RefusalCode; message: string }, observe: Observe, chatId: string | null = null): RpcReply {
+  observe({ kind: "chat", tool, how: refusal.refuse, chatId });
+  observe({ kind: "tool-fail", tool, outcome: "refused", code: refusal.refuse });
+  return result(id, toolText({ error: refusal.message }, true));
+}
+
+/** set_chat_course: the chat's course as the student confirmed it, or "none" to turn Orca off here. */
+async function setChatCourse(args: Record<string, unknown>, chat: ChatRow | null, chats: ChatStore): Promise<{ chatId: string; courseId: string | null; off: boolean } | { error: string; code: string }> {
+  if (!chat) return { code: "chat-none", error: "set_chat_course needs this chat's chatId from course_state." };
+  const asked = typeof args.courseId === "string" ? args.courseId.toLowerCase() : args.courseId;
+  if (asked !== "none" && !isUuid(asked)) return { code: "chat-course-invalid", error: "courseId must be a course id from course_state, or \"none\"." };
+  const set = await chats.setCourse(chat.id, asked === "none" ? null : asked);
+  if ("error" in set) return { code: set.code, error: set.error };
+  return { chatId: set.id, courseId: set.courseId, off: set.off };
+}
+
+async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string, observe: Observe, chat: ChatRow | null): Promise<{ content: { type: string; text: string }[]; isError: boolean; threw?: boolean; code?: string }> {
   const name = params.name;
   const args = isObject(params.arguments) ? params.arguments : {};
+  const chatLine = chat ? { chat: { id: chat.id, courseId: chat.courseId, off: chat.off } } : {};
   try {
     switch (name) {
+      case "orca_help": {
+        if ((params.arguments !== undefined && !isObject(params.arguments)) || Object.keys(args).length > 0) return toolText({ error: "orca_help accepts only the optional chatId." }, true);
+        return toolText({ guide: await tools.orcaHelp() });
+      }
       case "course_state": {
         if (args.courseId === undefined) {
           const [courses, preferences] = await Promise.all([tools.courses(), tools.preferences()]);
-          return toolText({ courses, preferences });
+          return toolText({ courses, preferences, ...chatLine });
         }
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
         if (args.detail !== undefined && args.detail !== "summary" && args.detail !== "weak" && args.detail !== "full") return toolText({ error: "detail is summary, weak or full." }, true);
         if (args.topicIds !== undefined && (!Array.isArray(args.topicIds) || !args.topicIds.every(isUuid))) return toolText({ error: "topicIds is a list of topic ids from course_state." }, true);
         if (args.asOf !== undefined && (typeof args.asOf !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(args.asOf) || Number.isNaN(Date.parse(args.asOf)) || Math.abs(Date.parse(args.asOf) - Date.now()) > 61 * 86_400_000)) return toolText({ error: "asOf is a day, YYYY-MM-DD, within 60 days of today." }, true);
         const state = await tools.courseState(args.courseId, { detail: (args.detail as "summary" | "weak" | "full" | undefined) ?? "full", ...(args.topicIds !== undefined ? { topicIds: args.topicIds as string[] } : {}), ...(typeof args.asOf === "string" ? { asOf: args.asOf } : {}) });
-        return state ? toolText(state) : toolText({ error: "No such course." }, true);
+        return state ? toolText({ ...state, ...chatLine }) : toolText({ error: "No such course." }, true);
       }
       case "next_questions": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
@@ -1934,6 +2048,16 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         const sent = await tools.sendFeedback({ note, rating });
         if ("error" in sent) return refused(sent.code ?? "refused", sent.error);
         return toolText(sent);
+      }
+      case "chat_recap": {
+        if (args.courseId !== undefined && !isUuid(args.courseId)) return refused("bad-course-id", "courseId must be a course id from course_state (omit it for this chat's course).");
+        if (!chat) return refused("recap-no-chat", "Orca can only recap a chat it gave a chatId to; this call had none. Call course_state for this chat's chatId.");
+        const courseId = typeof args.courseId === "string" ? args.courseId.toLowerCase() : undefined;
+        const recap = await tools.chatRecap(chat.id, courseId);
+        if ("error" in recap) return refused(recap.code ?? "refused", recap.error);
+        const sum = (f: (c: ChatRecap["courses"][number]) => number) => recap.courses.reduce((n, c) => n + f(c), 0);
+        observe({ kind: "recap", chatId: chat.id, courseId: courseId ?? recap.chat.courseId, courses: recap.courses.length, moves: sum((c) => c.mastery.length), changes: sum((c) => c.changes.length) + recap.account.changes.length, more: recap.more });
+        return toolText(recap);
       }
       case "questions_for": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
@@ -2230,6 +2354,8 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         const logged = await tools.logEvidence(args.courseId, args.objectiveId, entry, session);
         return toolText(logged, "error" in logged);
       }
+      case "set_chat_course":
+        return toolText({ error: "set_chat_course needs Orca's chat support, which this connection doesn't have." }, true);
       default:
         return toolText({ error: `Orca doesn't have a tool called "${String(name)}".` }, true);
     }

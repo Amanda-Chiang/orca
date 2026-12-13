@@ -6,6 +6,35 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Connector chats and the recap: assumptions (2026-12-13)
+
+Connector v0.9 (`connector_chats`, `connector_changes`, `set_chat_course`, `chat_recap`; plan
+`docs/superpowers/plans/2026-12-12-chat-recap.md`). Assumed:
+1. **"Before" in the recap** is the state replayed from the course's log before the chat's first call, and "after" is
+   now. App answers given during the chat count toward "after". The recap says "since this chat started".
+2. **Some rows written for a chat aren't the chat's:** questions written by a top-up that a chat's flag started
+   (`flag_check`, and `add_weak_spots`' flags), files sent through `add_material`'s upload link, and topics the upload
+   job extracts. These run in jobs without the chat header, so they aren't tagged and the recap doesn't count them.
+   (The plan said the recap would show top-ups in flight as `writing`; it doesn't: only `course_state`'s `writing` does.)
+3. **`connector_changes` keeps old and new values only for short fields** (`name`, `title`, `date`, `review`,
+   `merged_into`, `cramming`, `topic_id`). For notes, scopes and settings it records which columns changed, not their text.
+4. **Chats are kept forever**, as every student row; only account deletion removes them.
+5. **Clients we couldn't verify:** the `study-session-recap` prompt may not show in every client (Claude.ai's support
+   for prompts from remote connectors wasn't verified); the `openai/session` key wasn't checked against ChatGPT itself;
+   `client` comes from the request's User-Agent, not from `clientInfo`, because the protocol has no session to carry
+   `clientInfo` from `initialize`.
+6. **Account-wide saves don't need a chat course:** `set_preferences`, `set_course` creating a course, and
+   `study_timer` stop or discard. A chat can set up a new course, then set it as the chat's course.
+7. **`chatId: "none"` skips the course rule.** It goes through untagged, so a model that ignores the instructions can
+   still save without a course check. `connector.chat-none` counts how often.
+8. **`send_feedback` and `chat_recap` work on a chat that's off**, so a student can always send feedback and see a recap.
+9. **An objective added by `add_weak_spots` shows under both "added" and "flagged"** in the recap (it's added, then
+   flagged in the same call).
+10. **A *check me* flag answered right drops out of "flagged"**: it's no longer a weak spot, so the recap shows it only
+    as a mastery move.
+11. **The recap's change labels name the tool** (e.g. `(edit_topics)`) for Claude's benefit; the instructions tell
+    Claude not to show tool names to the student, so it shouldn't echo them.
+
 ### Flags in List and Review: assumptions (2026-12-13)
 
 The List view's drop-down, flags on topics and objectives there and in Review, and un-flag (rules v6). Assumed:

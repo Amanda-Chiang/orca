@@ -11,7 +11,7 @@ export type Level = "info" | "warn" | "error";
 export type Source = "api" | "job" | "connector" | "browser" | "cron" | "server";
 export const PROVIDERS = ["canvas", "notion", "google", "connector", "calendar-feed", "openai", "anthropic"] as const;
 export type Provider = (typeof PROVIDERS)[number];
-export const ID_KEYS = ["materialId", "topicId", "objectiveId", "questionId", "examId", "sessionId", "linkId", "feedbackId"] as const;
+export const ID_KEYS = ["materialId", "topicId", "objectiveId", "questionId", "examId", "sessionId", "linkId", "feedbackId", "chatId"] as const;
 export type LogIds = Partial<Record<(typeof ID_KEYS)[number], string>>;
 
 type Via = "app" | "canvas" | "connector";
@@ -106,6 +106,14 @@ export interface EventData {
   "integration.session": { client: ConnectorClient };
   "connector.tool-fail": { tool: string; outcome: "refused" | "threw" };
   "connector.tools-list": { step: "initialize" | "tools/list" };
+  // A chat started, mapped from ChatGPT's conversation id, or its course set or Orca turned off in it (2026-12-13).
+  "connector.chat": { how: "started" | "external" | "course" | "off"; client: ConnectorClient };
+  // A call sent chatId "none": counted per tool, so a client that never keeps the chat id shows.
+  "connector.chat-none": { tool: string };
+  // chat_recap answered: how many courses, mastery moves and change labels it held, and entries cut (`more`).
+  "connector.recap": { courses: number; moves: number; changes: number; more: number };
+  // A chat's last_call_at couldn't be moved on; the call went ahead (reason "touch").
+  "connector.chat-touch": Record<string, never>;
   "connector.review-unreadable": Record<string, never>;
   "connector.edit-structure": { kind: "topics" | "objectives"; actions: string; index?: number };
   "connector.feedback": { rating: "up" | "down" | null; chars: number };
@@ -130,11 +138,11 @@ export const MILESTONES: ReadonlySet<EventName> = new Set<EventName>([
   "topup.finish", "dive.start", "dive.finish", "relink.finish", "cron.runs",
   "session.finish", "cram.enter", "cram.stop", "exam.set",
   "integration.connect", "integration.disconnect", "integration.token-replaced", "integration.import", "integration.session",
-  "connector.weak-spots", "connector.edit-structure", "connector.feedback",
+  "connector.weak-spots", "connector.edit-structure", "connector.feedback", "connector.chat", "connector.recap",
 ]);
 
 /** The connector's real tool names; anything else a caller names is logged as "unknown". */
-export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_weak_spots", "calendar", "check_answer", "course_state", "edit_objectives", "edit_topics", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "questions_for", "record_answer", "send_feedback", "set_course", "set_exam", "set_preferences", "study_timer", "vault_material"] as const;
+export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_weak_spots", "calendar", "chat_recap", "check_answer", "course_state", "edit_objectives", "edit_topics", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "orca_help", "questions_for", "record_answer", "send_feedback", "set_chat_course", "set_course", "set_exam", "set_preferences", "study_timer", "vault_material"] as const;
 
 /** The MCP client's self-reported name, mapped to a code (it is caller-supplied, so never stored as given). */
 export function connectorClient(name: unknown): ConnectorClient {

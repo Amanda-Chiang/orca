@@ -508,6 +508,17 @@ New persistence: `app_logs`, one row per warn or error line and per milestone, s
 the admin view (`/admin/logs`) instead of from stdout logs the app can't query. Server-only (service role, no
 student policy), kept forever, one index `(user_id, at desc)`. Design: `docs/superpowers/specs/2026-11-30-admin-logs-design.md`.
 
+### Connector chats and their changes (2026-12-13, owner)
+
+New persistence: `connector_chats` and `connector_changes` (migrations `20261214090000`, `20261214090100`). A chat is
+the unit of a recap ("what did this study session do?"), and MCP sessions don't identify one: Claude.ai shares one
+session across a user's chats, and the route keeps none. So Orca hands out its own chat id (`course_state`), the
+model sends it back on every call, and the chat row holds its course or Orca off. Rows a chat writes carry `chat_id`
+(stamped by the database from the server's `x-orca-chat` header, set once), so the recap reads them back instead of
+keeping a second record. `connector_changes` records the updates and deletes the server makes during a chat (tool,
+request id, short fields before and after); it is a connector-only subset of the planned audit log
+(`docs/superpowers/plans/2026-10-27-activity-logs-soft-delete.md`), which would cover the app's own edits too.
+
 ### Phase 5 — Relation mastery, exams, calendar (not started)
 Already built ahead of it: the `exams` table, exams and scheduled reviews on the calendar. Not
 built: everything below, and the exam review itself (the "Exam review" setting is stored, but no

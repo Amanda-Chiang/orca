@@ -18,9 +18,12 @@
  * 2c. Review from the chat (v0.8): what waits for review is listed, objectives confirmed, rejected and restored,
  *    a topic renamed and merged, a list with a bad change refused whole; the study timer started, refused
  *    twice, read, stopped and recorded (under a minute dropped).
+ * 2d. Chats (v0.9): course_state hands out a chat id; a write without one, or in a chat with no course, is
+ *    refused; set_chat_course sets the course or turns Orca off; rows and changes carry the chat (the tool and
+ *    request id too); chatId "none" goes untagged; another student can't use the chat; chat_recap reads it back.
  * 3. Another student's link reaches nothing of this course, read or write.
  * 4. A ChatGPT-style client: an older protocol version, tool schemas a strict client accepts, a batch
- *    refused.
+ *    refused, its conversation id (_meta "openai/session") one chat.
  *
  * The e2e spec (e2e/connector.spec.ts) covers the graders, cram mode and the exam map on a seeded
  * course; this suite covers what spans the chat and the rest of Orca.
@@ -28,6 +31,7 @@
  *   npm run check:connector                                   # local stack; starts next dev + fake model
  */
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { type Reply, type Student, call, check, createCourse, createUser, db, deleteUsers, fakeScenario, report, rows, section, seed, startApp, startFakeModel, stopChildren } from "./support/http-check.ts";
 
 let APP = "";
@@ -40,14 +44,44 @@ const rpc = (path: string, method: string, params?: unknown) => api(path, { meth
 interface ToolReply {
   status: number;
   isError: boolean;
+  /** The response's x-request-id: the proxy's id for the call, which the route logs and stamps on its changes. */
+  requestId: string | null;
   // Tool results are whatever JSON the tool returned.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   value: any;
 }
-async function tool(path: string, name: string, args: Record<string, unknown>): Promise<ToolReply> {
-  const r = await rpc(path, "tools/call", { name, arguments: args });
+interface ToolOptions {
+  /** Send the arguments as given: no chat started, set or added (for the chat refusals themselves). */
+  raw?: boolean;
+  /** Sent as params._meta (ChatGPT's conversation id is "openai/session"). */
+  meta?: Record<string, unknown>;
+}
+async function send(path: string, name: string, args: Record<string, unknown>, opts: ToolOptions = {}): Promise<ToolReply> {
+  const r = await rpc(path, "tools/call", { name, arguments: args, ...(opts.meta ? { _meta: opts.meta } : {}) });
   const result = body<{ result?: { content: Array<{ text: string }>; isError?: boolean } }>(r).result;
-  return { status: r.status, isError: result?.isError ?? true, value: result ? JSON.parse(result.content[0].text) : r.body };
+  return { status: r.status, isError: result?.isError ?? true, requestId: r.headers.get("x-request-id"), value: result ? JSON.parse(result.content[0].text) : r.body };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** One chat per link, as a client keeps one: started by course_state, set to each call's course, its id on every call. */
+const chats = new Map<string, { id: string; courseId: string | null }>();
+async function tool(path: string, name: string, args: Record<string, unknown>, opts: ToolOptions = {}): Promise<ToolReply> {
+  if (opts.raw) return send(path, name, args, opts);
+  let chat = chats.get(path);
+  if (!chat) {
+    const opened = await send(path, "course_state", {});
+    if (opened.isError || typeof opened.value?.chat?.id !== "string") throw new Error(`Setup: course_state gave no chat: ${JSON.stringify(opened.value).slice(0, 300)}`);
+    chat = { id: opened.value.chat.id, courseId: opened.value.chat.courseId ?? null };
+    chats.set(path, chat);
+  }
+  const courseId = typeof args.courseId === "string" && UUID_RE.test(args.courseId) ? args.courseId.toLowerCase() : null;
+  if (courseId && name !== "set_chat_course" && courseId !== chat.courseId) {
+    const set = await send(path, "set_chat_course", { chatId: chat.id, courseId });
+    if (!set.isError) chat.courseId = set.value.courseId;
+  }
+  const r = await send(path, name, { ...args, chatId: chat.id }, opts);
+  if (name === "set_chat_course" && !r.isError) chat.courseId = r.value.courseId;
+  return r;
 }
 
 let linkNo = 0;
@@ -113,6 +147,12 @@ async function linkLifecycle(A: Student, B: Student): Promise<string> {
   const init = await rpc(claudePath, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude", version: "1" } });
   check("Claude's handshake: initialize answers with Orca's instructions", init.status === 200 && typeof body<{ result: { instructions?: string } }>(init).result.instructions === "string", init);
   check("and the other link works too", (await rpc(chatgptPath, "tools/list")).status === 200, "");
+
+  const guide = await readFile(new URL("../docs/FEATURE-MAP.md", import.meta.url), "utf8");
+  const help = await tool(claudePath, "orca_help", {}, { raw: true });
+  check("setup help returns the maintained feature map verbatim", !help.isError && help.value.guide === guide, { status: help.status });
+  check("help refuses arguments instead of reading another file", (await tool(claudePath, "orca_help", { path: "../CLAUDE.md" })).isError, "");
+  check("help requires a valid connector link", (await tool(`/api/mcp/${"x".repeat(43)}`, "orca_help", {}, { raw: true })).status === 401, "");
 
   // Bad names.
   check("a second link called claude (any case) is refused (409)", (await make(A, "claude")).status === 409, "");
@@ -519,6 +559,83 @@ async function reviewAndTimer(A: Student, link: string, courseId: string) {
   check("a timer under a minute isn't recorded", !quick.isError && !dropped.isError && !dropped.value.recorded && (await rows(`study_timers?id=eq.${quick.value.running?.id}&select=id`)).length === 0, dropped.value);
 }
 
+async function chatsAndRecap(A: Student, B: Student, link: string, courseId: string, otherCourseId: string, objectiveIds: string[]) {
+  section("2d. Chats (v0.9): course_state hands out a chat, writes carry it, the student sets its course or turns Orca off, the recap reads it back");
+  const [objectiveId] = objectiveIds;
+  const work = (chatId?: string, course = courseId) => ({ courseId: course, objectiveId, kind: "work", problem: "Simplify x + xy.", response: "x", basis: "known-answer", outcome: "correct", help: "none", ...(chatId ? { chatId } : {}) });
+  const evidenceCount = async (filter = "") => (await rows(`evidence_events?course_id=eq.${courseId}${filter}&select=id`)).length;
+
+  const first = await tool(link, "course_state", {}, { raw: true });
+  const second = await tool(link, "course_state", {}, { raw: true });
+  const c1: string = first.value?.chat?.id;
+  const c2: string = second.value?.chat?.id;
+  check("course_state starts a chat with no course, and a second call without chatId starts another", !first.isError && UUID_RE.test(c1 ?? "") && first.value.chat.courseId === null && UUID_RE.test(c2 ?? "") && c1 !== c2, { first: first.value?.chat, second: second.value?.chat });
+
+  const before = await evidenceCount();
+  const noChat = await tool(link, "log_evidence", work(), { raw: true });
+  check("a write without chatId is refused and names course_state", noChat.isError && /course_state/.test(noChat.value?.error ?? ""), noChat.value);
+  check("and nothing was recorded", (await evidenceCount()) === before, "");
+  const unset = await tool(link, "log_evidence", work(c1), { raw: true });
+  check("a write in a chat with no course yet is refused and names set_chat_course", unset.isError && /set_chat_course/.test(unset.value?.error ?? ""), unset.value);
+
+  const set1 = await tool(link, "set_chat_course", { chatId: c1, courseId }, { raw: true });
+  check("set_chat_course sets the chat's course", !set1.isError && set1.value.chatId === c1 && set1.value.courseId === courseId && set1.value.off === false, set1.value);
+  const recorded = await tool(link, "log_evidence", work(c1), { raw: true });
+  const tagged = await rows<{ id: string; kind: string }>(`evidence_events?course_id=eq.${courseId}&chat_id=eq.${c1}&select=id,kind`);
+  check("then the write is recorded, its row tagged with the chat", !recorded.isError && recorded.value.recorded === true && tagged.length === 1 && tagged[0].kind === "work", { recorded: recorded.value, tagged });
+  const other = await tool(link, "log_evidence", work(c1, otherCourseId), { raw: true });
+  check("a write for another course in that chat is refused (asks to switch)", other.isError && /switch/.test(other.value?.error ?? ""), other.value);
+
+  const set2 = await tool(link, "set_chat_course", { chatId: c2, courseId }, { raw: true });
+  const examDate = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10);
+  const made = await tool(link, "set_exam", { chatId: c2, courseId, title: "Chat quiz", date: examDate, topicIds: [] }, { raw: true });
+  const [examRow] = await rows<{ chat_id: string | null }>(`exams?id=eq.${made.value?.id}&select=chat_id`);
+  check("an exam made in chat 2 is stamped with chat 2", !set2.isError && !made.isError && examRow?.chat_id === c2, { set2: set2.value, made: made.value, examRow });
+  const renamed = await tool(link, "set_exam", { chatId: c1, courseId, examId: made.value?.id, title: "Chat quiz, renamed" }, { raw: true });
+  const requestId = renamed.requestId;
+  const changes = await rows<{ columns: string[]; course_id: string | null; tool: string | null; request_id: string | null; before: { title?: string }; after: { title?: string } }>(`connector_changes?chat_id=eq.${c1}&table_name=eq.exams&row_id=eq.${made.value?.id}&select=columns,course_id,tool,request_id,before,after`);
+  check(
+    "renaming it in chat 1 writes a change under chat 1, with the tool and the request id",
+    !renamed.isError && requestId !== null && changes.length === 1 && changes[0].columns.join() === "title" && changes[0].course_id === courseId && changes[0].tool === "set_exam" && changes[0].request_id === requestId && changes[0].before.title === "Chat quiz" && changes[0].after.title === "Chat quiz, renamed",
+    { renamed: renamed.value, changes, courseId, requestId },
+  );
+
+  const off = await tool(link, "set_chat_course", { chatId: c2, courseId: "none" }, { raw: true });
+  const offWrite = await tool(link, "log_evidence", work(c2), { raw: true });
+  const offRead = await tool(link, "course_state", { chatId: c2 }, { raw: true });
+  check("\"none\" turns Orca off for chat 2: its writes are refused, course_state still answers", !off.isError && off.value.off === true && offWrite.isError && /turned Orca off/.test(offWrite.value?.error ?? "") && !offRead.isError && offRead.value.chat?.off === true, { off: off.value, offWrite: offWrite.value, offRead: offRead.value?.chat });
+
+  const untaggedBefore = await evidenceCount("&chat_id=is.null");
+  const untagged = await tool(link, "log_evidence", work("none"), { raw: true });
+  check("chatId \"none\" goes through untagged", !untagged.isError && (await evidenceCount("&chat_id=is.null")) === untaggedBefore + 1, untagged.value);
+
+  const bLink = await mintLink(B);
+  const bWrite = await tool(bLink, "log_evidence", { ...work(c1), objectiveId }, { raw: true });
+  const bRecap = await tool(bLink, "chat_recap", { chatId: c1 }, { raw: true });
+  check("another student's link can't use A's chat: a write is refused as an unknown chatId, a recap has no chat", bWrite.isError && /isn't one Orca gave/.test(bWrite.value?.error ?? "") && bRecap.isError && !JSON.stringify(bRecap.value).includes("Chat quiz"), { bWrite: bWrite.value, bRecap: bRecap.value });
+
+  const recap1 = await tool(link, "chat_recap", { chatId: c1 }, { raw: true });
+  const course1 = (recap1.value?.courses ?? []).find((c: { courseId: string }) => c.courseId === courseId);
+  const move = course1?.mastery?.find((m: { objectiveId: string }) => m.objectiveId === objectiveId);
+  check(
+    "chat_recap for chat 1: its course, the objective's move with its result, the exam's rename (labelled with the tool), not chat 2's exam",
+    !recap1.isError && recap1.value.chat?.courseId === courseId && move?.results?.correct === 1 &&
+      (course1?.changes ?? []).some((c: string) => c.includes("Chat quiz, renamed") && c.endsWith("(set_exam)")) &&
+      !(course1?.added?.exams ?? []).some((e: { id: string }) => e.id === made.value?.id),
+    recap1.value,
+  );
+  const recap2 = await tool(link, "chat_recap", { chatId: c2 }, { raw: true });
+  check("chat_recap for chat 2 (Orca off there) lists the exam it added", !recap2.isError && (recap2.value?.courses ?? []).some((c: { added: { exams: Array<{ id: string }> } }) => c.added.exams.some((e) => e.id === made.value?.id)), recap2.value);
+  const helpOff = await tool(link, "orca_help", { chatId: c2 }, { raw: true });
+  check("product help is still available with tracking off", !helpOff.isError && helpOff.value.guide === await readFile(new URL("../docs/FEATURE-MAP.md", import.meta.url), "utf8"), { status: helpOff.status });
+  const recapNone = await tool(link, "chat_recap", { chatId: "none" }, { raw: true });
+  check("chat_recap with chatId \"none\" is refused and names course_state", recapNone.isError && /course_state/.test(recapNone.value?.error ?? ""), recapNone.value);
+
+  // Leave the course as the later flows expect it: no exam.
+  const removed = await tool(link, "set_exam", { chatId: c1, courseId, examId: made.value?.id, remove: true }, { raw: true });
+  check("the chat's exam is removed again", !removed.isError, removed.value);
+}
+
 async function anotherStudentsLink(A: Student, B: Student, courseId: string, objectiveIds: string[]) {
   section("3. Another student's link reaches nothing of this course");
   const bLink = await mintLink(B);
@@ -545,8 +662,9 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
     ["log_session", { courseId, minutes: 5, summary: "Planted.", worked: [] }],
   ];
   for (const [name, args] of attempts) {
-    const r = await tool(bLink, name, args);
-    check(`B's ${name} on A's course is refused`, r.isError, r.value);
+    // Untagged ("none"): B's chat can't be set to A's course, so this is ownership refusing, not the chat gate.
+    const r = await tool(bLink, name, { ...args, chatId: "none" }, { raw: true });
+    check(`B's ${name} on A's course is refused`, r.isError && !/chatId|set_chat_course/.test(JSON.stringify(r.value)), r.value);
   }
   const [aCourse] = await rows<{ name: string; owner_id: string; orca_notes: string | null }>(`courses?id=eq.${courseId}&select=name,owner_id,orca_notes`);
   check("A's course keeps its name, notes and owner", aCourse?.name === "Advanced Logic Design" && aCourse.owner_id === A.id && aCourse.orca_notes === null, aCourse);
@@ -573,6 +691,8 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
 async function chatgptStyleClient(C: Student) {
   section("4. A ChatGPT-style MCP client");
   const link = await mintLink(C);
+  const help = await tool(link, "orca_help", {});
+  check("another account gets the same general help, without student data", !help.isError && help.value.guide === await readFile(new URL("../docs/FEATURE-MAP.md", import.meta.url), "utf8"), { status: help.status });
   const init = await rpc(link, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "openai-mcp", version: "1.0.0" } });
   check("an older protocol version is answered in kind", body<{ result: { protocolVersion: string } }>(init).result?.protocolVersion === "2025-03-26", init);
   const unknown = await rpc(link, "initialize", { protocolVersion: "1999-01-01", capabilities: {} });
@@ -592,6 +712,20 @@ async function chatgptStyleClient(C: Student) {
   const empty = await createCourse(C, "Empty course");
   const relisted = body<{ result: { tools: Array<{ name: string; description: string }> } }>(await rpc(link, "tools/list")).result?.tools ?? [];
   check("tools/list names the student's courses in course_state (a pasted problem finds its course)", relisted.find((t) => t.name === "course_state")?.description.includes('"Empty course"') === true, relisted.find((t) => t.name === "course_state")?.description.slice(0, 200));
+  // ChatGPT's own conversation id (params._meta["openai/session"]) is the chat: no chatId needed, one chat per conversation.
+  const meta = { "openai/session": "conv-1" };
+  const exam = { courseId: empty, title: "Quiz 1", date: new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10), topicIds: [] };
+  const unsetConv = await tool(link, "set_exam", exam, { raw: true, meta });
+  check("a write in a new ChatGPT conversation is refused for its unset course (the chat was made)", unsetConv.isError && /set_chat_course/.test(unsetConv.value?.error ?? ""), unsetConv.value);
+  const setConv = await tool(link, "set_chat_course", { courseId: empty }, { raw: true, meta });
+  const madeConv = await tool(link, "set_exam", exam, { raw: true, meta });
+  const convChats = await rows<{ id: string; client: string | null }>(`connector_chats?owner_id=eq.${C.id}&external_id=eq.conv-1&select=id,client`);
+  const [convExam] = await rows<{ chat_id: string | null }>(`exams?id=eq.${madeConv.value?.id}&select=chat_id`);
+  check(
+    "set_chat_course reuses the conversation's chat, then the write goes through tagged with it; one chat for conv-1",
+    !setConv.isError && setConv.value.courseId === empty && !madeConv.isError && convChats.length === 1 && setConv.value.chatId === convChats[0].id && convExam?.chat_id === convChats[0].id,
+    { setConv: setConv.value, madeConv: madeConv.value, convChats, convExam },
+  );
   const nothing = await tool(link, "next_questions", { courseId: empty, write: false });
   check("next_questions on a course with nothing says why, never an empty list alone", !nothing.isError && (nothing.value.questions ?? []).length === 0 && typeof (nothing.value.reason ?? nothing.value.pending?.reason) === "string", nothing.value);
 }
@@ -607,6 +741,8 @@ async function main() {
     const built = await courseFromTheChat(A, link, modelUrl);
     await weakSpotsAndSettings(A, link, built.courseId);
     await reviewAndTimer(A, link, built.courseId);
+    const [arch] = await rows<{ id: string }>(`courses?owner_id=eq.${A.id}&name=eq.Computer%20Architecture&deleted_at=is.null&select=id`);
+    await chatsAndRecap(A, B, link, built.courseId, arch.id, built.objectiveIds);
     await anotherStudentsLink(A, B, built.courseId, built.objectiveIds);
     await chatgptStyleClient(C);
   } catch (e) {

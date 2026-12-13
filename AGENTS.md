@@ -7,3 +7,12 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Feature map
+
+`docs/FEATURE-MAP.md` is the shared product guide for people and the MCP `orca_help` tool.
+Keep it at most 800 words, in its existing four sections. Update it when a user-facing capability
+or journey changes. Edit an existing entry before adding one. Use short, plain wording.
+For each connection, state its main capabilities and when to use it.
+Exclude implementation details, change history, roadmap items, and repeated explanations.
+Link to detailed docs instead of expanding the guide. Run `npm run check:feature-map` after edits.

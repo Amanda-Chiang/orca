@@ -52,8 +52,20 @@ export async function signedInUser(request: Request): Promise<{ id: string } | n
   return error || !data.user ? null : { id: data.user.id };
 }
 
-/** Service-role client. Server only; bypasses RLS, so scope every query to the signed-in user. */
-export function adminClient(): OrcaSupabase {
+/**
+ * Service-role client. Server only; bypasses RLS, so scope every query to the signed-in user.
+ * With `chatId`, `tool` or `requestId`, every request carries `x-orca-chat`, `x-orca-tool` and
+ * `x-request-id`: the database stamps the chat on inserted rows and files changes under it with the
+ * tool and request (migrations 20261214…).
+ */
+export function adminClient(options: { chatId?: string; tool?: string; requestId?: string } = {}): OrcaSupabase {
   const { url, secretKey } = serverSupabaseEnv();
-  return createClient<Database>(url, secretKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const headers: Record<string, string> = {};
+  if (options.chatId) headers["x-orca-chat"] = options.chatId;
+  if (options.tool) headers["x-orca-tool"] = options.tool;
+  if (options.requestId) headers["x-request-id"] = options.requestId;
+  return createClient<Database>(url, secretKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    ...(Object.keys(headers).length ? { global: { headers } } : {}),
+  });
 }

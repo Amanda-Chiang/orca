@@ -1,5 +1,8 @@
 # Orca
 
+For features, setup, and intended study journeys, read the [feature map](docs/FEATURE-MAP.md).
+Connected AI chats read the same guide through the read-only `orca_help` tool.
+
 Mastery made easy. Orca turns every college class into an island on a knowledge map, runs a
 Duolingo-style trail of topics inside each island, quizzes you, and nudges reviews on a cadence
 you configure per class. Mastery is tracked per learning objective from your answers, with spaced

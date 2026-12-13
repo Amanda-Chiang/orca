@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "check:feature-map": "node scripts/check-feature-map.mjs",
     "test": "TZ=UTC node --experimental-strip-types --import ./tests/support/register.mjs --test \"tests/**/*.test.ts\"",
     "test:e2e": "playwright test",
     "score:extraction": "node --experimental-strip-types scripts/score-extraction.ts",

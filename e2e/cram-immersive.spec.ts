@@ -142,11 +142,25 @@ test("cram mode's sound: bubbles when it starts or stops, unless the banner's sp
 
 /** One JSON-RPC tool call on the connector, as the student's Claude makes it; the tool's JSON result. */
 let rpcId = 1;
-async function tool(page: Page, url: string, name: string, args: unknown): Promise<Record<string, unknown>> {
+async function send(page: Page, url: string, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const res = await page.request.post(url, { data: { jsonrpc: "2.0", id: rpcId++, method: "tools/call", params: { name, arguments: args } } });
   const body = (await res.json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };
   if (body.result.isError) throw new Error(`${name} refused: ${body.result.content[0].text}`);
   return JSON.parse(body.result.content[0].text) as Record<string, unknown>;
+}
+/** One chat per link, as Claude keeps one: started by course_state, set to the call's course, its id on every call. */
+const chats = new Map<string, { id: string; courseId: string | null }>();
+async function tool(page: Page, url: string, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  let chat = chats.get(url);
+  if (!chat) {
+    const opened = (await send(page, url, "course_state", {})).chat as { id: string; courseId: string | null };
+    chat = { id: opened.id, courseId: opened.courseId };
+    chats.set(url, chat);
+  }
+  if (typeof args.courseId === "string" && args.courseId !== chat.courseId) {
+    chat.courseId = (await send(page, url, "set_chat_course", { chatId: chat.id, courseId: args.courseId })).courseId as string;
+  }
+  return send(page, url, name, { ...args, chatId: chat.id });
 }
 
 test("a cram started from Claude: the app goes dark, a dive into an exam topic counts in the chat, Stop cramming ends it for both", async ({ page, student }) => {

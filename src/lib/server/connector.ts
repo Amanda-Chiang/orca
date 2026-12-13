@@ -5,9 +5,11 @@
  */
 import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode, CourseState, ExamLine, FlagCheckResult, MaterialLine, NextQuestions, ObjectiveLine, QuestionLine, RecordedAnswer, ScopeInput, ScopeSummary, SelfGradeNeeded, TopicLine, VaultLine, WritingLine } from "@/lib/connector/mcp";
 import { addMaterial } from "@/lib/server/connector/add-material";
+import { readFeatureMap } from "@/lib/server/connector/help";
 import { addQuestions } from "@/lib/server/connector/add-questions";
 import { setCourse } from "@/lib/server/connector/set-course";
 import { sendFeedback } from "@/lib/server/connector/send-feedback";
+import { chatRecap } from "@/lib/server/connector/recap";
 import { readReview, reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
 import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
 import { editStructure } from "@/lib/server/connector/edit-structure";
@@ -389,6 +391,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
   };
 
   const tools: ConnectorTools = {
+    orcaHelp: readFeatureMap,
     async preferences() {
       const { data, error } = await db.from("profiles").select("orca_notes, marker_notes, default_review_config").eq("owner_id", ownerId).maybeSingle();
       if (error) throw new Error(`Couldn't read the account: ${error.message}`);
@@ -398,6 +401,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     setPreferences: (change) => setPreferences(db, ownerId, change),
 
     sendFeedback: (input) => sendFeedback(db, ownerId, linkId, input),
+    chatRecap: (chatId, courseId) => chatRecap(db, ownerId, chatId, courseId, now()),
 
     async courses() {
       const { data, error } = await db.from("courses").select("id, name").eq("owner_id", ownerId).is("deleted_at", null).order("created_at");
