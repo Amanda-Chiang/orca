@@ -675,7 +675,7 @@ async function objectiveAssessments(A: Student, link: string, courseId: string) 
   standalone.evidence[0] = { ...standalone.evidence[0], prompt: "How may don't-cares be used to simplify a K-map?", quote: "A don't-care can join adjacent ones to make a larger power-of-two group, but I leave it out when it doesn't help; its output is unspecified. I still cover every required one and never include a required zero." };
   standalone.rationale = "The independent explanation correctly applies optional grouping of unspecified outputs.";
   const direct = await tool(link, "record_assessment", { courseId, objectiveId: unflagged.id, assessment: standalone });
-  check("an unflagged objective can be confirmed directly", !direct.isError && direct.value.status === "mastered", direct.value);
+  check("an unflagged objective can be confirmed directly (verified: never due)", !direct.isError && direct.value.status === "verified", direct.value);
   const weak = await tool(link, "course_state", { courseId, detail: "weak" });
   check("weak detail preserves rotation semantics and exposes the confirmed assessment", !weak.isError && weak.value.objectives?.find((o: { id: string }) => o.id === objective.id)?.learningProgress === 100 && !weak.value.dueNow?.includes(objective.id), weak.value.objectives);
   check("direct confirmation does not create a phantom weak point", !weak.isError && !weak.value.objectives?.some((o: { id: string }) => o.id === unflagged.id), weak.value.objectives);

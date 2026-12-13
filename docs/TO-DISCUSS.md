@@ -17,8 +17,11 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
   not answered before the flag (owner: "lower, not all the way"). A chat assessment that lowers progress doesn't
   reset the count either: the next new question right after it can confirm.
 - **Unflagged and confirmed** reads as verified and is never due (owner: weak points first); a check-me flag opens
-  one check. Mixed-up is kept for new evidence (owner).
-- **Mid-session confirmation** skips the session's remaining questions on that objective (owner).
+  one check. A later miss puts it back in rotation as fading (still mastered, its check due now), where v1 showed
+  learning. Mixed-up is kept for new evidence (owner): misses on two different questions in a row, an answer seen first
+  counting as one, as in v1.
+- **Mid-session confirmation** skips the session's remaining questions on that objective (owner), in dives too; the
+  button reads Finish when nothing is left. Objectives already confirmed when the session opened are asked in full.
 - **Self-marked and chat answers** show no "Assessment pending" (owner); nothing judges a self-marked answer.
 - **No post-session top-up** for an objective the rule confirmed.
 - **A failed save of the grader's judgment** drops it (grade ids are single use); the answer stays.

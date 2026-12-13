@@ -211,7 +211,8 @@ test("a cram started from Claude: the app goes dark, a dive into an exam topic c
       await page.getByRole("button", { name: "Continue" }).click();
     }
     const evidence = (await stored(page, student)).evidence as Array<{ source: string; objectiveId: string; outcome: string }>;
-    expect(evidence).toHaveLength(3);
+    // Two different questions right confirm the objective, which skips the dive's third (owner, 2026-12-13).
+    expect(evidence).toHaveLength(2);
     expect(evidence.every((e) => e.source === "deep-review" && e.outcome === "correct" && e.objectiveId === F.simplify)).toBe(true);
   });
 

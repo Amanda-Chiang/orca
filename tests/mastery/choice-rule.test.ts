@@ -5,8 +5,9 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY_ACCUMULATOR, MASTERY_RULES, applyAssessment, applyEvidence, replayObjective, stateAt } from "../../src/lib/mastery/objective-state.ts";
+import { EMPTY_ACCUMULATOR, MASTERY_RULES, adaptiveOf, applyAssessment, applyEvidence, replayObjective, stateAt } from "../../src/lib/mastery/objective-state.ts";
 import { objectiveHistory } from "../../src/lib/mastery/history.ts";
+import { citesNewEvidence } from "../../src/lib/mastery/assessment.ts";
 import type { AnswerEvent, AssessmentEvent, AssessmentPayload, EvidenceEvent } from "../../src/lib/mastery/types.ts";
 
 const at = (day: number, hour = 12) => new Date(Date.UTC(2027, 1, day, hour)).toISOString();
@@ -121,6 +122,7 @@ test("adaptive mixed-up: unaided misses on two different questions in a row; a c
   assert.equal(read(mixed).status, "mixed-up");
   assert.equal(read([flagged(1), answer("q1", 1, { outcome: "incorrect" }), answer("q1", 2, { outcome: "incorrect" })]).status, "learning", "the same question twice isn't a mix-up");
   assert.equal(read([flagged(1), answer("q1", 1, { outcome: "incorrect" }), answer("q2", 1, { outcome: "incorrect", help: "hint" })]).status, "learning", "a hinted miss doesn't count");
+  assert.equal(read([flagged(1), answer("q1", 1, { outcome: "incorrect" }), answer("q2", 1, { outcome: "correct", help: "shown" })]).status, "mixed-up", "an answer seen first is a miss that counts, as in v1");
   assert.equal(read([...mixed, answer("q3", 2), answer("q4", 2)]).status, "mastered", "the rule's confirmation clears it");
 });
 
@@ -128,4 +130,15 @@ test("only a rubric-graded app answer waits on an assessment; self-marked and ch
   assert.equal(read([answer("p1", 1, { grader: "rubric" })]).assessmentPending, true);
   assert.equal(read([answer("p1", 1, { grader: "self" })]).assessmentPending, false);
   assert.equal(read([answer("p1", 1, { grader: "rubric", source: "connector" })]).assessmentPending, false);
+});
+
+test("v1 answers give the adaptive part their old percent, so a chat assessment below it is a lowering", () => {
+  const v1 = [flagged(1), answer("q1", 1, { policyVersion: 1 }), answer("q2", 1, { policyVersion: 1, outcome: "incorrect" })];
+  const acc = fold(v1);
+  assert.equal(acc.adaptive ?? null, null, "only v1 evidence so far");
+  const start = adaptiveOf(acc, new Date(at(2, 8))).progress;
+  assert.ok(start !== null && start > 0, "the old percent, not null");
+  const lower = { ...assessed(3, 0).assessment, targetProgress: Math.max(0, start! - 10), judgments: [{ criterionId: "c", verdict: "not-demonstrated" as const, evidenceIds: ["e"], explanation: "Not shown." }] };
+  assert.equal(citesNewEvidence(lower, { progress: start, cited: [] }), true, "lowering the old percent on new evidence");
+  assert.equal(citesNewEvidence(lower, { progress: null, cited: [] }), false, "read as a raise from nothing, it would be refused");
 });

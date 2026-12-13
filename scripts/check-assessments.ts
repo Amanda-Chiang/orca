@@ -44,7 +44,7 @@ try {
   if ("error" in initial) throw new Error(initial.error);
   const request = payload(initial.name, initial.revision);
   const accepted = await recordAssessment(db, A.id, course, first, request, options);
-  check("a single independent explanation is persisted as mastery", "recorded" in accepted && accepted.status === "mastered" && accepted.progress === 100, accepted);
+  check("a single independent explanation is persisted as mastery", "recorded" in accepted && accepted.status === "verified" && accepted.progress === 100, accepted);
   const repeated = await recordAssessment(db, A.id, course, first, request, options);
   check("an exact retry returns the original event, snapshot and result", "recorded" in accepted && "recorded" in repeated && isDeepStrictEqual(repeated, accepted), repeated);
   const conflicted = await recordAssessment(db, A.id, course, first, { ...request, rationale: "A different rationale" }, options);
@@ -98,7 +98,7 @@ try {
   if ("error" in context) throw new Error(context.error);
   const linked = payload(context.name, context.revision, "refiled"); linked.evidence[0].eventId = attempt.id;
   const refilled = await recordAssessment(db, A.id, course, destination, linked, options);
-  check("linked evidence follows the question's current objective after reassignment", "recorded" in refilled && refilled.status === "mastered" && refilled.snapshot.accumulator.card?.reps === 1, refilled);
+  check("linked evidence follows the question's current objective after reassignment", "recorded" in refilled && refilled.status === "verified" && refilled.snapshot.accumulator.card?.reps === 1, refilled);
   context = await readAssessmentContext(db, A.id, course, destination);
   if ("error" in context) throw new Error(context.error);
   const fakeQuote = payload(context.name, context.revision, "fake-quote"); fakeQuote.evidence[0].eventId = attempt.id; fakeQuote.evidence[0].quote = "Words the student never wrote";

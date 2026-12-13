@@ -139,7 +139,8 @@ begin
       select 1 from private.assessment_evidence_keys(event->'assessment', not (
         not (event->'assessment'->>'confirmed')::boolean and event->'assessment'->>'targetProgress' is not null and coalesce(
           (event->'assessment'->>'targetProgress')::numeric < (select (s.accumulator->'adaptive'->>'progress')::numeric from public.objective_state s where s.owner_id=owner and s.objective_id=objective),
-          (event->'assessment'->>'targetProgress')::numeric = 0))) as k(key)
+          -- No adaptive progress yet: a first 0, or any target over v1 answers (the code compares their old percent).
+          (event->'assessment'->>'targetProgress')::numeric = 0 or exists (select 1 from public.objective_state s where s.owner_id=owner and s.objective_id=objective and s.accumulator->>'lastAt' is not null)))) as k(key)
       where k.key not in (select private.assessment_evidence_keys(prior.assessment, false) from public.evidence_events prior where prior.owner_id=owner and prior.course_id=course and prior.objective_id=objective and prior.kind='assessment')
     ) then return jsonb_build_object('error','no-new-evidence'); end if;
   end if;

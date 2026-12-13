@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { citesNewEvidence, validateAssessment } from "@/lib/mastery/assessment";
-import { EMPTY_ACCUMULATOR, RULES_VERSION, applyAssessment, stateAt, type ObjectiveAccumulator } from "@/lib/mastery/objective-state";
+import { EMPTY_ACCUMULATOR, RULES_VERSION, adaptiveOf, applyAssessment, stateAt, type ObjectiveAccumulator } from "@/lib/mastery/objective-state";
 import { readCourseState } from "@/lib/mastery/snapshots";
 import type { AssessmentEvent, AssessmentPayload, EvidenceEvent, EvidenceSource, ObjectiveState } from "@/lib/mastery/types";
 import { sanitize } from "@/lib/untrusted/sanitize";
@@ -153,7 +153,7 @@ export async function recordAssessment(db: OrcaSupabase, ownerId: string, course
     if (screenError) return refuse("invalid-input", screenError);
     const linkError = await validateLinks(db, ownerId, context, assessment);
     if (linkError) return refuse("invalid-input", linkError);
-    if (!citesNewEvidence(assessment, { progress: context.state.learningProgress ?? null, cited: context.accumulator.adaptive?.citedEvidence ?? [] })) return refuse("no-new-evidence", NO_NEW_EVIDENCE);
+    if (!citesNewEvidence(assessment, { progress: adaptiveOf(context.accumulator, now()).progress, cited: context.accumulator.adaptive?.citedEvidence ?? [] })) return refuse("no-new-evidence", NO_NEW_EVIDENCE);
     const last = context.accumulator.lastAt === null ? 0 : Date.parse(context.accumulator.lastAt) + 1;
     const at = new Date(Math.max(now().getTime(), last)).toISOString();
     const event: AssessmentEvent = { kind: "assessment", id: crypto.randomUUID(), at, courseId, objectiveId, topicId: context.topicId, source: options.source ?? "connector", sessionId: options.sessionId, policyVersion: 2, assessment };

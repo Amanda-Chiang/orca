@@ -33,14 +33,22 @@ test("a quick review left partway is offered again: Resume carries on, and finis
   await expect(page.locator("[data-part=resume-session]")).toContainText("2 of 6 questions done");
   await page.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByText("3 / 6")).toBeVisible();
-  for (let i = 0; i < 3; i++) await answerOne(page);
-  await expect(page.getByPlaceholder("Type your answer")).toBeEnabled();
-  const prompt = (await page.locator("h1").first().textContent())!.trim();
-  await page.getByPlaceholder("Type your answer").fill(answers.get(prompt)!);
-  await page.getByRole("button", { name: "Check" }).click();
-  await page.getByRole("button", { name: "Finish" }).click();
-  await expect(page.getByText("You answered 6 of 6 correctly.")).toBeVisible();
-  await expect.poll(async () => (await stored(page, student)).results.map((r) => [r.mode, r.correct, r.total])).toEqual([["quick", 6, 6]]);
+  // Right answers confirm objectives as they go, which skips their remaining questions (owner,
+  // 2026-12-13): answer until the session ends, then it is recorded once, all of it right.
+  const end = page.getByText(/You answered \d+ of \d+ correctly\./);
+  for (let i = 0; i < 4 && !(await end.isVisible()); i++) {
+    await expect(page.getByPlaceholder("Type your answer").or(end)).toBeVisible();
+    if (await end.isVisible()) break;
+    const prompt = (await page.locator("h1").first().textContent())!.trim();
+    await page.getByPlaceholder("Type your answer").fill(answers.get(prompt)!);
+    await page.getByRole("button", { name: "Check" }).click();
+    const next = page.getByRole("button", { name: /^(Finish|Continue)$/ });
+    await next.click();
+    await expect(page.locator("h1").first()).not.toHaveText(prompt);
+  }
+  const [, got, of] = /You answered (\d+) of (\d+)/.exec((await end.textContent())!)!;
+  expect(got).toBe(of);
+  await expect.poll(async () => (await stored(page, student)).results.map((r) => [r.mode, r.correct, r.total])).toEqual([["quick", Number(of), Number(of)]]);
   await expect.poll(async () => (await student.db.from("session_progress").select("kind")).data).toEqual([]);
 });
 

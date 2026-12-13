@@ -73,12 +73,17 @@ test.describe("scheduling", () => {
     await expect(page.getByText("1 / 6")).toBeVisible();
     await answerAll(page, true);
 
-    await expect(page.getByText("You answered 6 of 6 correctly.")).toBeVisible();
+    // An objective confirmed by the rule (two different questions right) skips its remaining questions
+    // (owner, 2026-12-13), so a run of right answers can end before the sixth.
+    const line = await page.getByText(/You answered \d+ of \d+ correctly\./).textContent();
+    const [, got, of] = /You answered (\d+) of (\d+)/.exec(line!)!;
+    expect(got).toBe(of);
+    expect(Number(of)).toBeLessThanOrEqual(6);
     await expect(page.locator('[data-part="top-up"]')).toHaveCount(0);
     const { results, evidence: all } = await stored(page, student);
     const evidence = all.filter((e) => e.kind === "answer");
     expect(results.map((r) => r.mode)).toEqual(["quick"]);
-    expect(evidence).toHaveLength(6);
+    expect(evidence).toHaveLength(Number(of));
     expect(new Set(evidence.map((e) => (e as AnswerEvent).source))).toEqual(new Set(["quick-review"]));
     expect(evidence.every((e) => (e as AnswerEvent).sessionId === results[0].sessionId)).toBe(true);
 

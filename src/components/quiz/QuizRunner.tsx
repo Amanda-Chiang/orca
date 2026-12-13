@@ -212,11 +212,14 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   const objectiveState = objective ? masteryByCourse[course.id]?.objectives.get(objective.id) : undefined;
   // Objectives already confirmed when the session opened: a dive over them asks every question. One
   // confirmed during the session skips its remaining questions (owner, 2026-12-13: don't slow a fast learner).
-  const confirmedAtStart = useRef<Set<string> | null>(null);
-  if (confirmedAtStart.current === null) {
-    const states = masteryByCourse[course.id]?.objectives;
-    confirmedAtStart.current = new Set(states ? [...states].filter(([, st]) => isConfirmed(st)).map(([id]) => id) : []);
+  // Taken once the course's states exist; until then nothing is skipped.
+  const startStates = masteryByCourse[course.id]?.objectives;
+  const [confirmedAtStart, setConfirmedAtStart] = useState<Set<string> | null>(null);
+  if (confirmedAtStart === null && startStates) {
+    setConfirmedAtStart(new Set([...startStates].filter(([, st]) => isConfirmed(st)).map(([id]) => id)));
   }
+  const confirmedNow = !subset && objective !== null && confirmedAtStart !== null && isConfirmed(objectiveState) && !confirmedAtStart.has(objective.id);
+  const leftAfter = confirmedNow ? items.slice(index + 1).filter((i) => liveObjectiveOf(i.question, catalogue ?? {})?.id !== objective!.id).length : items.length - index - 1;
   const showResult = useCallback(
     (outcome: Outcome, line: string | null) => {
       setBefore(masteryPercent(objectiveState));
@@ -508,7 +511,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         reviewLine: reviewPhrase(objectiveState, new Date(nowMs), dayKey),
       };
       setPast((xs) => [...xs, snapshot]);
-      if (!subset && objective && isConfirmed(objectiveState) && !confirmedAtStart.current?.has(objective.id)) {
+      if (confirmedNow && objective) {
         const other = (i: RunnerItem) => liveObjectiveOf(i.question, catalogue ?? {})?.id !== objective.id;
         const next = [...items.slice(0, index + 1), ...items.slice(index + 1).filter(other)];
         if (next.length < items.length) {
@@ -529,7 +532,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     setIndex((i) => i + 1);
     clearAnswer();
     bodyRef.current?.scrollTo({ top: 0 });
-  }, [checked, index, total, item, clearAnswer, grade, selected, retryGrade, retryPick, objective, before, objectiveState, nowMs, dayKey, subset, items, catalogue]);
+  }, [checked, index, total, item, clearAnswer, grade, selected, retryGrade, retryPick, objective, before, objectiveState, nowMs, dayKey, items, catalogue, confirmedNow]);
 
   useEffect(() => {
     if (checked && stage === "solution") solutionAt.current = Date.now();
@@ -835,7 +838,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
           </Button>
         ) : checked ? (
           <Button size="sm" onClick={advance}>
-            {index + 1 >= total ? "Finish" : "Continue"}
+            {index + 1 >= total || leftAfter === 0 ? "Finish" : "Continue"}
           </Button>
         ) : q.kind === "Short answer" && q.deep ? (
           // A dive's Check sits here, across from Skip. Once the answer is being self-marked (no AI to

@@ -358,7 +358,8 @@ function legacyProgress(acc: ObjectiveAccumulator, at: Date): number {
   return Math.round(Math.max(0, Math.min(1, acc.credit / MASTERY_RULES.requiredCredit)) * (acc.mixedUp ? 40 : 80));
 }
 
-function adaptiveOf(acc: ObjectiveAccumulator, at: Date): AdaptiveAccumulator {
+/** The adaptive part, or the start v1 answers give it (their old percent). */
+export function adaptiveOf(acc: ObjectiveAccumulator, at: Date): AdaptiveAccumulator {
   return acc.adaptive ?? { progress: acc.lastAt === null ? null : legacyProgress(acc, at), confirmed: acc.mastered && acc.inRotation, pending: false, rubric: null, assessmentId: null, assessmentAt: null, retrievalEventIds: [], reviewEnabled: !acc.mastered || acc.inRotation, sequence: 0, contraryRevision: acc.missPending || (acc.inRotation && !acc.mastered) ? 0 : null, retrievalRevisions: {}, retrievalTimes: {}, ruleQuestionIds: [], citedEvidence: [], progressBasis: null };
 }
 
@@ -392,9 +393,11 @@ function applyAdaptiveAttempt(acc: ObjectiveAccumulator, e: AnswerEvent | WorkEv
   };
   if (outcome === "correct" && !assisted) next.verifiedUnaided = true;
   if (outcome !== "correct") next.inRotation = true;
-  // Mixed up, as v1: unaided misses on two different questions in a row; a right answer ends the run
-  // and a confirmation (rule or assessment) clears it.
-  if (!acc.mastered && !assisted) {
+  // Mixed up, as v1: misses on two different questions in a row; a right answer ends the run and a
+  // confirmation (rule or assessment) clears it. As in v1, an answer seen first ("shown") is a miss
+  // that counts here; only self-marked, Claude-judged or hinted ones don't.
+  const v1Assisted = e.kind === "answer" ? e.grader === "self" || e.help === "hint" : e.basis === "claude" || e.help === "hint";
+  if (!acc.mastered && !v1Assisted) {
     // A problem Claude set is its own question, as v1's applyWork files it.
     const questionId = e.kind === "answer" ? e.questionId : e.id;
     if (outcome === "incorrect") {
