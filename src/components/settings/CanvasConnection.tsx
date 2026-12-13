@@ -1,16 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useConnection } from "./connections";
 import { Button } from "@/components/ui/Button";
 import { ConfirmRow, ConnectionTile, SetupDialog } from "./ConnectionTile";
-
-interface Status {
-  connected: boolean;
-  baseUrl: string | null;
-  canvasUser: string | null;
-  lastUsedAt: string | null;
-}
 
 export const DEFAULT_CANVAS_SITE = "https://courseworks2.columbia.edu";
 
@@ -21,28 +15,16 @@ const field = "h-[40px] w-full rounded-[12px] border-2 border-alice-deep bg-parc
  * Connected, every course can be imported from `/import/canvas` instead of uploaded file by file.
  */
 export function CanvasConnectionCard() {
-  const [status, setStatus] = useState<Status | null>(null);
-  const [site, setSite] = useState(DEFAULT_CANVAS_SITE);
+  const { status, failed, setStatus } = useConnection("canvas");
+  /** What the student typed; until then, the connected site (once the statuses are in) or the default. */
+  const [siteDraft, setSite] = useState<string | null>(null);
+  const site = siteDraft ?? status?.baseUrl ?? DEFAULT_CANVAS_SITE;
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   /** The site-and-token form, in a pop-up so the tile stays small. */
   const [setup, setSetup] = useState(false);
 
-  useEffect(() => {
-    let live = true;
-    (async () => {
-      const res = await fetch("/api/canvas", { cache: "no-store" });
-      if (!live) return;
-      if (!res.ok) return setProblem("Couldn't read the Canvas connection.");
-      const s = (await res.json()) as Status;
-      setStatus(s);
-      if (s.baseUrl) setSite(s.baseUrl);
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
 
   const connect = async () => {
     setBusy(true);
@@ -119,7 +101,7 @@ export function CanvasConnectionCard() {
           </ConfirmRow>
         ) : undefined
       }
-      problem={setup ? null : problem}
+      problem={setup ? null : (problem ?? (failed ? "Couldn't read the Canvas connection." : null))}
     />
     <SetupDialog open={setup} title="Connect Canvas" onClose={() => setSetup(false)} data-part="canvas-setup-dialog">
       <form

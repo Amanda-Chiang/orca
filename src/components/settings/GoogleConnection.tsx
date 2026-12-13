@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
-import type { GoogleStatus } from "@/lib/server/google";
 import { ConfirmRow, ConnectionTile } from "./ConnectionTile";
+import { useConnection } from "./connections";
 
 const OUTCOME: Record<string, string> = {
   denied: "Google didn't grant access. Try again and leave the permission ticked.",
@@ -23,24 +23,19 @@ export function connectGoogleUrl(feature: "calendar" | "drive", next: string): s
  * Each asks only for its own permissions.
  */
 export function GoogleConnectionCard() {
-  const [status, setStatus] = useState<GoogleStatus | null>(null);
+  const { status, failed, setStatus } = useConnection("google");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/google", { cache: "no-store" });
-    if (!res.ok) return setProblem("Couldn't read the Google connection.");
-    setStatus((await res.json()) as GoogleStatus);
-  }, []);
-
+  // What Google's redirect came back with, said once, then dropped from the URL. The statuses are read
+  // as Settings opens, after the redirect, so they already include what was just connected. The outcome
+  // lives only in the browser's URL; it's read a microtask later so no state is set synchronously in the effect.
   useEffect(() => {
     let live = true;
-    (async () => {
-      await load();
+    void Promise.resolve().then(() => {
       if (!live) return;
-      // What Google's redirect came back with, said once, then dropped from the URL.
       const url = new URL(window.location.href);
       const outcome = url.searchParams.get("google");
       if (!outcome) return;
@@ -50,11 +45,11 @@ export function GoogleConnectionCard() {
       url.searchParams.delete("google");
       url.searchParams.delete("googleFeature");
       window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-    })();
+    });
     return () => {
       live = false;
     };
-  }, [load]);
+  }, []);
 
   const here = "/settings?section=connections";
 
@@ -66,7 +61,8 @@ export function GoogleConnectionCard() {
       if (!res.ok) return setProblem("Couldn't disconnect.");
       setConfirming(false);
       setNotice(null);
-      await load();
+      // What GET would now answer: no account, nothing connected (configured and pickerReady are the server's).
+      setStatus((s) => ({ ...s, email: null, calendar: { connected: false }, drive: { connected: false }, needsReconnect: false }));
     } finally {
       setBusy(false);
     }
@@ -125,7 +121,7 @@ export function GoogleConnectionCard() {
           </ConfirmRow>
         ) : undefined
       }
-      problem={problem}
+      problem={problem ?? (failed ? "Couldn't read the Google connection." : null)}
     />
   );
 }
