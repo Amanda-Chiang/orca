@@ -14,6 +14,7 @@ const SPOT_LABEL: Record<string, string> = {
   "upload-done": "After an upload",
   "practice-test": "After a practice test",
   settings: "From Settings",
+  chat: "From chat",
 };
 
 export default async function AdminFeedbackPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

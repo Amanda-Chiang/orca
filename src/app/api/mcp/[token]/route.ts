@@ -64,7 +64,7 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
     const session = `connector:${dayKeyIn(profile?.timezone ?? "UTC")(new Date().toISOString())}`;
     const studentId = student.id;
     const linkId = student.linkId;
-    const reply = await log.step("rpc", () => handleRpc(raw, connectorTools(db, studentId), session, (o) => {
+    const reply = await log.step("rpc", () => handleRpc(raw, connectorTools(db, studentId, undefined, linkId), session, (o) => {
       if (o.kind === "courses-fail") {
         logEvent("error", "connector.tools-list", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: "courses", error: o.error, data: { step: o.step } });
       } else if (o.kind === "session") {

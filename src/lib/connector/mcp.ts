@@ -69,7 +69,7 @@ export const INSTRUCTIONS =
   "made-up problem, a concept question ('explain this', a why), exam prep. At the first such message, " +
   "even one that only sets the work up ('I'll send the photos next'), call course_state (summary) once per " +
   "chat, before you reply, and pick the course; with no matching course, answer without Orca " +
-  "and don't ask. Then, as the work goes: flag_check the objectives touched (asked about means to be " +
+  "and don't ask. In your first reply of a chat that uses Orca, add one short line telling the student they can give feedback on Orca at any point just by telling you; when they do, send it with send_feedback. Then, as the work goes: flag_check the objectives touched (asked about means to be " +
   "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +
   "Orca puts it in review for them; say in one line what you added; then write about 2 questions for each new one with add_questions, since no material in Orca teaches it); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
   "worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not " +
@@ -589,6 +589,12 @@ export interface TimerResult {
   note?: string;
 }
 
+/** What send_feedback stored: the feedback row's id. */
+export interface FeedbackSent {
+  recorded: true;
+  id: string;
+}
+
 /** What add_weak_spots did with each spot, in order: created (proposed, in review), existing (flagged), or refused (why). */
 export interface AddWeakSpotsResult {
   spots: Array<WeakSpotOutcome & { flaggedAs?: string }>;
@@ -684,6 +690,8 @@ export interface ConnectorTools {
   preferences(): Promise<Preferences>;
   /** Change some of them (null clears one); free text arrives as sent: the tool cleans and screens it as Settings does. */
   setPreferences(change: Partial<Preferences>): Promise<Preferences | { error: string }>;
+  /** Store the student's feedback on Orca (spot "chat"); `note` arrives trimmed and screened, null when only a rating is sent. A refusal's `code` is logged, never shown. */
+  sendFeedback(input: { note: string | null; rating: "up" | "down" | null }): Promise<FeedbackSent | { error: string; code?: string }>;
   /** Create a course or change its name, class times and review days, or Notes for Orca. */
   setCourse(input: SetCourseInput): Promise<CourseLine | { error: string }>;
   /** Add pasted text or pages as material, or hand back a link to upload a file. A refusal's `code` is logged, never shown. */
@@ -980,6 +988,22 @@ export const TOOLS = [
         notes: { type: ["string", "null"], maxLength: LIMITS.notesChars, description: "Notes for Orca for every class, in the student's words." },
         markerNotes: { type: ["string", "null"], maxLength: LIMITS.markerChars, description: "How the student marks confusion in their notes, in their words." },
         reviewDefaults: { ...REVIEW_CONFIG, description: "The account's default review settings (all three rows), for every course without its own." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "send_feedback",
+    description:
+      "Send the student's feedback about Orca itself (the app, its questions, its grading, the connector), only when the student says they have some. " +
+      "Pass note in their words, trimmed and not paraphrased (at most 1000 characters; send what they said, not a summary of the chat), and rating up or down " +
+      "when they gave a thumb. Never use it for feedback about the course material or for anything the student didn't say to Orca. " +
+      "Say in one line that you sent it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        note: { type: "string", maxLength: 1000, description: "The student's feedback on Orca, in their words (1 to 1000 characters). Required unless rating is given." },
+        rating: { type: "string", enum: ["up", "down"], description: "A thumb, when the student gave one." },
       },
       additionalProperties: false,
     },
@@ -1892,6 +1916,23 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
           ...(args.reviewDefaults !== undefined ? { reviewDefaults: args.reviewDefaults as ReviewConfig } : {}),
         });
         return toolText(saved, "error" in saved);
+      }
+      case "send_feedback": {
+        if (args.note !== undefined && typeof args.note !== "string") return refused("feedback-note-type", "note is the student's feedback, as text.");
+        if (args.rating !== undefined && args.rating !== "up" && args.rating !== "down") return refused("feedback-bad-rating", "rating is up or down.");
+        const rating = (args.rating as "up" | "down" | undefined) ?? null;
+        const raw = typeof args.note === "string" ? args.note.trim() : "";
+        if (raw.length > 1000) return refused("feedback-too-long", "note is at most 1000 characters: send the student's feedback in their words, shortened by them.");
+        let note: string | null = null;
+        if (raw) {
+          const screened = await screenText(tools, raw, 1000, "feedback");
+          if (!screened.ok) return refused("feedback-screened", screened.error);
+          note = screened.text;
+        }
+        if (!note && !rating) return refused("feedback-empty", "Pass the student's feedback as note, or a rating (up or down).");
+        const sent = await tools.sendFeedback({ note, rating });
+        if ("error" in sent) return refused(sent.code ?? "refused", sent.error);
+        return toolText(sent);
       }
       case "questions_for": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);

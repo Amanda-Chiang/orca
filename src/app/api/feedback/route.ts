@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { LIMITS } from "@/lib/limits";
-import { FEEDBACK_NOTE_MAX, FEEDBACK_PAGE_MAX, FEEDBACK_SPOTS, feedbackSpots, recordFeedback } from "@/lib/server/feedback";
+import { APP_FEEDBACK_SPOTS, FEEDBACK_NOTE_MAX, FEEDBACK_PAGE_MAX, feedbackSpots, recordFeedback } from "@/lib/server/feedback";
 import { rateLimit, tooManyRequests } from "@/lib/server/rate-limit";
 import { forStudent, reply } from "@/lib/server/student";
 
@@ -15,7 +15,7 @@ export const runtime = "nodejs";
 
 const body = z
   .object({
-    spot: z.enum(FEEDBACK_SPOTS),
+    spot: z.enum(APP_FEEDBACK_SPOTS),
     rating: z.enum(["up", "down"]).nullable().optional(),
     note: z.string().max(FEEDBACK_NOTE_MAX).nullable().optional(),
     page: z.string().max(FEEDBACK_PAGE_MAX).nullable().optional(),
