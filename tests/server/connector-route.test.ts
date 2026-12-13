@@ -448,11 +448,14 @@ test("chatRecap pages past max_rows: lists count the rest into more, counted tab
     questions: () => ({ course_id: course }),
   };
   const totals: Record<string, number> = { topics: TOPICS, questions: QUESTIONS };
+  const nameLookups: number[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const table = url.pathname.replace("/rest/v1/", "");
     const q = url.searchParams;
     const byChat = q.get("chat_id") === `eq.${chatId}`;
+    const idIn = q.get("id");
+    if (idIn?.startsWith("in.(")) nameLookups.push(idIn.split(",").length);
     if (table === "connector_chats") return Response.json([{ id: chatId, first_call_at: "2026-12-13T10:00:00+00:00", last_call_at: "2026-12-13T10:30:00+00:00", client: "claude", connector_token_id: null, course_id: course, off_at: null }]);
     if (table === "courses" && !byChat) return Response.json([{ id: course, name: "Computer Systems" }]);
     if (table === "rpc/course_structure") return Response.json({ topics: [], objectives: [], questions: [], timezone: "UTC" });
@@ -476,6 +479,7 @@ test("chatRecap pages past max_rows: lists count the rest into more, counted tab
     assert.equal(c.added.topics.length, 50, "the list is cut at its limit");
     assert.equal(c.added.questions, QUESTIONS, "a counted table past its cap is counted exactly");
     assert.equal(recap.more, TOPICS - 50, "every topic past the list, the read ones and the unread ones, is in more");
+    assert.ok(nameLookups.length > 0 && nameLookups.every((n) => n <= 100), `name lookups are chunked to 100 ids: ${nameLookups.join(",")}`);
   } finally {
     console.log = logWas;
     globalThis.fetch = fetchWas;

@@ -349,15 +349,22 @@ async function nameRows(
     }
   }
   const missing = (s: Set<string>) => [...s].filter((x) => !names.has(x));
+  // A few hundred UUIDs in one .in() makes a URL some gateways refuse: ask for them 100 at a time.
+  const NAME_CHUNK = 100;
+  const read = async (what: string, table: "courses" | "topics" | "objectives" | "exams", col: "name" | "title", ids: string[]) => {
+    const out: { id: string; label: string }[] = [];
+    for (let i = 0; i < ids.length; i += NAME_CHUNK) {
+      const r = await db.from(table).select(`id, ${col}`).eq("owner_id", ownerId).in("id", ids.slice(i, i + NAME_CHUNK));
+      for (const row of must(what, r as { data: Record<string, string>[] | null; error: { message: string } | null }) ?? []) out.push({ id: row.id, label: row[col] });
+    }
+    return out;
+  };
   const [courseRows, topicRows, objectiveNames, examRows] = await Promise.all([
-    missing(want.courses).length ? db.from("courses").select("id, name").eq("owner_id", ownerId).in("id", missing(want.courses)) : null,
-    missing(want.topics).length ? db.from("topics").select("id, name").eq("owner_id", ownerId).in("id", missing(want.topics)) : null,
-    missing(want.objectives).length ? db.from("objectives").select("id, name").eq("owner_id", ownerId).in("id", missing(want.objectives)) : null,
-    missing(want.exams).length ? db.from("exams").select("id, title").eq("owner_id", ownerId).in("id", missing(want.exams)) : null,
+    read("course names", "courses", "name", missing(want.courses)),
+    read("topic names", "topics", "name", missing(want.topics)),
+    read("objective names", "objectives", "name", missing(want.objectives)),
+    read("exam names", "exams", "title", missing(want.exams)),
   ]);
-  for (const r of courseRows ? must("course names", courseRows) ?? [] : []) names.set(r.id, r.name);
-  for (const r of topicRows ? must("topic names", topicRows) ?? [] : []) names.set(r.id, r.name);
-  for (const r of objectiveNames ? must("objective names", objectiveNames) ?? [] : []) names.set(r.id, r.name);
-  for (const r of examRows ? must("exam names", examRows) ?? [] : []) names.set(r.id, r.title);
+  for (const r of [...courseRows, ...topicRows, ...objectiveNames, ...examRows]) names.set(r.id, r.label);
   return names;
 }

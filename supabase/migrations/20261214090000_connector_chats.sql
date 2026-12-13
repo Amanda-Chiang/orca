@@ -5,6 +5,9 @@
 -- copies it into chat_id on every row the server inserts during that call, for the chat's recap. App
 -- writes carry no header (and a student's session is ignored), so their chat_id is null.
 
+-- Takes ACCESS EXCLUSIVE locks on ten tables: fail fast instead of queueing every read behind a slow query.
+set lock_timeout = '5s';
+
 alter table public.connector_tokens add constraint connector_tokens_id_owner unique (id, owner_id);
 
 create table public.connector_chats (

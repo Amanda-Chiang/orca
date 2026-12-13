@@ -3,6 +3,9 @@
 -- fields keep their old and new values; for the rest (notes, scopes, settings) the column name is enough,
 -- and the student's text isn't copied. A connector-only subset of the planned audit log (plan 2026-10-27).
 
+-- Takes ACCESS EXCLUSIVE locks on the tables it adds triggers to: fail fast instead of queueing every read behind a slow query.
+set lock_timeout = '5s';
+
 create table public.connector_changes (
   id bigint generated always as identity primary key,
   owner_id uuid not null references auth.users on delete cascade,
@@ -36,13 +39,15 @@ create function private.log_chat_change() returns trigger
 language plpgsql security definer set search_path = '' as $$
 declare
   chat uuid := private.request_chat();
-  o jsonb := to_jsonb(old);
-  n jsonb := case when tg_op = 'DELETE' then '{}'::jsonb else to_jsonb(new) end;
+  o jsonb;
+  n jsonb;
   kept text[] := array['name', 'title', 'date', 'review', 'merged_into', 'cramming', 'topic_id'];
   noise text[] := array['created_at', 'structure_revision', 'upload_sequence', 'last_active_at', 'chat_id'];
   changed text[];
 begin
   if chat is null then return null; end if;
+  o := to_jsonb(old);
+  n := case when tg_op = 'DELETE' then '{}'::jsonb else to_jsonb(new) end;
   if tg_op = 'UPDATE' then
     select coalesce(array_agg(k order by k), '{}') into changed
       from jsonb_object_keys(o) k where not (k = any(noise)) and o -> k is distinct from n -> k;
