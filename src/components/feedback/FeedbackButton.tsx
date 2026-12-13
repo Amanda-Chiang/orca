@@ -20,7 +20,12 @@ export function FeedbackButton({ spot = "settings", question = "", noteTemplate,
 
   useEffect(() => {
     if (!open) return;
-    const frame = requestAnimationFrame(() => content.current?.querySelector("textarea")?.focus());
+    const frame = requestAnimationFrame(() => {
+      const textarea = content.current?.querySelector("textarea");
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    });
     const trapFocus = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
       const dialog = content.current?.closest('[role="dialog"]');

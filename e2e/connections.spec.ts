@@ -68,6 +68,7 @@ test("connector requests require an edited note and reuse the feedback dialog", 
   const send = dialog.getByRole("button", { name: "Send", exact: true });
   await expect(note).toHaveValue("Request connector for ");
   await expect(note).toBeFocused();
+  await expect.poll(() => note.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual(["Request connector for ".length, "Request connector for ".length]);
   await expect(send).toBeDisabled();
   await expect(dialog).not.toContainText("How is Orca working for you?");
   await dialog.getByRole("button", { name: "Good", exact: true }).click();
