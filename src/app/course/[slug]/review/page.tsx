@@ -106,7 +106,7 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
   const topicName = (id: string) => course.topics.find((t) => t.id === id)?.name ?? "a topic";
   const objectivesIn = (topicId: string) => Object.values(catalogue).filter((o) => o.topicId === topicId && o.review !== "archived");
   const edit = editStructure.bind(null, course.id);
-  // An objective is flagged when it's on the student's weak spots; a topic when any of its objectives is.
+  // An objective is flagged when it's on the student's weak spots; a topic when all of its objectives are (half-filled when some are).
   const states = mastery[course.id]?.objectives;
   const flagged = (objectiveId: string) => {
     const st = states?.get(objectiveId);
@@ -119,10 +119,10 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
         kind={kind}
         size={size}
         name={name}
-        flagged={weak.length > 0}
+        flagged={weak.length === 0 ? false : weak.length === ids.length ? true : "partial"}
         // No state yet (just saved, the course's mastery not folded): nothing to flag against.
         disabled={ids.length === 0 || ids.some((id) => !states?.has(id))}
-        onFlag={() => flagObjectives(course.id, ids)}
+        onFlag={() => flagObjectives(course.id, ids.filter((id) => !flagged(id)))}
         onUnflag={() => unflagObjectives(course.id, weak)}
       />
     );

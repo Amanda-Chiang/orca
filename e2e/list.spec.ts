@@ -93,7 +93,13 @@ test("All topics lists every topic; a topic's flag flags its objectives, and un-
   await objective.locator("[data-part=flag]").click();
   await page.locator("[data-part=unflag-yes]").click();
   await expect(objective.locator("[data-part=flag]")).not.toHaveAttribute("data-flagged", "1");
+  // Some of the topic's objectives flagged: its flag is half-filled, and a tap flags the rest (no pop-up).
+  await expect(flag).toHaveAttribute("data-flagged", "partial");
   await expect.poll(async () => (await stored(page, student)).evidence.filter((e) => e.kind === "unflag").map((e) => e.objectiveId)).toEqual([F.signExtend]);
+
+  await flag.click();
+  await expect(page.locator("[data-part=unflag-confirm]")).toHaveCount(0);
+  await expect(flag).toHaveAttribute("data-flagged", "1");
 
   // Un-flagging the topic takes every weak spot off, and it stays off after a reload.
   await flag.click();
@@ -101,7 +107,7 @@ test("All topics lists every topic; a topic's flag flags its objectives, and un-
   await expect(flag).not.toHaveAttribute("data-flagged", "1");
   await expect(row).toHaveAttribute("data-status", "none");
   // Every un-flag saved (stored waits for the app's saves), then the server's state after a reload.
-  expect((await stored(page, student)).evidence.filter((e) => e.kind === "unflag").length).toBeGreaterThan(1);
+  expect((await stored(page, student)).evidence.filter((e) => e.kind === "unflag").length).toBe(3);
   await page.reload();
   await expect(page.locator(`[data-part=weak-row][data-topic="${F.twosComplement}"]`)).toHaveAttribute("data-status", "none");
 

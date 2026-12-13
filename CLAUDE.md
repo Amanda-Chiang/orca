@@ -222,8 +222,8 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   (`list-view`: All topics, every topic flagged or not; All weak spots; Current weak spots; Previous), each row has a
   flag (`FlagButton`, `src/components/course/FlagButton.tsx`, `IconFlag`) and "N objectives" opening them under the row
   with a flag and Reject each; Review's new topics, their objectives and the AI chats' weak spots have the same flag.
-  A topic's flag is filled when any of its objectives is a weak spot (`isWeakSpot`); tapping an empty one flags every
-  objective (`manual` flags), a filled one asks first, then un-flags its weak spots: an `unflag` evidence event
+  A topic's flag is filled when all its objectives are weak spots (`isWeakSpot`), half-filled when some are; tapping an
+  empty or half-filled one flags the rest (`manual` flags), a filled one asks first, then un-flags its weak spots: an `unflag` evidence event
   (mastery rules v6, `applyUnflag`: out of rotation, credit kept; migration `20261213100000`, `POST /api/evidence`).
   Assumptions in `docs/TO-DISCUSS.md`.
 - **After a wrong answer** (2026-11-22, owner; `src/lib/quiz/after-miss.ts`, `src/components/quiz/AfterMiss.tsx`): the

@@ -35,7 +35,7 @@ import { fadeUp, popIn, stagger } from "@/lib/motion";
  * History (owner, 2026-11-25): each row opens its topic's past attempts (TopicHistory).
  * Views and flags (owner, 2026-12-13): a drop-down picks All topics (every topic, flagged or not),
  * All weak spots, Current weak spots or Previous (mastered ones). Each row's flag flags the topic's
- * objectives as weak spots, or (filled, after a pop-up) un-flags them all; its objectives open
+ * objectives as weak spots (half-filled when only some are), or (filled, after a pop-up) un-flags them all; its objectives open
  * under the row, each with its own flag and Reject.
  */
 type View = "topics" | "weak" | "current" | "previous";
@@ -256,9 +256,10 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                     <FlagButton
                       kind="topic"
                       name={topic.name}
-                      flagged={weakSpots.length > 0}
+                      flagged={weakSpots.length === 0 ? false : weakSpots.length === states.length ? true : "partial"}
                       disabled={states.length === 0}
-                      onFlag={() => flagObjectives(course.id, states.map((s) => s.objectiveId))}
+                      // Empty or half-filled: flag what isn't a weak spot yet.
+                      onFlag={() => flagObjectives(course.id, states.filter((s) => !isWeakSpot(s.status)).map((s) => s.objectiveId))}
                       onUnflag={() => unflagObjectives(course.id, weakSpots.map((s) => s.objectiveId))}
                     />
                     <button
