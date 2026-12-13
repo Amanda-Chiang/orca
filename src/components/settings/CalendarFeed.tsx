@@ -1,12 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useConnection } from "./connections";
 import { Button } from "@/components/ui/Button";
 import { ConfirmRow, ConnectionTile, SetupDialog } from "./ConnectionTile";
-
-interface Status {
-  connected: boolean;
-}
 
 /**
  * Settings → Calendar (2026-11-25): a subscription link (`/api/calendar-feed`) that Google Calendar
@@ -14,25 +11,12 @@ interface Status {
  * a new one replaces the old.
  */
 export function CalendarFeedCard() {
-  const [status, setStatus] = useState<Status | null>(null);
+  const { status, failed, setStatus } = useConnection("calendarFeed");
   const [url, setUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    (async () => {
-      const res = await fetch("/api/calendar-feed", { cache: "no-store" });
-      if (!live) return;
-      if (!res.ok) return setProblem("Couldn't read the calendar feed.");
-      setStatus((await res.json()) as Status);
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
 
   const make = async () => {
     setBusy(true);
@@ -109,7 +93,7 @@ export function CalendarFeedCard() {
             </ConfirmRow>
           ) : undefined
         }
-        problem={url ? null : problem}
+        problem={url ? null : (problem ?? (failed ? "Couldn't read the calendar feed." : null))}
       />
       <SetupDialog open={url !== null} title="Your calendar link" onClose={() => setUrl(null)} data-part="calendar-feed-link">
         <p className="text-[13px] font-semibold text-prussian">Shown once. Google Calendar: Other calendars → + → From URL. Apple Calendar: File → New Calendar Subscription.</p>
