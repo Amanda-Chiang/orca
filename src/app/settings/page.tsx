@@ -56,9 +56,14 @@ type SectionKey = (typeof SECTIONS)[number]["key"];
 export default function SettingsPage() {
   return (
     <Screen bg="ocean" className="h-screen-below-bar max-h-screen-below-bar">
-      <header className="flex shrink-0 items-center gap-[12px] px-[24px] pt-[18px]">
-        <BackButton />
-        <h1 className="text-[32px] font-bold leading-none text-prussian">Settings</h1>
+      <header className="grid shrink-0 grid-cols-[260px_minmax(0,1fr)] items-center gap-[20px] px-[24px] pt-[18px]">
+        <div className="flex items-center gap-[12px]">
+          <BackButton />
+          <h1 className="text-[32px] font-bold leading-none text-prussian">Settings</h1>
+        </div>
+        <Suspense>
+          <ConnectorRequest />
+        </Suspense>
       </header>
       {/* Connections load as Settings opens, whichever section is shown, so that tab is ready when opened. */}
       <ConnectionsProvider>
@@ -67,6 +72,18 @@ export default function SettingsPage() {
         </Suspense>
       </ConnectionsProvider>
     </Screen>
+  );
+}
+
+/** Sits above the connections in the existing header, leaving the list aligned with the rail. */
+function ConnectorRequest() {
+  const section = useSearchParams().get("section");
+  if (section !== "connections") return null;
+  return (
+    <div className="flex min-w-0 items-center justify-between gap-[12px] px-[4px]" data-part="connector-request">
+      <p className="text-[14px] font-medium text-wisteria-deep">Missing a connector you&apos;d use? Request a connector.</p>
+      <FeedbackButton label="Request a connector" question="Which connector would you use?" noteTemplate="Request connector for " />
+    </div>
   );
 }
 
@@ -96,20 +113,14 @@ function SettingsBody() {
               {section.key !== "preferences" && (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-[14px] overflow-y-auto overscroll-contain px-[8px] pb-[12px] [&>*]:shrink-0" data-part="settings-scroll">
                   {section.key === "connections" && (
-                    <>
-                      <div className="flex flex-wrap items-center justify-between gap-[12px] px-[4px]" data-part="connector-request">
-                        <p className="text-[14px] font-medium text-wisteria-deep">Missing a connector you&apos;d use? Request a connector.</p>
-                        <FeedbackButton label="Request a connector" question="Which connector would you use?" noteTemplate="Request connector for " />
-                      </div>
-                      {/* A shared list; expand a connection to see its details and actions. */}
-                      <Card radius={24} lip={5} className="w-full p-[4px]" data-part="connections-list">
-                        <ClaudeConnectorCard />
-                        <CanvasConnectionCard />
-                        <GoogleConnectionCard />
-                        <NotionConnectionCard />
-                        <CalendarFeedCard />
-                      </Card>
-                    </>
+                    // A shared list; expand a connection to see its details and actions.
+                    <Card radius={24} lip={5} className="w-full p-[4px]" data-part="connections-list">
+                      <ClaudeConnectorCard />
+                      <CanvasConnectionCard />
+                      <GoogleConnectionCard />
+                      <NotionConnectionCard />
+                      <CalendarFeedCard />
+                    </Card>
                   )}
                   {section.key === "feedback" && <FeedbackCard />}
                   {section.key === "account" && <AccountCard />}
