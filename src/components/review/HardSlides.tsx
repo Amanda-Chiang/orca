@@ -12,6 +12,7 @@ import { IconClose } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { RoundButton } from "@/components/ui/RoundButton";
 import { cn } from "@/lib/cn";
+import { errorOf, pagePattern, reportClient } from "@/lib/client-log";
 
 type PdfDoc = { numPages: number; getPage: (n: number) => Promise<{ getViewport: (o: { scale: number }) => { width: number; height: number }; render: (o: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: unknown }) => { promise: Promise<void>; cancel: () => void } }> };
 
@@ -39,8 +40,10 @@ function Thumb({ doc, n }: { doc: PdfDoc; n: number }) {
         const task = page.render({ canvas, canvasContext: ctx, viewport });
         rendering = task;
         await task.promise;
-      }).catch(() => {
-        if (active) setError(`Orca couldn't draw slide ${n}. Close this window and try again.`);
+      }).catch((e: unknown) => {
+        if (!active) return;
+        reportClient({ event: "client.load-fail", route: pagePattern(location.pathname), error: errorOf(e), data: { what: "slide-render" } });
+        setError(`Orca couldn't draw slide ${n}. Close this window and try again.`);
       });
     });
     io.observe(canvas);
@@ -104,7 +107,11 @@ function usePages(material: Material, open: boolean): Pages {
       pdfjs.GlobalWorkerOptions.workerSrc = `/pdfjs/pdf.worker.${pdfjs.version}.min.mjs`;
       const doc = (await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise) as unknown as PdfDoc;
       if (alive) setState({ thumbs: null, doc, lines: null, count: doc.numPages, error: null });
-    })().catch((e: unknown) => alive && setState((s) => ({ ...s, error: `Orca couldn't open this file: ${e instanceof Error ? e.message : String(e)}` })));
+    })().catch((e: unknown) => {
+      if (!alive) return;
+      reportClient({ event: "client.load-fail", route: pagePattern(location.pathname), error: errorOf(e), data: { what: "slide-pages" } });
+      setState((s) => ({ ...s, error: `Orca couldn't open this file: ${e instanceof Error ? e.message : String(e)}` }));
+    });
     return () => {
       alive = false;
     };

@@ -132,7 +132,7 @@ const seededRuns = new WeakMap<Student, Set<string>>();
 
 /** Wait for actual jobs to leave the server, not just their early terminal database status.
  * The completion log is written after thumbnails and chained jobs; fake seeded runs have no worker.
- * Parked runs haven't started work and can be deleted without waiting for tomorrow's budget.
+ * Parked runs have no active worker to drain; they can be removed with the fixture.
  */
 export async function finishedJobs(student: Student): Promise<void> {
   await expect.poll(async () => {

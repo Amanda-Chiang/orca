@@ -23,7 +23,7 @@ export async function browserLifetime(context: BrowserContext): Promise<() => Pr
       if (!page.isClosed()) {
         // UI assertions can pass on optimistic state. Finish its save queue before closing it.
         // Failure-path tests assert their own save-error message; teardown only waits here.
-        await page.waitForFunction(() => (document.documentElement.dataset.saving ?? "0") === "0");
+        await page.waitForFunction(() => (document.documentElement.dataset.saving ?? "0") === "0", undefined, { timeout: 30_000 });
       }
     }
     await expect.poll(() => [...pending.values()], {

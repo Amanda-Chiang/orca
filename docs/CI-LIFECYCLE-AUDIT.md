@@ -7,6 +7,12 @@ Reviewed the browser/server output of these completed CI runs:
 - [Weak-spot save branch](https://github.com/Amanda-Chiang/orca/actions/runs/49076504955)
 - [Flag topics branch](https://github.com/Amanda-Chiang/orca/actions/runs/49075033103)
 
+Rebased onto main `1beea75` and reviewed the intervening changes. Atomic slide-flag submission
+changes saving the selection, not browser PDF loading or topic-flag test cleanup. Quota removal
+keeps model-usage metering and background telemetry limits. Main still contains the old browser
+worker URL, immediate fixture deletion, ten-minute fake-model delay, and filename-based thumbnail
+check, so these fixes remain necessary.
+
 A green Playwright assertion can precede an optimistic save, a keepalive request, or an inline
 `after()` job. Deleting the fixture account then races the remaining database work; resetting the
 fake model for the next test can also change the answers to the previous test's unfinished job.
