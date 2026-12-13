@@ -1,5 +1,7 @@
 "use client";
 
+import type { SlideFlagsReply } from "@/lib/server/slide-flags";
+
 /**
  * The app's state, on Supabase (Phase 4, plan decisions 1, 4 and 5).
  *
@@ -209,7 +211,7 @@ interface OrcaActions {
   /** Ask for questions for flagged objectives that have none (a flag top-up); nothing when they all have some. */
   requestQuestions: (courseId: string, objectiveIds: readonly string[]) => void;
   /** "Which slides were hard?": one struggle flag (source slide) per objective, on the first selected page that names it. */
-  flagSlides: (courseId: string, materialId: string, pages: ReadonlyArray<{ page: number; objectiveIds: readonly string[] }>) => void;
+  flagSlides: (courseId: string, materialId: string, pages: ReadonlyArray<{ page: number; objectiveIds: readonly string[] }>, submissionId: string) => Promise<void>;
   setOnboarded: (v: boolean) => void;
   /** These onboarding tips were seen (or dismissed): they don't show again. */
   markTipsSeen: (ids: readonly string[]) => void;
@@ -952,15 +954,40 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
   );
 
   const flagSlides = useCallback<OrcaActions["flagSlides"]>(
-    (courseId, materialId, pages) => {
-      // One flag per objective: overlapping pages name some objectives twice.
+    async (courseId, materialId, pages, submissionId) => {
       const seen = new Set<string>();
       const items = pages.flatMap(({ page, objectiveIds }) =>
-        objectiveIds.filter((id) => !seen.has(id) && (seen.add(id), true)).map((objectiveId) => ({ objectiveId, flagSource: "slide" as const, materialId, page })),
+        objectiveIds.filter((id) => !seen.has(id) && (seen.add(id), true)).map((objectiveId) => ({ objectiveId, page })),
       );
-      saveFlags(courseId, items);
+      if (!items.length) throw new Error("These slides changed. Select your weak spots again.");
+      let completed = false;
+      let problem: unknown;
+      let replayed = false;
+      save(async () => {
+        try {
+          const result = await postJson<SlideFlagsReply>("/api/evidence/slides", { courseId, materialId, submissionId, items });
+          replayed = result.replayed;
+          if (result.topUpRunId) setFlagTopUpRun(result.topUpRunId);
+          setState((s) => {
+            const known = new Set(s.evidence.map((e) => e.id));
+            const snapshots = { ...s.snapshots[courseId] };
+            // A replay can follow newer answers: refresh current state instead of applying the
+            // original submission's old snapshots over them.
+            if (!replayed) for (const r of result.records) if (r.objectiveId && r.accumulator) snapshots[r.objectiveId] = r.accumulator;
+            return { ...s, evidence: [...s.evidence, ...result.records.map((r) => r.event).filter((e) => !known.has(e.id))], snapshots: { ...s.snapshots, [courseId]: snapshots } };
+          });
+          completed = true;
+        } catch (error) {
+          problem = error;
+          throw error;
+        }
+      });
+      await queue.current;
+      if (!completed) throw problem ?? new Error("The save was interrupted by another failed change. Try again.");
+      if (replayed) await refreshSnapshots(courseId);
+      // Only the server schedules the batch's questions, once after the commit.
     },
-    [saveFlags],
+    [save, refreshSnapshots],
   );
 
   const recordReflection = useCallback<OrcaActions["recordReflection"]>(

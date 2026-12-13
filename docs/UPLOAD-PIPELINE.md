@@ -44,6 +44,17 @@ The database owns ordering, leases, revision checks and committing transactions.
 can read their own manifest items but cannot mutate pipeline internals. Server RPCs are
 service-role-only and verify owner/course/material consistency and live execution tokens.
 
+## Saving identified weak spots
+
+The upload card's slide picker sends one `POST /api/evidence/slides` with a submission ID and
+its unique `{ objectiveId, page }` items. `slide_flags_context` reads shared course structure and
+snapshots once; missing/stale snapshots share one evidence-history read. The existing mastery
+fold computes the updates, then `commit_slide_flags` saves every flag and snapshot in one
+transaction. Revision and snapshot-version conflicts roll back the entire selection and retry
+from fresh state. Stable event IDs make a lost-response retry safe without another stored table.
+The popup confirms only after the save succeeds. One top-up is requested after commit, with its
+run ID returned for the existing watcher; model writing remains outside the transaction.
+
 ## Model costs and limits
 
 Each paid provider attempt reserves a conservative input/output token and dollar bound before
