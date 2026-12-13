@@ -146,7 +146,7 @@ const isWeak = (s: string) => s !== "unseen" && s !== "verified";
 function HistoryRow({ entry, questions }: { entry: HistoryEntry; questions: ReadonlyMap<string, QuizQuestion> }) {
   const e = entry.event;
   const [open, setOpen] = useState(false);
-  if (e.kind === "confusion" || e.kind === "mark" || e.kind === "signal") {
+  if (e.kind === "confusion" || e.kind === "mark" || e.kind === "unflag" || e.kind === "signal") {
     return (
       <li className="flex items-center gap-[12px] py-[6px] text-[13px] text-wisteria-deep" data-part="history-marker" data-kind={e.kind}>
         <span className="w-[56px] shrink-0">{shortDate(e.at)}</span>
@@ -269,8 +269,9 @@ function Change({ entry }: { entry: HistoryEntry }) {
   );
 }
 
-function markerText(e: Extract<EvidenceEvent, { kind: "confusion" | "mark" | "signal" }>): string {
+function markerText(e: Extract<EvidenceEvent, { kind: "confusion" | "mark" | "unflag" | "signal" }>): string {
   if (e.kind === "mark") return "You marked it mastered";
+  if (e.kind === "unflag") return "You un-flagged it";
   if (e.kind === "signal") return e.signal === "got-it" ? "You told your AI you got it: a check is due" : "You told your AI you were lost";
   const what = e.flagSource === "connector" ? "Check requested" : "Flagged as hard";
   return `${what}: ${FLAG_LABEL[e.flagSource]}${e.note ? ` (“${e.note}”)` : ""}`;

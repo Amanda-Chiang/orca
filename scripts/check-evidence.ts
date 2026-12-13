@@ -368,6 +368,17 @@ async function main() {
     check("B cannot record confusion in A's course", bConfused.status === 404, bConfused);
     await sameAsReplay("after confusion", await state());
 
+    /* ── Un-flag (rules v6): the student takes the weak spot off their list ── */
+    const unflag = (token: string, objectiveId: string) => api("/api/evidence", { method: "POST", token, body: { kind: "unflag", id: randomUUID(), courseId: ids.course, objectiveId } });
+    const bUnflag = await unflag(B.token, ids.o1);
+    check("B cannot un-flag in A's course", bUnflag.status === 404, bUnflag);
+    const unknownUnflag = await unflag(A.token, randomUUID());
+    check("an un-flag on an objective that isn't in the course is refused", unknownUnflag.status === 404, unknownUnflag);
+    const unflagged = await unflag(A.token, ids.o1);
+    const unflaggedBody = unflagged.body as { snapshot: { accumulator: { inRotation: boolean } } };
+    check("A's un-flag is recorded and takes the objective out of rotation", unflagged.status === 201 && unflaggedBody.snapshot.accumulator.inRotation === false, unflagged);
+    await sameAsReplay("after the un-flag", await state());
+
     const log = await db(`/rest/v1/evidence_events?course_id=eq.${ids.course}&select=owner_id`, { token: A.token });
     check("every event in A's log is A's", Array.isArray(log.body) && log.body.length > 0 && (log.body as Array<{ owner_id: string }>).every((r) => r.owner_id === A.id), log.status);
   } finally {

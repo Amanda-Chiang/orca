@@ -218,6 +218,14 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   and flags, marks and signals as marker rows; a row opens to the question, the student's answer, the key and the
   rubric grader's note. App answers now send `response` (and for rubric answers `graderNote` and `errorType`) to
   `POST /api/evidence`; `evidence_events.grader_note` (migration `20261125090000`) holds the note, never folded.
+- **Flags in List and Review** (2026-12-13, owner; branch `flag-topics`): the List view's tabs became a drop-down
+  (`list-view`: All topics, every topic flagged or not; All weak spots; Current weak spots; Previous), each row has a
+  flag (`FlagButton`, `src/components/course/FlagButton.tsx`, `IconFlag`) and "N objectives" opening them under the row
+  with a flag and Reject each; Review's new topics, their objectives and the AI chats' weak spots have the same flag.
+  A topic's flag is filled when all its objectives are weak spots (`isWeakSpot`), half-filled when some are; tapping an
+  empty or half-filled one flags the rest (`manual` flags), a filled one asks first, then un-flags its weak spots: an `unflag` evidence event
+  (mastery rules v6, `applyUnflag`: out of rotation, credit kept; migration `20261213100000`, `POST /api/evidence`).
+  Assumptions in `docs/TO-DISCUSS.md`.
 - **After a wrong answer** (2026-11-22, owner; `src/lib/quiz/after-miss.ts`, `src/components/quiz/AfterMiss.tsx`): the
   miss is recorded at once, then the solution waits: a second try (practice only, nothing recorded; `retry-prompt`,
   `show-solution`), then "What went wrong?" chips beside the key (shown against the grader's `errorType`, not saved;

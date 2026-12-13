@@ -4,6 +4,7 @@
  * the next answer or flag takes over as usual.
  */
 import test from "node:test";
+import { isFlaggedWeakSpot } from "../../src/lib/mastery/flags.ts";
 import assert from "node:assert/strict";
 import { MASTERY_RULES, replayObjective, stateAt } from "../../src/lib/mastery/objective-state.ts";
 import type { AnswerEvent, ConfusionEvent, EvidenceEvent, MarkEvent } from "../../src/lib/mastery/types.ts";
@@ -33,7 +34,9 @@ const answer = (questionId: string, when: string, over: Partial<AnswerEvent> = {
 const stateOf = (events: EvidenceEvent[], now: string) => stateAt("o", replayObjective("o", events, options), new Date(now));
 
 test("a flagged weak spot marked mastered is mastered at once, marked by the student, with no credit", () => {
+  assert.equal(isFlaggedWeakSpot(stateOf([flag(day(1))], day(2))), true);
   const s = stateOf([flag(day(1)), mark(day(2))], day(3));
+  assert.equal(isFlaggedWeakSpot(s), false);
   assert.equal(s.status, "mastered");
   assert.equal(s.markedByStudent, true);
   assert.equal(s.credit, 0);
@@ -59,9 +62,11 @@ test("missing the check after a mark brings it back; a new flag sends it back to
   const due = Date.parse(day(2)) + MASTERY_RULES.markedCheckDays * DAY;
   const missed = stateOf([flag(day(1)), mark(day(2)), answer("q1", new Date(due + DAY).toISOString(), { outcome: "incorrect" })], new Date(due + DAY + 60_000).toISOString());
   assert.equal(missed.status, "fading");
+  assert.equal(isFlaggedWeakSpot(missed), true);
   assert.equal(missed.markedByStudent, false);
   const reflagged = stateOf([flag(day(1)), mark(day(2)), flag(day(3))], day(4));
   assert.equal(reflagged.status, "learning");
+  assert.equal(isFlaggedWeakSpot(reflagged), true);
   assert.equal(reflagged.markedByStudent, false);
 });
 
