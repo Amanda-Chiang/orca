@@ -25,6 +25,7 @@ import type { ReviewList } from "../course/review.ts";
 import type { StudyTimer } from "../study-timer.ts";
 import type { WeakSpotInput, WeakSpotOutcome } from "../course/weak-spots.ts";
 import { pagedText } from "../material/paged-text.ts";
+import type { ChatRecap } from "./recap.ts";
 import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow, type ChatRow, type ChatStore, type RefusalCode } from "./chat.ts";
 
 export const PROTOCOL_VERSION = "2025-06-18";
@@ -715,6 +716,8 @@ export interface ConnectorTools {
   editStructure(courseId: string, kind: "topics" | "objectives", edits: TopicEdit[]): Promise<EditResult | { error: string }>;
   /** Start (a course, optionally an exam), stop, discard, or read the study timer. */
   studyTimer(action: "start" | "stop" | "discard" | "status", target: { courseId?: string; examId?: string }): Promise<TimerResult | { error: string }>;
+  /** What the chat did: weak spots, mastery moves since it started, and what it added or changed (one course, or all it touched). A refusal's `code` is logged, never shown. */
+  chatRecap(chatId: string, courseId?: string): Promise<ChatRecap | { error: string; code?: string }>;
 }
 
 /* ── Tool list, as Claude sees it ── */
@@ -1021,6 +1024,16 @@ const TOOL_DEFS = [
         courseId: { type: "string", description: "A course id from course_state, or \"none\" when the student doesn't want Orca in this chat." },
       },
       required: ["courseId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "chat_recap",
+    description:
+      "Recap of this chat's study session from Orca: weak spots found or added, how each objective's mastery moved since the chat started (and the results behind it), and what the chat added or changed in Orca. This chat's course unless courseId says another. Read only.",
+    inputSchema: {
+      type: "object",
+      properties: { courseId: { ...UUID, description: "Only this course (optional)." } },
       additionalProperties: false,
     },
   },
@@ -2003,6 +2016,13 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         const sent = await tools.sendFeedback({ note, rating });
         if ("error" in sent) return refused(sent.code ?? "refused", sent.error);
         return toolText(sent);
+      }
+      case "chat_recap": {
+        if (args.courseId !== undefined && !isUuid(args.courseId)) return refused("bad-course-id", "courseId must be a course id from course_state (omit it for this chat's course).");
+        if (!chat) return refused("recap-no-chat", "Orca can only recap a chat it gave a chatId to; this call had none. Call course_state for this chat's chatId.");
+        const recap = await tools.chatRecap(chat.id, typeof args.courseId === "string" ? args.courseId.toLowerCase() : undefined);
+        if ("error" in recap) return refused(recap.code ?? "refused", recap.error);
+        return toolText(recap);
       }
       case "questions_for": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);

@@ -110,6 +110,8 @@ export interface EventData {
   "connector.chat": { how: "started" | "external" | "course" | "off"; client: ConnectorClient };
   // A call sent chatId "none": counted per tool, so a client that never keeps the chat id shows.
   "connector.chat-none": { tool: string };
+  // chat_recap answered: how many courses, mastery moves and change labels it held, entries cut (`more`), and its time.
+  "connector.recap": { courses: number; moves: number; changes: number; more: number; ms: number };
   "connector.review-unreadable": Record<string, never>;
   "connector.edit-structure": { kind: "topics" | "objectives"; actions: string; index?: number };
   "connector.feedback": { rating: "up" | "down" | null; chars: number };

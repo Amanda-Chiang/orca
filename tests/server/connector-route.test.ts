@@ -316,3 +316,111 @@ test("the MCP route resolves the call's chat, logs connector.chat and chat-none 
     Object.assign(process.env, saved);
   }
 });
+
+/**
+ * chat_recap's reads (Task 6, 2026-12-13): a stubbed PostgREST answers the chat, its link, one struggled flag
+ * and one answer from the chat, one exam it set, one topic it renamed, and the course's structure. The recap
+ * shows the flag as a weak spot still flagged, the answer as a mastery move, the exam under added, and the
+ * rename labelled with its tool; its connector.recap line carries counts and ids, never the student's words.
+ * A failed read throws, naming what it was reading.
+ */
+test("chatRecap reads the chat's rows, labels its changes and logs connector.recap with counts only", async () => {
+  const saved = { ...process.env };
+  const fetchWas = globalThis.fetch;
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "http://supabase.test", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SECRET_KEY: "sb_secret_test" });
+  const student = "10000000-0000-4000-8000-000000000006";
+  const chatId = "e0000000-0000-4000-8000-000000000006";
+  const course = "c1000000-0000-4000-8000-000000000006";
+  const topic = "70000000-0000-4000-8000-000000000006";
+  const objective = "f0000000-0000-4000-8000-000000000006";
+  const question = "a0000000-0000-4000-8000-000000000006";
+  const exam = "b0000000-0000-4000-8000-000000000006";
+  const words = "purple-monkey-dishwasher I keep losing track of the tag bits";
+  const blank = { basis: null, confidence: null, error_type: null, flag_source: null, grader: null, grader_note: null, help: null, material_id: null, note: null, outcome: null, page: null, problem: null, question_id: null, session_id: null, signal: null, source: null, tier: null };
+  const base = { owner_id: student, chat_id: chatId, course_id: course, topic_id: topic, objective_id: objective };
+  const evidence = [
+    { ...blank, ...base, id: "e1000000-0000-4000-8000-000000000001", at: "2026-12-13T10:05:00+00:00", kind: "confusion", flag_source: "connector-struggled", note: words },
+    { ...blank, ...base, id: "e1000000-0000-4000-8000-000000000002", at: "2026-12-13T10:10:00+00:00", kind: "answer", question_id: question, outcome: "correct", grader: "choice", source: "connector", session_id: "connector:x", note: words },
+  ];
+  let failEvidence = false;
+  let unflagged = false;
+  const paths: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const table = url.pathname.replace("/rest/v1/", "");
+    const q = url.searchParams;
+    paths.push(`${table}?${q.toString()}`);
+    if (q.get("owner_id") !== `eq.${student}` && table !== "rpc/course_structure") throw new Error(`A query without the owner: ${url}`);
+    const byChat = q.get("chat_id") === `eq.${chatId}`;
+    switch (table) {
+      case "connector_chats":
+        return Response.json([{ id: chatId, first_call_at: "2026-12-13T10:00:00+00:00", last_call_at: "2026-12-13T10:30:00+00:00", client: "claude", connector_token_id: "20000000-0000-4000-8000-000000000006", course_id: course, off_at: null }]);
+      case "connector_tokens":
+        return Response.json([{ name: "Laptop" }]);
+      case "evidence_events":
+        if (failEvidence) return Response.json({ message: "db down", code: "XX000" }, { status: 500 });
+        // The course's log (no chat filter) may hold the app's unflag after the chat.
+        if (!byChat && unflagged) return Response.json([...evidence, { ...blank, ...base, chat_id: null, id: "e1000000-0000-4000-8000-000000000003", at: "2026-12-13T11:00:00+00:00", kind: "unflag" }]);
+        return Response.json(evidence);
+      case "exams":
+        return Response.json(byChat ? [{ id: exam, title: "Midterm", date: "2026-12-20", course_id: course }] : []);
+      case "connector_changes":
+        return Response.json([{ table_name: "topics", row_id: topic, course_id: course, op: "update", columns: ["name"], before: { name: "Caches" }, after: { name: "Cache memory" }, at: "2026-12-13T10:20:00+00:00", tool: "edit_topics", request_id: "r-6" }]);
+      case "courses":
+        return Response.json(byChat ? [] : [{ id: course, name: "Computer Systems" }]);
+      case "topics":
+        return Response.json(byChat ? [] : [{ id: topic, name: "Cache memory" }]);
+      case "rpc/course_structure":
+        return Response.json({
+          topics: [{ id: topic, review: "confirmed", sort_order: 0, merged_into: null }],
+          objectives: [{ id: objective, topic_id: topic, name: "Find a block's tag", review: "confirmed", merged_into: null }],
+          questions: [{ id: question, objective_id: objective, tier: null, sort_order: 0 }],
+          timezone: "UTC",
+        });
+      default:
+        return Response.json([]);
+    }
+  }) as typeof fetch;
+  const lines: string[] = [];
+  const logWas = console.log;
+  console.log = (line: string) => void lines.push(line);
+  try {
+    const { adminClient } = await import("../../src/lib/supabase/server.ts");
+    const { connectorTools } = await import("../../src/lib/server/connector.ts");
+    const tools = connectorTools(adminClient(), student, () => new Date("2026-12-13T12:00:00Z"));
+    const recap = await tools.chatRecap(chatId);
+    assert.ok(!("error" in recap), JSON.stringify(recap));
+    assert.deepEqual(recap.chat, { id: chatId, startedAt: "2026-12-13T10:00:00+00:00", lastCallAt: "2026-12-13T10:30:00+00:00", client: "claude", link: "Laptop", courseId: course, off: false });
+    assert.equal(recap.courses.length, 1, "the chat's course, chosen by the chat");
+    const c = recap.courses[0];
+    assert.equal(c.name, "Computer Systems");
+    assert.deepEqual(c.weakSpots.flagged, [{ objectiveId: objective, name: "Find a block's tag", strength: "struggled" }]);
+    assert.deepEqual(c.added.exams, [{ id: exam, title: "Midterm", date: "2026-12-20" }]);
+    assert.deepEqual(c.changes, ['Renamed topic "Caches" → "Cache memory" (edit_topics)']);
+    assert.equal(c.mastery.length, 1);
+    assert.deepEqual([c.mastery[0].before.status, c.mastery[0].results], ["unseen", { correct: 1, partial: 0, incorrect: 0 }]);
+    assert.ok(paths.some((p) => p.startsWith("evidence_events?") && p.includes(`course_id=eq.${course}`) && p.includes("chat_id=eq.")), "the chat's evidence, scoped to the chat's course");
+    const entry = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((e) => e.event === "connector.recap");
+    assert.ok(entry, "one connector.recap line");
+    assert.equal(entry.chatId, chatId);
+    assert.equal(entry.courseId, course);
+    const data = entry.data as Record<string, number>;
+    assert.deepEqual({ ...data, ms: 0 }, { courses: 1, moves: 1, changes: 1, more: 0, ms: 0 });
+    assert.equal(typeof data.ms, "number");
+    assert.ok(!lines.some((l) => l.includes("purple-monkey") || l.includes("Caches") || l.includes("Midterm")), "the log holds no student text or names");
+
+    unflagged = true;
+    const after = await tools.chatRecap(chatId);
+    assert.ok(!("error" in after));
+    assert.deepEqual(after.courses[0].weakSpots.flagged, [], "unflagged in the app since: no longer shown as flagged");
+    assert.equal(after.courses[0].mastery[0].after.status, "verified", "the unflag takes it out of rotation; the chat's right answer stays");
+
+    failEvidence = true;
+    await assert.rejects(tools.chatRecap(chatId), /Couldn't read the chat's evidence: db down/);
+  } finally {
+    console.log = logWas;
+    globalThis.fetch = fetchWas;
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});
