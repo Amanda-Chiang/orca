@@ -354,7 +354,7 @@ export async function userDetail(db: OrcaSupabase, id: string, opts: { evidenceO
     questions: num(c.questions),
   }));
   const courseName = new Map(courseList.map((c) => [c.id, c.name]));
-  const limits = LIMITS.rate as Record<string, { max: number; windowSeconds: number }>;
+  const limits = LIMITS.rate as Record<string, { max: number; windowSeconds: number } | null>;
 
   return {
     profile: {

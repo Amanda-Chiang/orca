@@ -130,7 +130,7 @@ async function begin(store: JobStore, runId: string, kind: NonNullable<PipelineR
 
 async function failed(store: JobStore, runId: string, prefix: string, e: unknown): Promise<JobOutcome> {
   if (e instanceof PipelineDeferred) {
-    await store.wait(runId, { ok: false, reason: "daily-tokens", message: e.message });
+    await store.wait(runId, { ok: false, reason: "global-budget", message: e.message });
     return { status: "waiting", reason: e.reason };
   }
   const error = `${prefix}: ${message(e)}`;

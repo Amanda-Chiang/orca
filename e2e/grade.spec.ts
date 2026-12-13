@@ -1,6 +1,5 @@
 import type { QuizQuestion } from "../src/lib/data";
 import { F, FIXTURE_STATE, type SeedState, admin, expect, ids, seedState, stored, test } from "./fixture";
-import { LIMITS } from "../src/lib/limits";
 import { fakeCalls, fakeModel } from "./fake-model";
 
 /**
@@ -138,20 +137,12 @@ test("after three flagged answers in a week, model grading is off for the studen
   expect((await page.request.post("/api/grade", { data: { questionId: G.prose, response: "Invert every bit, then add one." } })).status()).toBe(200);
 });
 
-test("grading is rate-limited per student: the 61st answer in a minute is 429 with retry-after", async ({ page, student }) => {
+test("grading continues past the former 60-answer quota", async ({ page, student }) => {
   await seedState(student, STATE);
-  // The limiter counts fixed clock-aligned windows (hit_rate_limit), so a loop that crosses a minute
-  // boundary starts a fresh count halfway: wait for the next window when this one is nearly over.
-  const { windowSeconds } = LIMITS.rate.grade;
-  const into = (Date.now() / 1000) % windowSeconds;
-  if (into > windowSeconds - 15) await page.waitForTimeout((windowSeconds - into + 1) * 1000);
-  let last: { status: number; retryAfter: string | null } | null = null;
-  for (let i = 0; i < LIMITS.rate.grade.max + 1; i++) {
+  for (let i = 0; i < 61; i++) {
     const res = await page.request.post("/api/grade", { data: { questionId: G.prose, response: `Invert every bit, then add one. Try ${i}.` } });
-    last = { status: res.status(), retryAfter: res.headers()["retry-after"] ?? null };
-    if (i < LIMITS.rate.grade.max) expect(res.status()).toBe(200);
+    expect(res.status()).toBe(200);
+    expect(res.headers()["retry-after"]).toBeUndefined();
   }
-  expect(last!.status).toBe(429);
-  expect(Number(last!.retryAfter)).toBeGreaterThan(0);
-  expect((await fakeCalls()).filter((c) => c === "grade")).toHaveLength(LIMITS.rate.grade.max);
+  expect((await fakeCalls()).filter((c) => c === "grade")).toHaveLength(61);
 });

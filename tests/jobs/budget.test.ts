@@ -2,18 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dayStartIn, judgeBudget } from "../../src/lib/jobs/budget.ts";
 
-const limits = { pagesPerDay: 300, tokensPerDay: 2_000_000, globalUsdPerDay: 50 };
-
-test("a job starts when it fits, and waits for the first limit it would break: global, then tokens, then pages", () => {
-  assert.deepEqual(judgeBudget({ pages: 100, tokens: 500_000, globalUsd: 10 }, 150, limits), { ok: true });
-  assert.deepEqual(judgeBudget({ pages: 100, tokens: 500_000, globalUsd: 10 }, 201, limits), { ok: false, reason: "daily-pages", message: "Daily limit reached: processing resumes tomorrow." });
-  assert.equal(judgeBudget({ pages: 0, tokens: 2_000_000, globalUsd: 0 }, 1, limits).ok, false);
-  assert.equal((judgeBudget({ pages: 0, tokens: 2_000_000, globalUsd: 0 }, 1, limits) as { reason: string }).reason, "daily-tokens");
-  assert.equal((judgeBudget({ pages: 0, tokens: 0, globalUsd: 50 }, 1, limits) as { reason: string }).reason, "global-budget");
-  // A top-up sends no counted pages: only the token and global limits apply to it.
-  assert.deepEqual(judgeBudget({ pages: 300, tokens: 0, globalUsd: 0 }, 0, limits), { ok: true });
-  // No global ceiling configured: only per-student limits.
-  assert.deepEqual(judgeBudget({ pages: 0, tokens: 0, globalUsd: 1e9 }, 1, { ...limits, globalUsdPerDay: null }), { ok: true });
+test("pages and tokens never hold a student; only the service-wide spend ceiling does", () => {
+  const used = { pages: 100_000, tokens: 200_000_000, globalUsd: 10 };
+  assert.deepEqual(judgeBudget(used, 10_000, { globalUsdPerDay: 50 }), { ok: true });
+  assert.deepEqual(judgeBudget({ ...used, globalUsd: 50 }, 0, { globalUsdPerDay: 50 }), {
+    ok: false, reason: "global-budget", message: "Orca's model budget for today is used up: processing resumes tomorrow.",
+  });
+  assert.deepEqual(judgeBudget({ ...used, globalUsd: 1e9 }, 10_000, { globalUsdPerDay: null }), { ok: true });
 });
 
 test("the student's day starts at their midnight, across daylight saving changes", () => {

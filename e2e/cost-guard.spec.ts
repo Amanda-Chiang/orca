@@ -3,15 +3,9 @@ import { createHash } from "node:crypto";
 import { type Student, admin, expect, test } from "./fixture";
 import { lines, makePdf } from "../tests/fixtures/pdf";
 import { fakeCalls, fakeModel } from "./fake-model";
-import { LIMITS } from "../src/lib/limits";
 import { DEFAULT_CONFIG } from "../src/lib/data";
 
-/**
- * The cost guard (Phase 4, Task 7c; plan decision 10) end to end, against the fake Anthropic API:
- * an upload past the student's daily token budget waits instead of running; a second upload queues
- * behind the first and runs when it finishes; a spend-limit answer from the API fails the job once
- * with the budget message and is never retried; and uploads are rate-limited per student.
- */
+/** Model metering, queueing and provider spend refusals, against the fake API. */
 const anchor = { locator: "slide 1", excerpt: "x + xy = x" };
 const ONE_TOPIC = {
   topics: [{ localId: "t1", existingId: null, name: "Boolean Algebra", summary: "", slideStart: 1, slideEnd: 2 }],
@@ -54,38 +48,24 @@ async function sendDeck(page: Page, student: Student, courseId: string, filename
 
 const runStatus = async (runId: string) => (await admin().from("pipeline_runs").select("status, progress").eq("id", runId).single()).data!;
 
-test("an upload past the student's daily token budget is saved and waits, the model isn't called, and the screen says why", async ({ page, student }) => {
+test("an upload runs past the former daily token quota and usage shows counts", async ({ page, student }) => {
   await fakeModel({ extract: ONE_TOPIC, perObjective: 2 });
   const courseId = await newCourse(student);
-  // Today's calls already used the day's tokens (as the server records them).
-  const spent = await admin().from("model_usage").insert({ owner_id: student.id, kind: "upload", model: "claude-opus-5-5", input_tokens: LIMITS.tokensPerDay, output_tokens: 0, cost_usd: 8 });
+  const spent = await admin().from("model_usage").insert({ owner_id: student.id, kind: "upload", model: "claude-opus-5-5", input_tokens: 20_000_000, output_tokens: 0, cost_usd: 8 });
   expect(spent.error).toBeNull();
   const { generation } = await sendDeck(page, student, courseId, "deck.pdf", "Absorption");
-  // Parked before any job is started (2026-11-08): the dispatcher checks the budget itself.
-  expect(generation.state).toBe("waiting");
-  expect((await runStatus(generation.runId!)).status).toBe("waiting");
-  expect((await runStatus(generation.runId!)).progress).toEqual({ stage: "waiting", reason: "daily-tokens", message: "Daily limit reached: processing resumes tomorrow." });
-  expect(await fakeCalls()).toEqual([]);
+  expect(generation.state).toBe("started");
+  await expect.poll(async () => (await runStatus(generation.runId!)).status, { timeout: 60_000 }).toBe("done");
+  expect((await fakeCalls()).length).toBeGreaterThan(0);
 
-  // The home page says so too (2026-11-08): today's allowance is spent, one upload is waiting for it.
   await page.goto("/");
+  await expect(page.locator("[data-part=daily-usage]")).toHaveCount(0);
+  await page.locator("[data-part=study-stats]").click();
   const meter = page.locator("[data-part=daily-usage]");
-  await expect(meter).toHaveAttribute("data-spent", "1");
-  await expect(meter).toContainText("Today's limit reached");
-  await expect(meter).toContainText(/resets at \d/);
-  await expect(meter.locator("[data-part=daily-usage-held]")).toHaveText("1 upload is waiting for it");
-
-  const course = (await student.db.from("courses").select("slug").eq("id", courseId).single()).data!;
-  await page.goto(`/course/${course.slug}/review?run=${generation.runId}`);
-  await expect(page.locator("[data-part=run-waiting]")).toContainText("Daily limit reached: processing resumes tomorrow.");
-  await expect(page.locator("[data-part=run-progress]")).toHaveCount(0);
-  // The waiting card can be stopped or its file removed (2026-11-08); here it's stopped.
-  await expect(page.locator("[data-part=run-waiting] [data-part=remove-material]")).toBeVisible();
-  await page.locator("[data-part=run-waiting] [data-part=stop-upload]").click();
-  await expect.poll(async () => (await runStatus(generation.runId!)).status, { timeout: 20_000 }).toBe("failed");
-  // The file and its pages are kept: nothing to redo tomorrow.
-  const { count } = await student.db.from("material_pages").select("n", { count: "exact", head: true });
-  expect(count).toBe(2);
+  await expect(meter).toHaveAttribute("data-spent", "0");
+  await expect(meter).toContainText("pages");
+  await expect(meter).toContainText("tokens");
+  await expect(meter).not.toContainText("limit");
 });
 
 test("a second upload queues behind the first and runs when it finishes; one job at a time", async ({ page, student }) => {

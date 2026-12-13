@@ -1076,7 +1076,7 @@ export const TOOLS = [
       "and a one-line summary), and is flagged so Orca schedules it. Call it on your own, without asking the student: " +
       "Orca puts what it adds in review in the app, where they keep or delete it; tell them in one line what you added. " +
       "Check course_state (detail full) first and use flag_check when an objective already fits. A spot matching an " +
-      "existing objective is flagged instead of duplicated; one the student deleted before is refused. At most 5 a call.",
+      "existing objective is flagged instead of duplicated; one the student deleted before is refused.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1084,7 +1084,6 @@ export const TOOLS = [
         spots: {
           type: "array",
           minItems: 1,
-          maxItems: 5,
           items: {
             type: "object",
             properties: {
@@ -1946,7 +1945,7 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
       }
       case "add_weak_spots": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
-        if (!Array.isArray(args.spots) || args.spots.length < 1 || args.spots.length > 5) return toolText({ error: "spots is 1 to 5 weak spots." }, true);
+        if (!Array.isArray(args.spots) || args.spots.length < 1) return toolText({ error: "spots is a nonempty list of weak spots." }, true);
         if (args.strength !== undefined && args.strength !== "check" && args.strength !== "struggled") return toolText({ error: "strength is check or struggled." }, true);
         const spots: Array<WeakSpotInput & { said: string }> = [];
         for (const [i, raw] of (args.spots as unknown[]).entries()) {
