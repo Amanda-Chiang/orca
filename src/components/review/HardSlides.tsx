@@ -125,6 +125,10 @@ export function HardSlides({ course, material, open, onClose }: { course: Course
   const pages = usePages(material, open);
   const [selected, setSelected] = useState<number[]>([]);
   const [done, setDone] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const submission = useRef<{ signature: string; id: string; selection: Array<{ page: number; objectiveIds: readonly string[] }> } | null>(null);
+  const savingRef = useRef(false);
   const catalogue = objectives[course.id];
 
   useEffect(() => {
@@ -148,11 +152,31 @@ export function HardSlides({ course, material, open, onClose }: { course: Course
   /** Every page a tap can flag; "Select all" picks these (owner, 2026-11-08). */
   const tappable = useMemo(() => [...pageInfo].filter(([, info]) => !info.why).map(([n]) => n), [pageInfo]);
   const allSelected = tappable.length > 0 && tappable.every((n) => selected.includes(n));
-  const toggle = (n: number) => setSelected((s) => (s.includes(n) ? s.filter((x) => x !== n) : [...s, n].sort((a, b) => a - b)));
-  const flag = () => {
-    flagSlides(course.id, material.id, selected.map((page) => ({ page, objectiveIds: pageInfo.get(page)?.ids ?? [] })));
-    setSelected([]);
-    setDone(true);
+  const toggle = (n: number) => {
+    setDone(false);
+    setSaveError(null);
+    setSelected((s) => (s.includes(n) ? s.filter((x) => x !== n) : [...s, n].sort((a, b) => a - b)));
+  };
+  const flag = async () => {
+    if (savingRef.current) return;
+    const selection = selected.map((page) => ({ page, objectiveIds: pageInfo.get(page)?.ids ?? [] }));
+    const signature = JSON.stringify([course.id, material.id, selected]);
+    if (submission.current?.signature !== signature) submission.current = { signature, id: crypto.randomUUID(), selection };
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    setDone(false);
+    try {
+      await flagSlides(course.id, material.id, submission.current.selection, submission.current.id);
+      submission.current = null;
+      setSelected([]);
+      setDone(true);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Couldn't save these weak spots. Try again.");
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   };
 
   return (
@@ -185,6 +209,7 @@ export function HardSlides({ course, material, open, onClose }: { course: Course
                 {pages.error}
               </p>
             )}
+            {saveError && <p role="alert" className="text-[14px] font-semibold text-bad-text">{saveError}</p>}
             {done && (
               <p role="status" className="text-[14px] font-semibold text-good-deep" data-part="slides-flagged">
                 Orca will practise these with you.
@@ -200,7 +225,7 @@ export function HardSlides({ course, material, open, onClose }: { course: Course
                     <button
                       key={n}
                       type="button"
-                      disabled={!!info?.why}
+                      disabled={saving || !!info?.why}
                       title={info?.why ?? undefined}
                       aria-pressed={on}
                       onClick={() => toggle(n)}
@@ -234,11 +259,11 @@ export function HardSlides({ course, material, open, onClose }: { course: Course
               </div>
             </div>
             <div className="flex items-center justify-between gap-[12px]">
-              <Button size="sm" variant="ghost" onClick={() => setSelected(allSelected ? [] : tappable)} disabled={tappable.length === 0} data-part="select-all-slides">
+              <Button size="sm" variant="ghost" onClick={() => { setDone(false); setSaveError(null); setSelected(allSelected ? [] : tappable); }} disabled={saving || tappable.length === 0} data-part="select-all-slides">
                 {allSelected ? "Clear" : "Select all"}
               </Button>
-              <Button size="sm" onClick={flag} disabled={selected.length === 0} data-part="flag-slides">
-                {selected.length === 0 ? "Flag slides" : `Flag ${selected.length} slide${selected.length === 1 ? "" : "s"}`}
+              <Button size="sm" onClick={() => void flag()} disabled={saving || selected.length === 0} data-part="flag-slides">
+                {saving ? "Saving…" : selected.length === 0 ? "Flag slides" : `Flag ${selected.length} slide${selected.length === 1 ? "" : "s"}`}
               </Button>
             </div>
           </motion.div>

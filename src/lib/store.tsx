@@ -1,5 +1,7 @@
 "use client";
 
+import type { SlideFlagsReply } from "@/lib/server/slide-flags";
+
 /**
  * The app's state, on Supabase (Phase 4, plan decisions 1, 4 and 5).
  *
@@ -211,7 +213,7 @@ interface OrcaActions {
   /** Ask for questions for flagged objectives that have none (a flag top-up); nothing when they all have some. */
   requestQuestions: (courseId: string, objectiveIds: readonly string[]) => void;
   /** "Which slides were hard?": one struggle flag (source slide) per objective, on the first selected page that names it. */
-  flagSlides: (courseId: string, materialId: string, pages: ReadonlyArray<{ page: number; objectiveIds: readonly string[] }>) => void;
+  flagSlides: (courseId: string, materialId: string, pages: ReadonlyArray<{ page: number; objectiveIds: readonly string[] }>, submissionId: string) => Promise<void>;
   setOnboarded: (v: boolean) => void;
   /** These onboarding tips were seen (or dismissed): they don't show again. */
   markTipsSeen: (ids: readonly string[]) => void;
@@ -899,15 +901,15 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       .catch(() => undefined);
   }, []);
 
-  /** Record a batch of the student's struggle flags (manual or slide), then ask for questions for the ones with none. */
+  /** Record manual struggle flags, then ask for questions for the ones with none. */
   const saveFlags = useCallback(
-    (courseId: string, items: ReadonlyArray<{ objectiveId: string; flagSource: "manual" | "slide"; materialId: string | null; page: number | null }>) => {
+    (courseId: string, objectiveIds: readonly string[]) => {
       const at = new Date().toISOString();
       const catalogue = stateRef.current.objectives[courseId] ?? {};
-      const flags: ConfusionEvent[] = items.map((item) => {
-        const o = catalogue[item.objectiveId];
-        if (!o) throw new Error(`Objective ${item.objectiveId} is not in course ${courseId}`);
-        return { kind: "confusion", id: crypto.randomUUID(), at, courseId, topicId: o.topicId, objectiveId: item.objectiveId, materialId: item.materialId, note: null, flagSource: item.flagSource, page: item.page };
+      const flags: ConfusionEvent[] = objectiveIds.map((objectiveId) => {
+        const o = catalogue[objectiveId];
+        if (!o) throw new Error(`Objective ${objectiveId} is not in course ${courseId}`);
+        return { kind: "confusion", id: crypto.randomUUID(), at, courseId, topicId: o.topicId, objectiveId, materialId: null, note: null, flagSource: "manual", page: null };
       });
       if (!flags.length) return;
       const ids = new Set(flags.map((f) => f.id));
@@ -915,7 +917,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       save(
         async () => {
           for (const f of flags) {
-            await postEvidence(f, { kind: "confusion", id: f.id, courseId, objectiveId: f.objectiveId, flagSource: f.flagSource, ...(f.materialId ? { materialId: f.materialId } : {}), ...(f.page !== null ? { page: f.page } : {}) });
+            await postEvidence(f, { kind: "confusion", id: f.id, courseId, objectiveId: f.objectiveId, flagSource: "manual" });
           }
         },
         // A flag that couldn't be saved isn't counted.
@@ -927,7 +929,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
   );
 
   const flagObjectives = useCallback<OrcaActions["flagObjectives"]>(
-    (courseId, objectiveIds) => saveFlags(courseId, objectiveIds.map((objectiveId) => ({ objectiveId, flagSource: "manual", materialId: null, page: null }))),
+    (courseId, objectiveIds) => saveFlags(courseId, objectiveIds),
     [saveFlags],
   );
 
@@ -976,15 +978,40 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
   );
 
   const flagSlides = useCallback<OrcaActions["flagSlides"]>(
-    (courseId, materialId, pages) => {
-      // One flag per objective: overlapping pages name some objectives twice.
+    async (courseId, materialId, pages, submissionId) => {
       const seen = new Set<string>();
       const items = pages.flatMap(({ page, objectiveIds }) =>
-        objectiveIds.filter((id) => !seen.has(id) && (seen.add(id), true)).map((objectiveId) => ({ objectiveId, flagSource: "slide" as const, materialId, page })),
+        objectiveIds.filter((id) => !seen.has(id) && (seen.add(id), true)).map((objectiveId) => ({ objectiveId, page })),
       );
-      saveFlags(courseId, items);
+      if (!items.length) throw new Error("These slides changed. Select your weak spots again.");
+      let completed = false;
+      let problem: unknown;
+      let replayed = false;
+      save(async () => {
+        try {
+          const result = await postJson<SlideFlagsReply>("/api/evidence/slides", { courseId, materialId, submissionId, items });
+          replayed = result.replayed;
+          if (result.topUpRunId) setFlagTopUpRun(result.topUpRunId);
+          setState((s) => {
+            const known = new Set(s.evidence.map((e) => e.id));
+            const snapshots = { ...s.snapshots[courseId] };
+            // A replay can follow newer answers: refresh current state instead of applying the
+            // original submission's old snapshots over them.
+            if (!replayed) for (const r of result.records) if (r.objectiveId && r.accumulator) snapshots[r.objectiveId] = r.accumulator;
+            return { ...s, evidence: [...s.evidence, ...result.records.map((r) => r.event).filter((e) => !known.has(e.id))], snapshots: { ...s.snapshots, [courseId]: snapshots } };
+          });
+          completed = true;
+        } catch (error) {
+          problem = error;
+          throw error;
+        }
+      }, { op: "flagSlides" });
+      await queue.current;
+      if (!completed) throw problem ?? new Error("The save was interrupted by another failed change. Try again.");
+      if (replayed) await refreshSnapshots(courseId);
+      // Only the server schedules the batch's questions, once after the commit.
     },
-    [saveFlags],
+    [save, refreshSnapshots],
   );
 
   const recordReflection = useCallback<OrcaActions["recordReflection"]>(

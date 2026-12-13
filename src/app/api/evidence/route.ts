@@ -20,8 +20,8 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
  * browser grades choice and exact answers and sends the outcome (decision 13: an edited request can
  * only inflate the student's own record). Prose grading moves server-side in Task 8.
  * A struggle flag (kind "confusion"): { kind, id, courseId, objectiveId, flagSource, materialId?,
- * page?, note? }. The browser sends homework (a reflection: material and note), slide (material and
- * page) and manual (neither) flags; markers and connector flags are written on the server.
+ * page?, note? }. This route accepts homework and manual flags; slide selections use
+ * POST /api/evidence/slides. Markers and connector flags are written on the server.
  * A mark (kind "mark"): { kind, id, courseId, objectiveId }, the student marking a weak spot
  * mastered in the List view (owner, 2026-11-22; rules v5).
  * An un-flag (kind "unflag"): { kind, id, courseId, objectiveId }, the student taking a weak spot off
@@ -73,7 +73,6 @@ const Confusion = z
     note: z.string().trim().min(1).max(2000).nullable().default(null),
   })
   .refine((b) => b.flagSource !== "homework" || (b.materialId !== null && b.note !== null), "A homework flag needs its upload and note.")
-  .refine((b) => b.flagSource !== "slide" || (b.materialId !== null && b.page !== null), "A slide flag needs its upload and page.")
   .refine((b) => b.flagSource !== "manual" || (b.materialId === null && b.page === null), "A manual flag isn't about an upload.");
 const Mark = z.object({ kind: z.literal("mark"), id: uuid, courseId: uuid, objectiveId: uuid });
 const Unflag = z.object({ kind: z.literal("unflag"), id: uuid, courseId: uuid, objectiveId: uuid });
