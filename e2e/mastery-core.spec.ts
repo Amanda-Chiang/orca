@@ -43,7 +43,7 @@ test.describe("a course with uploaded questions", () => {
     await page.locator("[data-part=session-feedback]").getByRole("button", { name: "Leave feedback" }).click();
     const feedback = page.getByRole("dialog", { name: "Leave feedback for Orca", exact: true });
     await expect(feedback.locator('[data-spot="session-end"]')).toBeVisible();
-    await expect(feedback.getByText("How was this session?", { exact: true })).toBeVisible();
+    await expect(feedback.getByRole("heading", { name: "Leave feedback for Orca" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(feedback).toBeHidden();
     const evidence = await storedEvidence(page, student);

@@ -247,6 +247,9 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   // Disconnect one link: it stops working at once, the other keeps working.
   await page.reload();
   await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 active links");
+  // The connections list opens collapsed after a reload.
+  const reloadedToggle = card.getByRole("button", { name: /AI chat connector/ });
+  if (await reloadedToggle.getAttribute("aria-expanded") === "false") await reloadedToggle.click();
   const claudeRow = card.locator('[data-part="connector-link"]').filter({ hasText: "Claude" });
   await expect(claudeRow).toContainText("Last used");
   await claudeRow.locator('[data-part="connector-revoke"]').click();
