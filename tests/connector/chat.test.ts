@@ -73,6 +73,11 @@ test("the chat's course decides which saves go ahead", () => {
   assert.equal(chatGate("course_state", { courseId: COURSE }, row({ courseId: null, off: true }))?.refuse, "chat-off");
   assert.equal(chatGate("course_state", {}, row({ courseId: null, off: true })), null);
   assert.equal(chatGate("set_chat_course", { courseId: COURSE }, row({ courseId: null, off: true })), null);
+  // Feedback and the recap work even in a chat that's off (amendment 2, 2026-12-13).
+  assert.equal(chatGate("send_feedback", { note: "x" }, row({ courseId: null, off: true })), null);
+  assert.equal(chatGate("chat_recap", {}, row({ courseId: null, off: true })), null);
+  assert.equal(chatGate("chat_recap", { courseId: COURSE }, row({ courseId: null, off: true })), null);
+  assert.equal(isWrite("send_feedback", {}), false, "feedback is account-wide, not a chat's write");
 });
 
 test("which calls count as writes", () => {

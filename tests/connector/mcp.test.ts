@@ -1184,3 +1184,86 @@ test("a chat store that throws is a tool error and a threw failure, not a 500", 
   assert.equal(fail?.outcome, "threw");
   assert.equal(fail?.code, "chat-store");
 });
+
+/* ── chat refusals and the chat store, through handleRpc (Task 5) ── */
+
+test("set_chat_course's refusals carry stable codes the route logs as the reason", async () => {
+  const { tools } = fakeTools();
+  const { chats } = fakeChats();
+  chats.setCourse = async (chatId, courseId) => (courseId === "c0000000-0000-4000-8000-000000000009" ? { error: "No such course." } : { error: "No such chat." });
+  const options = { chats, client: null };
+  const codes = async (args: Record<string, unknown>) => {
+    const seen: RpcObservation[] = [];
+    const reply = await handleRpc(call("set_chat_course", args), tools, "s", (o) => seen.push(o), options);
+    assert.equal(isError(reply), true);
+    return seen.filter((o) => o.kind === "tool-fail").map((o) => (o as { code?: string }).code);
+  };
+  assert.deepEqual(await codes({ chatId: CHAT, courseId: "ALD" }), ["chat-course-invalid"]);
+  assert.deepEqual(await codes({ chatId: "none", courseId: "none" }), ["chat-none"]);
+  assert.deepEqual(await codes({ chatId: CHAT, courseId: "c0000000-0000-4000-8000-000000000009" }), ["no-course"]);
+  assert.deepEqual(await codes({ chatId: CHAT, courseId: "none" }), ["no-chat"]);
+});
+
+test("a chat that's off refuses a write with chat-off; course_state without a course, send_feedback and set_chat_course still answer", async () => {
+  const { tools, logged, feedback, COURSE, OBJ } = fakeTools();
+  const { chats } = fakeChats({ id: CHAT, courseId: null, off: true });
+  const seen: RpcObservation[] = [];
+  const options = { chats, client: null };
+  const write = await handleRpc(call("log_evidence", { ...WORK(COURSE, OBJ), chatId: CHAT }), tools, "s", (o) => seen.push(o), options);
+  assert.equal(isError(write), true);
+  assert.match(String(text(write).error), /turned Orca off/);
+  assert.equal(logged.length, 0);
+  assert.deepEqual(seen.find((o) => o.kind === "tool-fail"), { kind: "tool-fail", tool: "log_evidence", outcome: "refused", code: "chat-off" });
+  const state = await handleRpc(call("course_state", { chatId: CHAT }), tools, "s", undefined, options);
+  assert.equal(isError(state), false);
+  assert.deepEqual(text(state).chat, { id: CHAT, courseId: null, off: true });
+  const sent = await handleRpc(call("send_feedback", { chatId: CHAT, note: "Nice.", rating: "up" }), tools, "s", undefined, options);
+  assert.equal(isError(sent), false);
+  assert.equal(feedback.length, 1);
+  const on = await handleRpc(call("set_chat_course", { chatId: CHAT, courseId: COURSE }), tools, "s", undefined, options);
+  assert.equal(isError(on), false);
+});
+
+test("a write with a chatId Orca never gave is refused with chat-id-unknown", async () => {
+  const { tools, logged, COURSE, OBJ } = fakeTools();
+  const { chats } = fakeChats();
+  const seen: RpcObservation[] = [];
+  const reply = await handleRpc(call("log_evidence", { ...WORK(COURSE, OBJ), chatId: "e0000000-0000-4000-8000-0000000000ff" }), tools, "s", (o) => seen.push(o), { chats, client: null });
+  assert.equal(isError(reply), true);
+  assert.match(String(text(reply).error), /isn't one Orca gave/);
+  assert.equal(logged.length, 0);
+  assert.equal((seen.find((o) => o.kind === "tool-fail") as { code?: string }).code, "chat-id-unknown");
+});
+
+test("ChatGPT's own conversation id maps to a chat without a chatId", async () => {
+  const { tools, logged, COURSE, OBJ } = fakeTools();
+  const { chats } = fakeChats();
+  const external: string[] = [];
+  chats.forExternal = async (client, id) => { external.push(`${client}:${id}`); return { id: CHAT, courseId: COURSE, off: false }; };
+  const seen: RpcObservation[] = [];
+  const asked: Array<string | null> = [];
+  const at = (chatId: string | null) => { asked.push(chatId); return tools; };
+  const msg = rpc("tools/call", { name: "log_evidence", arguments: WORK(COURSE, OBJ), _meta: { "openai/session": "conv-123" } });
+  const reply = await handleRpc(msg, at, "s", (o) => seen.push(o), { chats, client: "chatgpt" });
+  assert.equal(isError(reply), false);
+  assert.deepEqual(external, ["chatgpt:conv-123"]);
+  assert.deepEqual(asked, [CHAT]);
+  assert.equal(logged.length, 1);
+  assert.deepEqual(seen, [{ kind: "chat", tool: "log_evidence", how: "external", chatId: CHAT }]);
+});
+
+test("a chat store that throws on start or setCourse is a 200 tool error with code chat-store", async () => {
+  const { tools } = fakeTools();
+  const { chats } = fakeChats();
+  chats.start = async () => { throw new Error("db down"); };
+  chats.setCourse = async () => { throw new Error("db down"); };
+  for (const msg of [call("course_state", {}), call("set_chat_course", { chatId: CHAT, courseId: "none" })]) {
+    const seen: RpcObservation[] = [];
+    const reply = await handleRpc(msg, tools, "s", (o) => seen.push(o), { chats, client: "claude" });
+    assert.equal(reply.status, 200);
+    assert.equal(isError(reply), true);
+    const fail = seen.find((o) => o.kind === "tool-fail") as { outcome: string; code?: string };
+    assert.deepEqual([fail.outcome, fail.code], ["threw", "chat-store"]);
+    assert.equal(seen.filter((o) => o.kind === "chat-course").length, 0);
+  }
+});

@@ -1850,8 +1850,8 @@ export async function handleRpc(
             if (name === "set_chat_course") {
               const out = await setChatCourse(args, chat, options.chats);
               if ("error" in out) {
-                observe({ kind: "tool-fail", tool: params.name, outcome: "refused" });
-                return result(req.id, toolText(out, true));
+                observe({ kind: "tool-fail", tool: params.name, outcome: "refused", code: out.code });
+                return result(req.id, toolText({ error: out.error }, true));
               }
               observe({ kind: "chat-course", chatId: out.chatId, courseId: out.courseId });
               return result(req.id, toolText(out));
@@ -1880,11 +1880,14 @@ function refuseCall(id: RpcRequest["id"], tool: unknown, refusal: { refuse: Refu
 }
 
 /** set_chat_course: the chat's course as the student confirmed it, or "none" to turn Orca off here. */
-async function setChatCourse(args: Record<string, unknown>, chat: ChatRow | null, chats: ChatStore): Promise<{ chatId: string; courseId: string | null; off: boolean } | { error: string }> {
-  if (!chat) return { error: "set_chat_course needs this chat's chatId from course_state." };
-  if (args.courseId !== "none" && !isUuid(args.courseId)) return { error: "courseId must be a course id from course_state, or \"none\"." };
+// The store's refusals, as the codes the route logs (a refusal it doesn't name is "refused").
+const CHAT_STORE_CODES: Record<string, string> = { "No such course.": "no-course", "No such chat.": "no-chat" };
+
+async function setChatCourse(args: Record<string, unknown>, chat: ChatRow | null, chats: ChatStore): Promise<{ chatId: string; courseId: string | null; off: boolean } | { error: string; code: string }> {
+  if (!chat) return { code: "chat-none", error: "set_chat_course needs this chat's chatId from course_state." };
+  if (args.courseId !== "none" && !isUuid(args.courseId)) return { code: "chat-course-invalid", error: "courseId must be a course id from course_state, or \"none\"." };
   const set = await chats.setCourse(chat.id, args.courseId === "none" ? null : args.courseId.toLowerCase());
-  if ("error" in set) return { error: set.error };
+  if ("error" in set) return { code: CHAT_STORE_CODES[set.error] ?? "refused", error: set.error };
   return { chatId: set.id, courseId: set.courseId, off: set.off };
 }
 

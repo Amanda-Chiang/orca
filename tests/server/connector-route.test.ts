@@ -196,3 +196,118 @@ test("send_feedback records the chat spot through record_app_feedback and logs n
     Object.assign(process.env, saved);
   }
 });
+
+/**
+ * The MCP route's chats (Task 5, 2026-12-13): a stubbed PostgREST answers the link, the timezone and the
+ * chats table; anything else is a 500 the tool reports as an error (the assertions don't need the tool to
+ * succeed). Each call's lines name the chat with ids and codes only: never the student's words, the token,
+ * or a tool name the caller made up.
+ */
+test("the MCP route resolves the call's chat, logs connector.chat and chat-none with ids only, and refuses a write without a chatId", async () => {
+  const saved = { ...process.env };
+  const fetchWas = globalThis.fetch;
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "http://supabase.test", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SECRET_KEY: "sb_secret_test" });
+  const student = "10000000-0000-4000-8000-000000000004";
+  const linkId = "c0000000-0000-4000-8000-000000000004";
+  const chatId = "e0000000-0000-4000-8000-000000000004";
+  const course = "c1000000-0000-4000-8000-000000000004";
+  const token = "T".repeat(43);
+  const requests: Array<{ method: string; url: string; headers: Headers }> = [];
+  const chatRow = (over: Record<string, unknown> = {}) => ({ id: chatId, course_id: course, off_at: null, last_call_at: new Date().toISOString(), ...over });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const method = init?.method ?? "GET";
+    const headers = new Headers(init?.headers);
+    requests.push({ method, url, headers });
+    const one = (row: unknown) => Response.json((headers.get("accept") ?? "").includes("vnd.pgrst.object") ? row : [row]);
+    const path = new URL(url).pathname;
+    if (path === "/rest/v1/connector_tokens") return method === "GET" ? one({ id: linkId, owner_id: student }) : Response.json([]);
+    if (path === "/rest/v1/profiles") return one({ timezone: "UTC" });
+    if (path === "/rest/v1/connector_chats" && method === "POST") return one(chatRow({ course_id: null }));
+    if (path === "/rest/v1/connector_chats" && method === "GET") return one(chatRow());
+    if (path === "/rest/v1/connector_chats" && method === "PATCH") return one(chatRow({ course_id: null, off_at: new Date().toISOString() }));
+    return Response.json({ message: "stub: not answered", code: "XX000" }, { status: 500 });
+  }) as typeof fetch;
+  const lines: string[] = [];
+  const was = { log: console.log, warn: console.warn, error: console.error };
+  console.log = (line: string) => void lines.push(line);
+  console.warn = (line: string) => void lines.push(line);
+  console.error = (line: string) => void lines.push(line);
+  try {
+    const { POST } = await import("../../src/app/api/mcp/[token]/route.ts");
+    const send = async (name: string, args: Record<string, unknown>, headers: Record<string, string> = {}) => {
+      lines.length = 0;
+      requests.length = 0;
+      const res = await POST(new Request(`http://orca.test/api/mcp/${token}`, { method: "POST", headers: { "content-type": "application/json", "user-agent": "Claude-User", ...headers }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) }), { params: Promise.resolve({ token }) } as never);
+      assert.equal(res.status, 200, `${name}: a tool answer, never an HTTP error`);
+      return lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    };
+    const secret = "purple-monkey-dishwasher the student's own words";
+    const work = { courseId: course, objectiveId: "f0000000-0000-4000-8000-000000000004", kind: "signal", signal: "lost", note: secret };
+
+    // 1. chatId "none": a connector.chat-none warning with the tool, the student and the link.
+    let entries = await send("log_evidence", { ...work, chatId: "none" });
+    const none = entries.find((e) => e.event === "connector.chat-none");
+    assert.ok(none, "a connector.chat-none line");
+    assert.equal(none.level, "warn");
+    assert.equal(none.reason, "chat-none");
+    assert.deepEqual(none.data, { tool: "log_evidence" });
+    assert.equal(none.userId, student);
+    assert.equal(none.linkId, linkId);
+    assert.ok(!lines.some((l) => l.includes("purple-monkey")), "no line holds the student's words");
+    assert.ok(!lines.some((l) => l.includes(token)), "no line holds the token");
+
+    // 2. No chatId on a write: refused before the database, reason chat-id-missing.
+    entries = await send("log_evidence", work);
+    const fail = entries.find((e) => e.event === "connector.tool-fail");
+    assert.equal(fail?.reason, "chat-id-missing");
+    assert.ok(!requests.some((r) => /evidence_events|record_evidence|connector_signals/.test(r.url)), "nothing was written");
+
+    // 3. A made-up tool: logged as "unknown", never by its name.
+    entries = await send("drop_tables_please", { chatId: "none" });
+    assert.deepEqual(entries.find((e) => e.event === "connector.chat-none")?.data, { tool: "unknown" });
+    assert.ok(!lines.some((l) => l.includes("drop_tables_please")), "the made-up name is in no line");
+
+    // 4. course_state without a chatId starts a chat: connector.chat started, and the call line names it with the request id.
+    entries = await send("course_state", {}, { "x-request-id": "req-abc-123" });
+    const started = entries.find((e) => e.event === "connector.chat");
+    assert.equal(started?.level, "info");
+    assert.deepEqual(started?.data, { how: "started", client: "claude" });
+    assert.equal(started?.chatId, chatId);
+    assert.equal(started?.linkId, linkId);
+    const callLine = entries.find((e) => e.event === "connector.call");
+    assert.equal(callLine?.requestId, "req-abc-123");
+    assert.equal(callLine?.chatId, chatId);
+    assert.equal(callLine?.chatHow, "started");
+    assert.ok(requests.some((r) => r.method === "POST" && r.url.includes("/rest/v1/connector_chats")), "the chat was made");
+
+    // 5. A write in the chat goes out on a client naming the chat, the tool and the request.
+    await send("log_evidence", { ...work, chatId }, { "x-request-id": "req-def-456" });
+    const tagged = requests.filter((r) => r.headers.get("x-orca-chat") === chatId);
+    assert.ok(tagged.length > 0, "the tool's requests name the chat");
+    for (const r of tagged) {
+      assert.equal(r.headers.get("x-orca-tool"), "log_evidence");
+      assert.equal(r.headers.get("x-request-id"), "req-def-456");
+    }
+    assert.ok(!requests.some((r) => r.url.includes("connector_chats") && r.headers.get("x-orca-chat")), "the chat store's own requests name no chat");
+    assert.ok(!lines.some((l) => l.includes("purple-monkey")), "no line holds the student's words");
+
+    // 6. set_chat_course "none": connector.chat off; a request without x-request-id gets one made up.
+    entries = await send("set_chat_course", { chatId, courseId: "none" });
+    const off = entries.find((e) => e.event === "connector.chat");
+    assert.deepEqual(off?.data, { how: "off", client: "claude" });
+    assert.equal(off?.chatId, chatId);
+    assert.equal(off?.courseId, undefined);
+    assert.match(String(entries.find((e) => e.event === "connector.call")?.requestId), /^[0-9a-f-]{36}$/);
+    assert.equal(entries.filter((e) => e.event === "connector.chat").length, 1, "only the course change is a connector.chat line, not the chat it was given");
+
+    // 7. set_chat_course with a course id that isn't one: a countable reason.
+    entries = await send("set_chat_course", { chatId, courseId: "ALD" });
+    assert.equal(entries.find((e) => e.event === "connector.tool-fail")?.reason, "chat-course-invalid");
+  } finally {
+    Object.assign(console, was);
+    globalThis.fetch = fetchWas;
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});
