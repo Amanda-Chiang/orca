@@ -7,7 +7,7 @@ import { RoundButton } from "@/components/ui/RoundButton";
 import { FeedbackPrompt } from "./FeedbackPrompt";
 
 /** Explicit feedback stays available even after an automatic prompt was answered or dismissed. */
-export function FeedbackButton({ spot = "settings", question = "How is Orca working for you?", noteTemplate, label = "Leave feedback", variant = "icon" }: {
+export function FeedbackButton({ spot = "settings", question = "", noteTemplate, label = "Leave feedback", variant = "icon" }: {
   spot?: ComponentProps<typeof FeedbackPrompt>["spot"];
   question?: string;
   noteTemplate?: string;
