@@ -69,7 +69,9 @@ export const INSTRUCTIONS =
   "made-up problem, a concept question ('explain this', a why), exam prep. At the first such message, " +
   "even one that only sets the work up ('I'll send the photos next'), call course_state (summary) once per " +
   "chat, before you reply, and pick the course; with no matching course, answer without Orca " +
-  "and don't ask. In your first reply of a chat that uses Orca, add one short line telling the student they can give feedback on Orca at any point just by telling you; when they do, send it with send_feedback. Then, as the work goes: flag_check the objectives touched (asked about means to be " +
+  "and don't ask. " +
+  "In your first reply of a chat that uses Orca, add one line saying they can tell you any time if they have feedback on Orca; send it with send_feedback. " +
+  "Then, as the work goes: flag_check the objectives touched (asked about means to be " +
   "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +
   "Orca puts it in review for them; say in one line what you added; then write about 2 questions for each new one with add_questions, since no material in Orca teaches it); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
   "worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not " +
@@ -996,13 +998,13 @@ export const TOOLS = [
     name: "send_feedback",
     description:
       "Send the student's feedback about Orca itself (the app, its questions, its grading, the connector), only when the student says they have some. " +
-      "Pass note in their words, trimmed and not paraphrased (at most 1000 characters; send what they said, not a summary of the chat), and rating up or down " +
+      "Pass note in their words, trimmed and not paraphrased (at most " + LIMITS.feedbackNoteChars + " characters; send what they said, not a summary of the chat), and rating up or down " +
       "when they gave a thumb. Never use it for feedback about the course material or for anything the student didn't say to Orca. " +
       "Say in one line that you sent it.",
     inputSchema: {
       type: "object",
       properties: {
-        note: { type: "string", maxLength: 1000, description: "The student's feedback on Orca, in their words (1 to 1000 characters). Required unless rating is given." },
+        note: { type: "string", maxLength: LIMITS.feedbackNoteChars, description: "The student's feedback on Orca, in their words (1 to " + LIMITS.feedbackNoteChars + " characters). Required unless rating is given." },
         rating: { type: "string", enum: ["up", "down"], description: "A thumb, when the student gave one." },
       },
       additionalProperties: false,
@@ -1922,10 +1924,10 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         if (args.rating !== undefined && args.rating !== "up" && args.rating !== "down") return refused("feedback-bad-rating", "rating is up or down.");
         const rating = (args.rating as "up" | "down" | undefined) ?? null;
         const raw = typeof args.note === "string" ? args.note.trim() : "";
-        if (raw.length > 1000) return refused("feedback-too-long", "note is at most 1000 characters: send the student's feedback in their words, shortened by them.");
+        if (raw.length > LIMITS.feedbackNoteChars) return refused("feedback-too-long", `note is at most ${LIMITS.feedbackNoteChars} characters: send the student's feedback in their words, shortened by them.`);
         let note: string | null = null;
         if (raw) {
-          const screened = await screenText(tools, raw, 1000, "feedback");
+          const screened = await screenText(tools, raw, LIMITS.feedbackNoteChars, "feedback");
           if (!screened.ok) return refused("feedback-screened", screened.error);
           note = screened.text;
         }

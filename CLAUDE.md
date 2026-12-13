@@ -304,7 +304,7 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   (`src/lib/admin/activity.ts`). `database.types.ts` covers its tables and functions (regenerated 2026-11-27).
 - **Feedback from the chat** (2026-12-13, owner; branch `connector-feedback`): the connector's `send_feedback` (`note`, 1-1000
   characters in the student's words, screened like other chat text; optional `rating` up/down) stores a row in `app_feedback` with
-  the new spot `chat` (migration `20261215090000`; `FEEDBACK_SPOTS` has it, `POST /api/feedback` keeps `APP_FEEDBACK_SPOTS`, so only
+  the new spot `chat` (migration `20261213120000`; `FEEDBACK_SPOTS` has it, `POST /api/feedback` keeps `APP_FEEDBACK_SPOTS`, so only
   the connector writes it; `/admin/feedback` labels it "From chat"), under the `feedback` rate limit
   (`src/lib/server/connector/send-feedback.ts`, log line `connector.feedback` with the note's length, never its words). The
   instructions have the AI mention, in its first reply of a chat that uses Orca, that the student can give feedback any time.

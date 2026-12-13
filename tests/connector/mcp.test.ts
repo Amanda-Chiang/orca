@@ -1024,7 +1024,10 @@ test("send_feedback sends the trimmed note and rating, refuses what doesn't fit,
   text(await handleRpc(call("send_feedback", { rating: "up" }), tools, "s"));
   assert.deepEqual(feedback[1], { note: null, rating: "up" }, "a thumb alone is feedback");
   text(await handleRpc(call("send_feedback", { note: "x".repeat(1000) }), tools, "s"));
+  text(await handleRpc(call("send_feedback", { note: "\u200b\u200b", rating: "up" }), tools, "s"));
+  assert.deepEqual(feedback[3], { note: null, rating: "up" }, "a note the sanitiser empties is stored as the rating alone");
   const refusals: Array<[unknown, string]> = [
+    [{ note: "\u200b\u200b" }, "feedback-empty"],
     [{}, "feedback-empty"],
     [{ note: "   " }, "feedback-empty"],
     [{ note: "x".repeat(1001) }, "feedback-too-long"],
@@ -1039,6 +1042,6 @@ test("send_feedback sends the trimmed note and rating, refuses what doesn't fit,
     assert.deepEqual(seen.map((o) => (o.kind === "tool-fail" ? o.code : null)), [code], JSON.stringify(args));
   }
   assert.ok(screened.length > 0, "the planted note's hits are logged");
-  assert.equal(feedback.length, 3, "nothing refused reached the tools");
-  assert.match(INSTRUCTIONS, /feedback on Orca at any point just by telling you[^]*send_feedback/);
+  assert.equal(feedback.length, 4, "nothing refused reached the tools");
+  assert.match(INSTRUCTIONS, /they can tell you any time if they have feedback on Orca; send it with send_feedback/);
 });

@@ -98,6 +98,9 @@ export const LIMITS = {
     clientMilestone: { max: 300, windowSeconds: 3600 },
   },
 
+  /** The longest feedback note, from the app's prompts or the chat (send_feedback). */
+  feedbackNoteChars: 1000,
+
   /** A feedback prompt stops asking at a spot after this many dismissals (2026-11-25). */
   feedbackDismissals: 2,
 

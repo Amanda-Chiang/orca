@@ -14,7 +14,7 @@ export const APP_FEEDBACK_SPOTS = ["session-end", "upload-done", "practice-test"
 export const FEEDBACK_SPOTS = [...APP_FEEDBACK_SPOTS, "chat"] as const;
 export type FeedbackSpot = (typeof FEEDBACK_SPOTS)[number];
 
-export const FEEDBACK_NOTE_MAX = 1000;
+export const FEEDBACK_NOTE_MAX = LIMITS.feedbackNoteChars;
 export const FEEDBACK_PAGE_MAX = 200;
 
 export interface FeedbackInput {
