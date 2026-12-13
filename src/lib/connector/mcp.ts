@@ -25,6 +25,7 @@ import type { ReviewList } from "../course/review.ts";
 import type { StudyTimer } from "../study-timer.ts";
 import type { WeakSpotInput, WeakSpotOutcome } from "../course/weak-spots.ts";
 import { pagedText } from "../material/paged-text.ts";
+import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow, type ChatRow, type ChatStore, type RefusalCode } from "./chat.ts";
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
@@ -766,7 +767,7 @@ const MATERIALS_MAX = 200;
 /** Most a page's number may be (add_material's pages): any real document's numbering fits. */
 const PAGE_NUMBER_MAX = 100_000;
 
-export const TOOLS = [
+const TOOL_DEFS = [
   {
     name: "course_state",
     description:
@@ -1007,6 +1008,19 @@ export const TOOLS = [
         note: { type: "string", maxLength: LIMITS.feedbackNoteChars, description: "The student's feedback on Orca, in their words (1 to " + LIMITS.feedbackNoteChars + " characters). Required unless rating is given." },
         rating: { type: "string", enum: ["up", "down"], description: "A thumb, when the student gave one." },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "set_chat_course",
+    description:
+      "Which course this chat is for, as the student confirmed it; \"none\" turns Orca off for this chat. Setting a course turns it back on.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        courseId: { type: "string", description: "A course id from course_state, or \"none\" when the student doesn't want Orca in this chat." },
+      },
+      required: ["courseId"],
       additionalProperties: false,
     },
   },
@@ -1464,6 +1478,9 @@ export const TOOLS = [
   },
 ] as const;
 
+/** Every tool takes the chat's id (chatId); Orca reads it before the tool runs and strips it. */
+export const TOOLS = TOOL_DEFS.map((t) => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, chatId: CHAT_ID_PROPERTY } } }));
+
 /* ── JSON-RPC over one POST ── */
 
 interface RpcRequest {
@@ -1733,7 +1750,9 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
 export type RpcObservation =
   | { kind: "session"; client: unknown }
   | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown; code?: string }
-  | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown };
+  | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown }
+  | { kind: "chat"; tool: unknown; how: ChatHow | RefusalCode; chatId: string | null }
+  | { kind: "chat-course"; chatId: string; courseId: string | null };
 type Observe = (o: RpcObservation) => void;
 const ignore: Observe = () => {};
 
@@ -1780,7 +1799,14 @@ export async function instructionsFor(tools: ConnectorTools, onError: (e: unknow
  * Answer one JSON-RPC message. `session` names the chat for evidence (`sessionId`): the route passes
  * a stable value per connection where it has one, else the day.
  */
-export async function handleRpc(raw: unknown, tools: ConnectorTools, session: string, observe: Observe = ignore): Promise<RpcReply> {
+export async function handleRpc(
+  raw: unknown,
+  tools: ConnectorTools | ((chatId: string | null, tool: string) => ConnectorTools),
+  session: string,
+  observe: Observe = ignore,
+  options?: { chats: ChatStore; client: ChatClient | null },
+): Promise<RpcReply> {
+  const toolsAt = typeof tools === "function" ? tools : () => tools;
   if (!isObject(raw) || raw.jsonrpc !== "2.0" || typeof raw.method !== "string") {
     return failure(null, -32600, "Send one JSON-RPC 2.0 request.", 400);
   }
@@ -1796,7 +1822,7 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
         protocolVersion: KNOWN_VERSIONS.has(asked) ? asked : PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions: await instructionsFor(tools, (error) => observe({ kind: "courses-fail", step: "initialize", error })),
+        instructions: await instructionsFor(toolsAt(null, ""), (error) => observe({ kind: "courses-fail", step: "initialize", error })),
       });
     }
     case "notifications/initialized":
@@ -1806,11 +1832,37 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
     case "ping":
       return result(req.id, {});
     case "tools/list":
-      return result(req.id, { tools: await toolsFor(tools, (error) => observe({ kind: "courses-fail", step: "tools/list", error })) });
+      return result(req.id, { tools: await toolsFor(toolsAt(null, ""), (error) => observe({ kind: "courses-fail", step: "tools/list", error })) });
     case "tools/call":
       if (isNotification) return { status: 202, body: null };
       {
-        const out = await callTool(params, tools, session, observe);
+        const name = typeof params.name === "string" ? params.name : "";
+        const args = isObject(params.arguments) ? { ...params.arguments } : {};
+        let chat: ChatRow | null = null;
+        if (options) {
+          try {
+            const resolved = await resolveChat(name, args, params._meta, options.chats, options.client);
+            if ("refuse" in resolved) return refuseCall(req.id, params.name, resolved, observe);
+            const gate = resolved.chat ? chatGate(name, args, resolved.chat) : null;
+            if (gate) return refuseCall(req.id, params.name, gate, observe);
+            observe({ kind: "chat", tool: params.name, how: resolved.how, chatId: resolved.chat?.id ?? null });
+            chat = resolved.chat;
+            if (name === "set_chat_course") {
+              const out = await setChatCourse(args, chat, options.chats);
+              if ("error" in out) {
+                observe({ kind: "tool-fail", tool: params.name, outcome: "refused" });
+                return result(req.id, toolText(out, true));
+              }
+              observe({ kind: "chat-course", chatId: out.chatId, courseId: out.courseId });
+              return result(req.id, toolText(out));
+            }
+          } catch (error) {
+            observe({ kind: "tool-fail", tool: params.name, outcome: "threw", error, code: "chat-store" });
+            return result(req.id, toolText({ error: "Orca couldn't read this chat; try again." }, true));
+          }
+        }
+        delete args.chatId;
+        const out = await callTool({ ...params, arguments: args }, toolsAt(chat?.id ?? null, name), session, observe, chat);
         if (out.isError && !out.threw) observe({ kind: "tool-fail", tool: params.name, outcome: "refused", ...(out.code ? { code: out.code } : {}) });
         return result(req.id, { content: out.content, isError: out.isError });
       }
@@ -1820,22 +1872,39 @@ export async function handleRpc(raw: unknown, tools: ConnectorTools, session: st
   }
 }
 
-async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string, observe: Observe): Promise<{ content: { type: string; text: string }[]; isError: boolean; threw?: boolean; code?: string }> {
+/** A call the chat check refused: logged with its code, answered as the tool's error. */
+function refuseCall(id: RpcRequest["id"], tool: unknown, refusal: { refuse: RefusalCode; message: string }, observe: Observe): RpcReply {
+  observe({ kind: "chat", tool, how: refusal.refuse, chatId: null });
+  observe({ kind: "tool-fail", tool, outcome: "refused", code: refusal.refuse });
+  return result(id, toolText({ error: refusal.message }, true));
+}
+
+/** set_chat_course: the chat's course as the student confirmed it, or "none" to turn Orca off here. */
+async function setChatCourse(args: Record<string, unknown>, chat: ChatRow | null, chats: ChatStore): Promise<{ chatId: string; courseId: string | null; off: boolean } | { error: string }> {
+  if (!chat) return { error: "set_chat_course needs this chat's chatId from course_state." };
+  if (args.courseId !== "none" && !isUuid(args.courseId)) return { error: "courseId must be a course id from course_state, or \"none\"." };
+  const set = await chats.setCourse(chat.id, args.courseId === "none" ? null : args.courseId.toLowerCase());
+  if ("error" in set) return { error: set.error };
+  return { chatId: set.id, courseId: set.courseId, off: set.off };
+}
+
+async function callTool(params: Record<string, unknown>, tools: ConnectorTools, session: string, observe: Observe, chat: ChatRow | null): Promise<{ content: { type: string; text: string }[]; isError: boolean; threw?: boolean; code?: string }> {
   const name = params.name;
   const args = isObject(params.arguments) ? params.arguments : {};
+  const chatLine = chat ? { chat: { id: chat.id, courseId: chat.courseId, off: chat.off } } : {};
   try {
     switch (name) {
       case "course_state": {
         if (args.courseId === undefined) {
           const [courses, preferences] = await Promise.all([tools.courses(), tools.preferences()]);
-          return toolText({ courses, preferences });
+          return toolText({ courses, preferences, ...chatLine });
         }
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
         if (args.detail !== undefined && args.detail !== "summary" && args.detail !== "weak" && args.detail !== "full") return toolText({ error: "detail is summary, weak or full." }, true);
         if (args.topicIds !== undefined && (!Array.isArray(args.topicIds) || !args.topicIds.every(isUuid))) return toolText({ error: "topicIds is a list of topic ids from course_state." }, true);
         if (args.asOf !== undefined && (typeof args.asOf !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(args.asOf) || Number.isNaN(Date.parse(args.asOf)) || Math.abs(Date.parse(args.asOf) - Date.now()) > 61 * 86_400_000)) return toolText({ error: "asOf is a day, YYYY-MM-DD, within 60 days of today." }, true);
         const state = await tools.courseState(args.courseId, { detail: (args.detail as "summary" | "weak" | "full" | undefined) ?? "full", ...(args.topicIds !== undefined ? { topicIds: args.topicIds as string[] } : {}), ...(typeof args.asOf === "string" ? { asOf: args.asOf } : {}) });
-        return state ? toolText(state) : toolText({ error: "No such course." }, true);
+        return state ? toolText({ ...state, ...chatLine }) : toolText({ error: "No such course." }, true);
       }
       case "next_questions": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
@@ -2230,6 +2299,8 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         const logged = await tools.logEvidence(args.courseId, args.objectiveId, entry, session);
         return toolText(logged, "error" in logged);
       }
+      case "set_chat_course":
+        return toolText({ error: "set_chat_course needs Orca's chat support, which this connection doesn't have." }, true);
       default:
         return toolText({ error: `Orca doesn't have a tool called "${String(name)}".` }, true);
     }

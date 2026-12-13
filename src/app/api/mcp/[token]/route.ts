@@ -69,7 +69,7 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
         logEvent("error", "connector.tools-list", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: "courses", error: o.error, data: { step: o.step } });
       } else if (o.kind === "session") {
         logEvent("info", "integration.session", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, data: { client: connectorClient(o.client) } });
-      } else {
+      } else if (o.kind === "tool-fail") {
         const tool = (CONNECTOR_TOOLS as readonly unknown[]).includes(o.tool) ? String(o.tool) : "unknown";
         // A refusal's own code (add_material's `pages-order`, `paged-text`) when the tool gives one, else "refused".
         logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: o.code ?? o.outcome, error: o.error, data: { tool, outcome: o.outcome } });
