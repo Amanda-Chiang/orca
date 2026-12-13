@@ -232,7 +232,7 @@ test("initialize answers with the protocol version, the tools capability and the
   const body = reply.body as { id: number; result: { protocolVersion: string; capabilities: object; instructions: string; serverInfo: { name: string } } };
   assert.equal(body.id, 1);
   assert.equal(body.result.protocolVersion, "2025-03-26", "a known older version is echoed");
-  assert.deepEqual(body.result.capabilities, { tools: { listChanged: false } });
+  assert.deepEqual(body.result.capabilities, { tools: { listChanged: false }, prompts: { listChanged: false } });
   assert.equal(body.result.instructions, `This student's courses in Orca: "ALD". Any homework, problem or question on these subjects is a study session, whatever its source. ${INSTRUCTIONS}`);
   assert.equal(body.result.serverInfo.name, "orca");
   const unknown = await handleRpc(rpc("initialize", { protocolVersion: "1999-01-01" }), tools, "s");
@@ -250,7 +250,26 @@ test("notifications get 202 and no body; ping and tools/list answer", async () =
     assert.ok(t.description.length > 80, `${t.name} explains when to use it`);
     assert.equal(t.inputSchema.type, "object");
   }
-  assert.equal(SERVER_INFO.version, "0.8");
+  assert.equal(SERVER_INFO.version, "0.9");
+});
+
+test("the study-session-recap prompt is listed and names chat_recap; another prompt is -32602", async () => {
+  const { tools } = fakeTools();
+  const list = (await handleRpc(rpc("prompts/list"), tools, "s")).body as { result: { prompts: Array<{ name: string; description: string }> } };
+  assert.deepEqual(list.result.prompts.map((p) => p.name), ["study-session-recap"]);
+  assert.ok(list.result.prompts[0].description.length > 20);
+  const got = (await handleRpc(rpc("prompts/get", { name: "study-session-recap" }), tools, "s")).body as { result: { messages: Array<{ role: string; content: { type: string; text: string } }> } };
+  assert.equal(got.result.messages.length, 1);
+  assert.equal(got.result.messages[0].role, "user");
+  assert.equal(got.result.messages[0].content.type, "text");
+  assert.match(got.result.messages[0].content.text, /chat_recap/);
+  assert.match(got.result.messages[0].content.text, /plain words/, "the recap is said without tool names or ids");
+  const other = (await handleRpc(rpc("prompts/get", { name: "something-else" }), tools, "s")).body as { error: { code: number } };
+  assert.equal(other.error.code, -32602);
+});
+
+test("the instructions carry the chat: chatId on every call, set_chat_course, chat_recap, no tool names to the student", () => {
+  for (const word of ["chatId", "set_chat_course", "chat_recap", "Track it in Orca\\?", "plain words"]) assert.match(INSTRUCTIONS, new RegExp(word));
 });
 
 test("a malformed message is a 400; an unknown method is a JSON-RPC error", async () => {

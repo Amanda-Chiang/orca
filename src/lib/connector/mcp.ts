@@ -30,7 +30,12 @@ import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow,
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-export const SERVER_INFO = { name: "orca", version: "0.8" } as const;
+export const SERVER_INFO = { name: "orca", version: "0.9" } as const;
+
+/** The one prompt Orca offers: a recap of this chat's study session, through chat_recap. */
+export const RECAP_PROMPT = { name: "study-session-recap", description: "Recap this chat's study session from Orca: weak spots, mastery changes and what changed." } as const;
+export const RECAP_TEXT =
+  "Recap this study session: call Orca's chat_recap with this chat's chatId, then tell me in a few short lines the weak spots found or added, how each objective's mastery moved (and from which results), and what was added or changed in Orca. Say plainly when nothing moved. Use plain words: no tool names or ids.";
 
 /** What Claude is told when it connects: the study session as a script; the tool descriptions do the rest. */
 /**
@@ -70,8 +75,12 @@ export const INSTRUCTIONS =
   "problem set (solving it, checking it, or writing up solutions or notes for it), a practice, pasted or " +
   "made-up problem, a concept question ('explain this', a why), exam prep. At the first such message, " +
   "even one that only sets the work up ('I'll send the photos next'), call course_state (summary) once per " +
-  "chat, before you reply, and pick the course; with no matching course, answer without Orca " +
-  "and don't ask. " +
+  "chat, before you reply. It returns chat: pass chat.id as chatId on every later Orca call in this chat, " +
+  "course_state included. When chat.courseId is null, propose the course in one line ('This looks like <course>. " +
+  "Track it in Orca?') and call set_chat_course with what the student says: the course, another course, or \"none\" " +
+  "when they don't want Orca in this chat (then don't call Orca again in this chat unless they ask). With no matching " +
+  "course, answer without Orca and don't ask. When Orca refuses a call about the chat (chatId, the chat's course, Orca " +
+  "off), do what the refusal says. Talk to the student in plain words: never show them tool names, ids or field names. " +
   "In your first reply of a chat that uses Orca, add one line saying they can tell you any time if they have feedback on Orca; send it with send_feedback. " +
   "Then, as the work goes: flag_check the objectives touched (asked about means to be " +
   "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +
@@ -120,7 +129,7 @@ export const INSTRUCTIONS =
   "student gives you in the chat. When they attach or paste course material (slides, notes, a " +
   "syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: " +
   "the text when you can read all of it (material with pages or slides as pages, each with its own number), else file true for an upload link; a past or practice exam " +
-  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides, and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
+  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides, and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
   "ask what the professor said it covers, whether there's a practice exam or study guide " +
   "(add_material: pasted text or its pages, or file true for an upload link; past and practice exams are held " +
   "back), and what the student is worried about (flag_check with strength struggled); then record " +
@@ -1030,7 +1039,7 @@ const TOOL_DEFS = [
   {
     name: "chat_recap",
     description:
-      "Recap of this chat's study session from Orca: weak spots found or added, how each objective's mastery moved since the chat started (and the results behind it), and what the chat added or changed in Orca. This chat's course unless courseId says another. Read only.",
+      "Recap of this chat's study session from Orca: weak spots found or added, how each objective's mastery moved since the chat started (and the results behind it), and what the chat added or changed in Orca. This chat's course unless courseId says another. Read only. Tell it to the student in plain words: the labels end with the tool that made each change, which is for you, not them; leave out tool names and ids.",
     inputSchema: {
       type: "object",
       properties: { courseId: { ...UUID, description: "Only this course (optional)." } },
@@ -1833,7 +1842,7 @@ export async function handleRpc(
       const asked = typeof params.protocolVersion === "string" ? params.protocolVersion : PROTOCOL_VERSION;
       return result(req.id, {
         protocolVersion: KNOWN_VERSIONS.has(asked) ? asked : PROTOCOL_VERSION,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false }, prompts: { listChanged: false } },
         serverInfo: SERVER_INFO,
         instructions: await instructionsFor(toolsAt(null, ""), (error) => observe({ kind: "courses-fail", step: "initialize", error })),
       });
@@ -1844,6 +1853,11 @@ export async function handleRpc(
       return { status: 202, body: null };
     case "ping":
       return result(req.id, {});
+    case "prompts/list":
+      return result(req.id, { prompts: [RECAP_PROMPT] });
+    case "prompts/get":
+      if (params.name !== RECAP_PROMPT.name) return failure(req.id, -32602, `Orca has no prompt "${String(params.name).slice(0, 64)}".`);
+      return result(req.id, { description: RECAP_PROMPT.description, messages: [{ role: "user", content: { type: "text", text: RECAP_TEXT } }] });
     case "tools/list":
       return result(req.id, { tools: await toolsFor(toolsAt(null, ""), (error) => observe({ kind: "courses-fail", step: "tools/list", error })) });
     case "tools/call":
