@@ -93,7 +93,7 @@ export function SetupDialog({ open, title, showTitle = true, onClose, children, 
             className="relative flex max-h-full w-[520px] max-w-full flex-col gap-[14px] overflow-y-auto rounded-[24px] bg-parchment px-[28px] pb-[24px] pt-[24px] text-left lip-6 lip-alice"
             {...rest}
           >
-            <RoundButton size={44} label="Close" onClick={onClose} className="absolute right-[16px] top-[16px]">
+            <RoundButton size={44} label="Close" onClick={onClose} className="absolute right-[16px] top-[16px] z-10">
               <IconClose size={16} />
             </RoundButton>
             {showTitle && <h2 className="pr-[52px] text-[20px] font-bold leading-tight text-prussian">{title}</h2>}

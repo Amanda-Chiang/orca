@@ -7,10 +7,7 @@ import { Card } from "@/components/ui/Card";
 export function FeedbackCard() {
   return (
     <Card id="feedback" className="flex flex-col gap-[12px] scroll-mt-[24px] px-[24px] pb-[22px] pt-[20px]" data-part="feedback-card">
-      <div className="flex flex-col gap-[4px]">
-        <h2 className="text-[22px] font-bold text-prussian">Leave feedback for Orca</h2>
-      </div>
-      <FeedbackPrompt spot="settings" always question="" />
+      <FeedbackPrompt heading="Leave feedback for Orca" spot="settings" always question="" />
     </Card>
   );
 }

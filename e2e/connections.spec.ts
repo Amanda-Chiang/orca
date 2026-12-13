@@ -91,4 +91,29 @@ test("connector requests require an edited note and reuse the feedback dialog", 
   await page.getByRole("button", { name: "Request a connector", exact: true }).click();
   await expect(note).toHaveValue("Request connector for ");
   await expect(send).toBeDisabled();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Request a connector", exact: true })).toBeFocused();
+});
+
+
+test("Settings feedback shares the popup layout and the global popup closes with its X", async ({ page }) => {
+  await page.route("**/api/connections", (route) => route.fulfill({ json: connections }));
+  await page.goto("/settings?section=feedback");
+  const card = page.locator('[data-part="feedback-card"]');
+  const header = card.locator('[data-part="feedback-header"]');
+  await expect(header.getByRole("heading", { name: "Leave feedback for Orca" })).toBeVisible();
+  await expect(header.getByRole("button", { name: "Good", exact: true })).toBeVisible();
+  await expect(header.getByRole("button", { name: "Not good", exact: true })).toBeVisible();
+  await expect(card.getByRole("textbox", { name: "Feedback note" })).toHaveAttribute("rows", "5");
+  const prompt = card.locator('[data-part="feedback-prompt"]');
+  await expect(prompt).toHaveCSS("border-top-width", "0px");
+  await page.goto("/");
+  await page.getByRole("button", { name: "Leave feedback", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Leave feedback for Orca", exact: true });
+  await expect(dialog.locator('[data-part="feedback-header"]')).toBeVisible();
+  await expect(dialog.locator('[data-part="feedback-prompt"]')).toHaveCSS("border-top-width", "0px");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole("button", { name: "Leave feedback", exact: true })).toBeFocused();
 });
