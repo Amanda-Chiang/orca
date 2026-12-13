@@ -1,6 +1,6 @@
 "use client";
 
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 import { cn } from "@/lib/cn";
 
 /**
@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
  * Round/up, Round/send. 56px (or 52 / 48 / 44) with ~18px radius and 4px lip.
  */
 export interface RoundButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  ref?: Ref<HTMLButtonElement>;
   size?: 56 | 52 | 48 | 44;
   tone?: "parchment" | "alice" | "wisteria";
   label: string;

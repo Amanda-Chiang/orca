@@ -22,8 +22,11 @@ test("Settings → Canvas refuses a site Orca can't send a token to, with the re
 });
 
 test("connected, Settings says who, and offers the import; the import page lists courses and imports one", async ({ page }) => {
-  // Orca's Canvas routes, as they'd answer with a connected account.
-  await page.route("**/api/canvas", (route) => route.fulfill({ json: { connected: true, baseUrl: "https://courseworks2.columbia.edu", canvasUser: "Sophia Test", lastUsedAt: null } }));
+  // Orca's Canvas routes, as they'd answer with a connected account (Settings reads every connection at once).
+  await page.route("**/api/connections", async (route) => {
+    const all = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...all, canvas: { connected: true, baseUrl: "https://courseworks2.columbia.edu", canvasUser: "Sophia Test", lastUsedAt: null } } });
+  });
   await page.route("**/api/canvas/courses", (route) =>
     route.fulfill({ json: { courses: [{ id: "77", name: "Logic Fixture", code: "ELEN 3331", term: "Fall 2026", linkedCourseId: null }, { id: "78", name: "Signals", code: "ELEN 3801", term: "Fall 2026", linkedCourseId: null }] } }),
   );

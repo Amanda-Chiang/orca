@@ -42,6 +42,7 @@ export interface EventData {
   "llm.status": Record<string, never>;
   "llm.models": Record<string, never>;
   "integration.status": Record<string, never>;
+  "integration.status-all": Record<string, never>;
   "admin.read": Record<string, never>;
   "connector.call": Record<string, never>;
   "connector.list": Record<string, never>;

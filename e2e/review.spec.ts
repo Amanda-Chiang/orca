@@ -48,14 +48,15 @@ test.beforeEach(async ({ student }, info) => {
   if (!info.title.startsWith("the course's uploads") && !info.title.startsWith("weak spots from the chat")) await seedState(student, STATE);
 });
 
-test("the course page always has Uploads; with nothing building it shows no count, and it opens on the Review tab when there's something to review", async ({ page }) => {
+test("the course page always has Uploads; with nothing building it shows no count, and it opens on the Uploads tab even when there's something to review", async ({ page }) => {
   await page.goto(`/course/${SLUG}`);
   // Nothing building: no badge (the 4 to review are counted on the page's Review tab).
   const uploads = page.getByRole("link", { name: "Uploads", exact: true });
   await expect(uploads).toHaveText("Uploads");
   await uploads.click();
-  await expect(page).toHaveURL(/\/review\?tab=review$/);
-  await expect(page.locator("[data-part=duplicate]")).toHaveCount(2);
+  await expect(page).toHaveURL(/\/review\?tab=uploads$/);
+  await expect(page.locator("[data-part=uploads-list]")).toBeVisible();
+  await expect(page.locator("[data-part=duplicate]")).toHaveCount(0);
   // Somewhere to add a file from here.
   await expect(page.locator("[data-part=add-material]")).toHaveAttribute("href", `/add-material?course=${SLUG}`);
 });

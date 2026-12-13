@@ -187,3 +187,12 @@ export function IconInfo({ size = 16, ...props }: IconProps) {
     </svg>
   );
 }
+
+/** Figma's icon/chat asset: a speech bubble, used to leave feedback. */
+export function IconChat({ size = 26, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 26 26" {...base(size, props)} strokeWidth={2.71}>
+      <path d="M4.33 6.5a3.25 3.25 0 0 1 3.25-3.25h10.84a3.25 3.25 0 0 1 3.25 3.25v8.67a3.25 3.25 0 0 1-3.25 3.25H13l-5.42 4.33v-4.33a3.25 3.25 0 0 1-3.25-3.25V6.5Z" />
+    </svg>
+  );
+}

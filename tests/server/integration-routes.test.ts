@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { takeBufferedLogs } from "../../src/lib/server/log.ts";
 
 const student = "10000000-0000-4000-8000-000000000011";
+/** How many times Supabase Auth was asked who the student is, since the last `withFakes`. */
+let authChecks = 0;
 // A public address, so the Canvas site check needs no DNS.
 const canvasSite = "https://93.184.216.34";
 
@@ -13,10 +15,14 @@ async function withFakes(net: (url: string, init?: RequestInit) => Response, go:
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "http://supabase.test", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SECRET_KEY: "sb_secret_test" });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (/\/auth\/v1\/user$/.test(url)) return Response.json({ id: student, aud: "authenticated", role: "authenticated", email: "s@orca.test", app_metadata: {}, user_metadata: {}, created_at: "2026-11-10T00:00:00Z" });
+    if (/\/auth\/v1\/user$/.test(url)) {
+      authChecks++;
+      return Response.json({ id: student, aud: "authenticated", role: "authenticated", email: "s@orca.test", app_metadata: {}, user_metadata: {}, created_at: "2026-11-10T00:00:00Z" });
+    }
     if (url.includes("/rest/v1/rpc/hit_rate_limit")) return Response.json({ allowed: true, count: 1, retry_after_seconds: 0 });
     return net(url, init);
   }) as typeof fetch;
+  authChecks = 0;
   const lines: string[] = [];
   const was = { info: console.info, warn: console.warn, error: console.error, log: console.log };
   console.info = console.warn = console.error = console.log = (line: string) => void lines.push(String(line));
@@ -269,4 +275,57 @@ test("POST /api/calendar-feed: a new link over an existing one is integration.to
     assert.ok(!all.includes(old) && !all.includes(minted));
   });
   for (const line of lines) assert.ok(!line.includes(old) && !line.includes(minted));
+});
+
+/* ── Every connection at once (Settings → Connections) ── */
+
+const connectionTables = ["connector_tokens", "canvas_connections", "google_connections", "notion_connections", "profiles"];
+
+test("GET /api/connections: one sign-in check, the five reads (each the student's own), one integration.status-all line", async () => {
+  const reads: string[] = [];
+  const lines = await withFakes((url) => {
+    const table = connectionTables.find((t) => url.includes(`/rest/v1/${t}?`));
+    if (!table) return unexpected(url);
+    reads.push(url);
+    if (table === "connector_tokens") return Response.json([{ id: "20000000-0000-4000-8000-000000000001", name: "Claude", created_at: "2026-12-01T00:00:00Z", last_used_at: null }]);
+    if (table === "canvas_connections") return Response.json({ base_url: canvasSite, canvas_user: "Student", last_used_at: null });
+    if (table === "profiles") return Response.json({ calendar_feed_token: "x" });
+    return Response.json(null);
+  }, async () => {
+    const { GET } = await import("../../src/app/api/connections/route.ts");
+    const res = await GET(send("GET", "/api/connections"));
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as Record<string, { connected?: boolean; links?: unknown[]; configured?: boolean }>;
+    assert.equal(body.connector.links?.length, 1);
+    assert.equal(body.canvas.connected, true);
+    assert.equal(body.google.configured, false);
+    assert.equal(body.notion.connected, false);
+    assert.equal(body.calendarFeed.connected, true);
+    assert.ok(!JSON.stringify(body).includes("calendar_feed_token"), "the feed's token never leaves the server");
+    assert.equal(authChecks, 1);
+    assert.equal(reads.length, 5);
+    for (const url of reads) assert.ok(url.includes(`owner_id=eq.${student}`), url);
+  });
+  // A read isn't a milestone, so it isn't stored: the stdout line is the record.
+  assert.equal(lines.length, 1);
+  const line = JSON.parse(lines[0]) as Record<string, unknown>;
+  assert.equal(line.event, "integration.status-all");
+  assert.equal(line.status, 200);
+  for (const step of ["connector", "canvas", "google", "notion", "calendar_feed"]) assert.equal(typeof line[`ms_${step}`], "number", step);
+});
+
+test("GET /api/connections: one read failing fails the request and logs it as an error", async () => {
+  await withFakes((url) => {
+    if (url.includes("/rest/v1/notion_connections?")) return Response.json({ message: "boom", code: "XX000" }, { status: 500 });
+    if (url.includes("/rest/v1/connector_tokens?")) return Response.json([]);
+    if (connectionTables.some((t) => url.includes(`/rest/v1/${t}?`))) return Response.json(null);
+    return unexpected(url);
+  }, async () => {
+    const { GET } = await import("../../src/app/api/connections/route.ts");
+    await assert.rejects(GET(send("GET", "/api/connections")), /Notion connection/);
+    const rows = takeBufferedLogs();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].event, "integration.status-all");
+    assert.equal(rows[0].level, "error");
+  });
 });
