@@ -16,7 +16,7 @@ test("connections are a compact list; keyboard expansion reveals details and exi
   await expect(toggles).toHaveCount(5);
   for (const toggle of await toggles.all()) await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(list.locator('[data-part="connection-details"]:visible')).toHaveCount(0);
-  await expect(list.locator('[data-part="connection-summary"]')).toHaveText(["1 link", "Connected", "Calendar connected", "Not connected", "Feed active"]);
+  await expect(list.locator('[data-part="connection-summary"]')).toHaveText(["1 active link", "Connected", "Calendar connected", "Not connected", "Feed active"]);
 
   const canvas = list.getByRole("button", { name: "Canvas Connected" });
   await canvas.focus();
@@ -37,7 +37,7 @@ test("connections are a compact list; keyboard expansion reveals details and exi
   await list.getByRole("button", { name: "Google Calendar connected" }).click();
   await expect(list.locator('[data-part="google-email"]')).toHaveText("student@example.edu");
   await expect(list.getByRole("link", { name: "Connect Drive" })).toBeVisible();
-  await list.getByRole("button", { name: "AI chat connector 1 link" }).click();
+  await list.getByRole("button", { name: "AI chat connector 1 active link" }).click();
   await expect(list.locator('[data-part="connector-link-name"]')).toHaveText("Claude");
 });
 

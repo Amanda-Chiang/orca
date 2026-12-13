@@ -35,10 +35,10 @@ export function ClaudeConnectorCard() {
         title="AI chat connector"
         info="Works with Claude and ChatGPT. Study in the chat you already use; it knows what each exam covers and what you're weak on, and every answer it grades goes on your record here. Make one link per app, so each can be disconnected on its own."
         data-part="claude-connector"
-        summary={links === null ? "Loading…" : count === 0 ? "Not connected" : `${count} ${count === 1 ? "link" : "links"}`}
+        summary={links === null ? "Loading…" : `${count} active ${count === 1 ? "link" : "links"}`}
         status={
           <div className="flex flex-col gap-[8px]">
-            <span data-part="connector-status">{links === null ? "…" : count === 0 ? "Not connected." : `${count} ${count === 1 ? "link" : "links"}`}</span>
+            <span data-part="connector-status">{links === null ? "…" : `${count} active ${count === 1 ? "link" : "links"}`}</span>
             {count > 0 && (
               <ul className="flex max-h-[128px] flex-col gap-[6px] overflow-y-auto overscroll-contain pr-[4px]" data-part="connector-links">
                 {links!.map((link) => (
