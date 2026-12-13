@@ -25,6 +25,11 @@ export function isInRotation(status: ObjectiveStatus): boolean {
   return !OUT_OF_ROTATION.has(status);
 }
 
+/** On the student's weak spots (the List view's flag is filled): in rotation, or a check waiting on one question. */
+export function isWeakSpot(status: ObjectiveStatus): boolean {
+  return isInRotation(status) || status === "check-due";
+}
+
 /**
  * "This is hard" applies to any objective except one already being learned (learning or mixed up):
  * flagging that again would only wipe its progress toward the bar. A mastered, fading or retired

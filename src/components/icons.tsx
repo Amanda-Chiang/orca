@@ -187,3 +187,13 @@ export function IconInfo({ size = 16, ...props }: IconProps) {
     </svg>
   );
 }
+
+/** A flag on a pole: a weak spot. `filled` when it's flagged. */
+export function IconFlag({ size = 20, filled = false, ...props }: IconProps & { filled?: boolean }) {
+  return (
+    <svg viewBox="0 0 20 20" {...base(size, props)} strokeWidth={1.9}>
+      <path d="M4.5 17.5V3" />
+      <path d="M4.5 3.5h9.2l-2.1 3.6 2.1 3.6H4.5" fill={filled ? "currentColor" : "none"} />
+    </svg>
+  );
+}

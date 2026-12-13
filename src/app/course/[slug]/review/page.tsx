@@ -6,7 +6,9 @@ import { motion } from "motion/react";
 import type { Objective, PipelineRun, Topic } from "@/lib/data";
 import { runFromRow } from "@/lib/supabase/app-rows";
 import { browserSupabase } from "@/lib/supabase/browser";
-import { useCourse, useCramming, useOrca } from "@/lib/store";
+import { useCourse, useCramming, useMasteryByCourse, useOrca } from "@/lib/store";
+import { isWeakSpot } from "@/lib/mastery/flags";
+import { FlagButton } from "@/components/course/FlagButton";
 import { courseUploads, pendingReview, uploadsInProgress } from "@/lib/course/review";
 import { isFinished, useRun } from "@/hooks/useRun";
 import { ReviewTabs, type ReviewTab } from "@/components/review/ReviewTabs";
@@ -28,6 +30,8 @@ import { fadeUp, stagger } from "@/lib/motion";
  * building ones with live progress. Review: confirm, rename or reject new topics, and settle possible
  * duplicates. Opened for one upload (`?run=`, after uploading), that upload is pinned on top; a batch's
  * other uploads (`&also=id,id`) are pinned right below it, in the order they were added.
+ * Flags (owner, 2026-12-13): new topics, their objectives and the AI chats' weak spots can be flagged
+ * as weak spots or un-flagged here, as in the List view.
  */
 export default function ReviewPage({ params, searchParams }: PageProps<"/course/[slug]/review">) {
   const { slug } = use(params);
@@ -46,7 +50,8 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
     });
     return () => { alive = false; };
   }, [alsoKey]);
-  const { hydrated, objectives, materials, runs, editStructure, refresh } = useOrca();
+  const { hydrated, objectives, materials, runs, editStructure, refresh, flagObjectives, unflagObjectives } = useOrca();
+  const mastery = useMasteryByCourse();
   const course = useCourse(slug);
   // Cram mode: every page of a cramming course is dark (owner, 2026-11-22).
   const cram = useCramming(course?.id);
@@ -101,6 +106,27 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
   const topicName = (id: string) => course.topics.find((t) => t.id === id)?.name ?? "a topic";
   const objectivesIn = (topicId: string) => Object.values(catalogue).filter((o) => o.topicId === topicId && o.review !== "archived");
   const edit = editStructure.bind(null, course.id);
+  // An objective is flagged when it's on the student's weak spots; a topic when any of its objectives is.
+  const states = mastery[course.id]?.objectives;
+  const flagged = (objectiveId: string) => {
+    const st = states?.get(objectiveId);
+    return st !== undefined && isWeakSpot(st.status);
+  };
+  const flagFor = (kind: "topic" | "objective", name: string, ids: string[], size: "md" | "sm" = "sm") => {
+    const weak = ids.filter(flagged);
+    return (
+      <FlagButton
+        kind={kind}
+        size={size}
+        name={name}
+        flagged={weak.length > 0}
+        // No state yet (just saved, the course's mastery not folded): nothing to flag against.
+        disabled={ids.length === 0 || ids.some((id) => !states?.has(id))}
+        onFlag={() => flagObjectives(course.id, ids)}
+        onUnflag={() => unflagObjectives(course.id, weak)}
+      />
+    );
+  };
 
   return (
     <Screen bg="ocean" className="overflow-y-auto" data-cram={cram ? "1" : undefined}>
@@ -201,7 +227,8 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
                             {topic?.addedBy === "connector" && topic.review === "proposed" ? " · new topic" : ""}
                           </span>
                         </span>
-                        <span className="flex shrink-0 gap-[14px]">
+                        <span className="flex shrink-0 items-center gap-[14px]">
+                          {flagFor("objective", o.name, [o.id])}
                           <TextAction onClick={() => edit((s) => keepChatSpot(s, o.id))}>Keep</TextAction>
                           <TextAction tone="danger" onClick={() => edit((s) => deleteChatSpot(s, o.id))}>
                             Delete
@@ -259,6 +286,7 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
                     onConfirm={() => edit((s) => confirmTopic(s, t.id))}
                     onReject={() => edit((s) => rejectTopic(s, t.id))}
                     onRejectObjective={(id) => edit((s) => rejectObjective(s, id))}
+                    flag={(kind, name, ids) => flagFor(kind, name, ids, kind === "topic" ? "md" : "sm")}
                   />
                 ))}
               </motion.section>
@@ -304,6 +332,7 @@ function NewTopic({
   onConfirm,
   onReject,
   onRejectObjective,
+  flag,
 }: {
   topic: Topic;
   objectives: Objective[];
@@ -311,10 +340,14 @@ function NewTopic({
   onConfirm: () => void;
   onReject: () => void;
   onRejectObjective: (id: string) => void;
+  flag: (kind: "topic" | "objective", name: string, ids: string[]) => React.ReactNode;
 }) {
   return (
     <Card radius={18} lip={4} className="flex flex-col gap-[12px] px-[20px] py-[16px]" data-part="new-topic">
-      <RenameField name={topic.name} onSave={onRename} label={`New name for ${topic.name}`} />
+      <div className="flex items-center justify-between gap-[12px]">
+        <RenameField name={topic.name} onSave={onRename} label={`New name for ${topic.name}`} />
+        {flag("topic", topic.name, objectives.map((o) => o.id))}
+      </div>
       {topic.summary && <p className="text-[14px] text-prussian/75">{topic.summary}</p>}
       {objectives.length > 0 ? (
         <ul className="flex flex-col gap-[8px]">
@@ -324,9 +357,12 @@ function NewTopic({
                 <span className="text-[15px] text-prussian">{o.name}</span>
                 <OriginPill origin={o.origin} addedBy={o.addedBy} />
               </span>
-              <TextAction tone="danger" onClick={() => onRejectObjective(o.id)}>
-                Reject
-              </TextAction>
+              <span className="flex shrink-0 items-center gap-[14px]">
+                <TextAction tone="danger" onClick={() => onRejectObjective(o.id)}>
+                  Reject
+                </TextAction>
+                {flag("objective", o.name, [o.id])}
+              </span>
             </li>
           ))}
         </ul>

@@ -6,12 +6,15 @@ import { AnimatePresence, motion } from "motion/react";
 import { DiveModal } from "@/components/quiz/DiveModal";
 import { durationSeconds } from "@/lib/mastery/session";
 import { weakSpotStatus, type WeakSpotStatus } from "@/lib/mastery/progress";
-import { isInRotation } from "@/lib/mastery/flags";
+import { isWeakSpot } from "@/lib/mastery/flags";
+import { rejectObjective } from "@/lib/course/ops";
+import { FlagButton } from "@/components/course/FlagButton";
+import { MASTERY_LABEL, TextAction } from "@/components/review/parts";
+import { Select } from "@/components/ui/Select";
 import { StatusSlider } from "@/components/course/StatusSlider";
 import { TopicHistory } from "@/components/course/TopicHistory";
 import type { QuizQuestion } from "@/lib/data";
 import { Button } from "@/components/ui/Button";
-import { cn } from "@/lib/cn";
 import { AtlasSwitch } from "@/components/atlas/AtlasSwitch";
 import { UploadsLink } from "@/components/course/UploadsLink";
 import { AppShell } from "@/components/layout/AppShell";
@@ -30,13 +33,24 @@ import { fadeUp, popIn, stagger } from "@/lib/motion";
  * All, Current and Previous tabs (owner, 2026-11-22): mastered topics move to Previous, with the day
  * they were mastered; All lists the current ones first, then the mastered.
  * History (owner, 2026-11-25): each row opens its topic's past attempts (TopicHistory).
+ * Views and flags (owner, 2026-12-13): a drop-down picks All topics (every topic, flagged or not),
+ * All weak spots, Current weak spots or Previous (mastered ones). Each row's flag flags the topic's
+ * objectives as weak spots, or (filled, after a pop-up) un-flags them all; its objectives open
+ * under the row, each with its own flag and Reject.
  */
+type View = "topics" | "weak" | "current" | "previous";
+const VIEWS: readonly View[] = ["topics", "weak", "current", "previous"];
+const VIEW_LABEL: Record<View, string> = { topics: "All topics", weak: "All weak spots", current: "Current weak spots", previous: "Previous weak spots" };
+
 export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
   const { slug } = use(params);
   const [diving, setDiving] = useState<{ id: string; name: string } | null>(null);
   const closeDive = useCallback(() => setDiving(null), []);
   const router = useRouter();
-  const { hydrated, configs, markMastered, flagObjectives, objectives, questionBank } = useOrca();
+  const { hydrated, configs, markMastered, flagObjectives, unflagObjectives, editStructure, objectives, questionBank } = useOrca();
+  // Topics whose objectives are open under their row.
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const toggleOpen = (id: string) => setOpen((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   // History (owner, 2026-11-25): a topic's past attempts, opened from its row.
   const [history, setHistory] = useState<{ id: string; name: string } | null>(null);
   const closeHistory = useCallback(() => setHistory(null), []);
@@ -44,7 +58,8 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
   // the slider until the server's snapshots say the same, since status is read from them, not from
   // the event the browser just sent.
   const [pending, setPending] = useState<{ topicId: string; name: string; to: WeakSpotStatus; ids: string[]; confirmed: boolean } | null>(null);
-  const [tab, setTab] = useState<"all" | "current" | "previous">("current");
+  // Null until the course is known: then Current weak spots, or All topics when there are none.
+  const [chosen, setView] = useState<View | null>(null);
   const course = useCourse(slug);
   const mastery = useMasteryByCourse();
   // Cram mode (owner, 2026-11-22): only the exam's topics, the rest behind "Show N other topics".
@@ -61,6 +76,16 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
     return () => clearTimeout(t);
   }, [pending, settled]);
 
+  // Picked once the course's state is here (set while rendering, so it doesn't flash), then kept: a
+  // flag in All topics mustn't jump the list to Current.
+  if (chosen === null && course && m) {
+    const anyCurrent = trailTopics(course).some((t) => {
+      const st = weakSpotStatus(m.topicObjectives.get(t.id) ?? [], m.objectives);
+      return st !== null && st !== "mastered";
+    });
+    setView(anyCurrent ? "current" : "topics");
+  }
+
   if (!course) {
     return (
       <AppShell bg="ocean">
@@ -73,30 +98,37 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
   }
   if (!m) throw new Error(`No mastery computed for course ${course.id}`);
 
-  const allRows = trailTopics(course).flatMap((topic) => {
+  const catalogue = objectives[course.id] ?? {};
+  const everyTopic = trailTopics(course).map((topic) => {
     const ids = m.topicObjectives.get(topic.id) ?? [];
     const status = weakSpotStatus(ids, m.objectives);
     const progress = m.topics.get(topic.id);
     if (!progress) throw new Error(`No progress computed for topic ${topic.id}`);
-    const weakSpots = ids.flatMap((id) => {
+    const states = ids.map((id) => {
       const s = m.objectives.get(id);
       if (!s) throw new Error(`No state computed for objective ${id}`);
-      return isInRotation(s.status) || s.status === "check-due" ? [s] : [];
+      return s;
     });
+    const weakSpots = states.filter((s) => isWeakSpot(s.status));
     // When the topic became mastered: the last of its weak spots to get there (from the evidence; null if the log doesn't show it).
     const days = weakSpots.map((s) => m.masteredAt.get(s.objectiveId) ?? null);
     const masteredOn = status === "mastered" && days.length && days.every((d) => d !== null) ? days.reduce((a, b) => (a! > b! ? a : b)) : null;
     // A confirmed change shows at once (the slider holds it), so the row changes tab with it.
     const shown = pending?.confirmed && pending.topicId === topic.id ? pending.to : status;
-    return status ? [{ topic, status, shown, progress, weakSpots, masteredOn, offExam: !!cram && !cram.topics.has(topic.id) }] : [];
+    return { topic, status, shown, progress, states, weakSpots, masteredOn, offExam: !!cram && !cram.topics.has(topic.id) };
   });
-  const others = allRows.filter((r) => r.offExam);
-  const rows = cram && !showOthers ? allRows.filter((r) => !r.offExam) : allRows;
-  const counted = allRows.length - others.length;
+  const allRows = everyTopic.filter((r) => r.status !== null);
+  const visible = <T extends { offExam: boolean }>(xs: T[]) => (cram && !showOthers ? xs.filter((r) => !r.offExam) : xs);
+  const rows = visible(allRows);
+  const topicRows = visible(everyTopic);
+  const counted = allRows.filter((r) => !r.offExam).length;
   const current = rows.filter((r) => r.shown !== "mastered");
   const previous = rows.filter((r) => r.shown === "mastered");
-  // All: what still needs work first, then what's mastered, each in course order.
-  const listed = tab === "current" ? current : tab === "previous" ? previous : [...current, ...previous];
+  const view: View = chosen ?? (current.length ? "current" : "topics");
+  const others = (view === "topics" ? everyTopic : allRows).filter((r) => r.offExam);
+  // All weak spots: what still needs work first, then what's mastered, each in course order.
+  const listed = view === "topics" ? topicRows : view === "current" ? current : view === "previous" ? previous : [...current, ...previous];
+  const counts: Record<View, number> = { topics: topicRows.length, weak: rows.length, current: current.length, previous: previous.length };
 
   // The same header as Path (title, line, progress bar, then the pills), so the pills sit at the same height on every tab.
   const trail = trailTopics(course).map((t) => {
@@ -137,60 +169,50 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
               </motion.div>
             </motion.header>
 
-            {rows.length > 0 && (
-              <div role="tablist" aria-label="Which topics" className="mt-[24px] flex justify-end gap-[6px]" data-part="list-tabs">
-                {(
-                  [
-                    ["all", "All", rows.length],
-                    ["current", "Current", current.length],
-                    ["previous", "Previous", previous.length],
-                  ] as const
-                ).map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === key}
-                    onClick={() => setTab(key)}
-                    data-part="list-tab"
-                    data-tab={key}
-                    className={cn(
-                      "pressable flex cursor-pointer items-center gap-[6px] rounded-pill px-[14px] py-[6px] text-[13px] font-bold lip-2",
-                      tab === key ? "bg-wisteria text-parchment lip-wisteria" : "bg-parchment text-prussian ring-2 ring-inset ring-alice-deep lip-alice",
-                    )}
-                  >
-                    {label}
-                    <span className={cn("text-[12px]", tab === key ? "text-parchment/80" : "text-prussian/50")}>{count}</span>
-                  </button>
-                ))}
+            {everyTopic.length > 0 && (
+              <div className="mt-[24px] flex justify-end" data-part="list-views">
+                <Select
+                  size="sm"
+                  label="Which topics"
+                  value={view}
+                  options={VIEWS}
+                  labels={Object.fromEntries(VIEWS.map((v) => [v, `${VIEW_LABEL[v]} · ${counts[v]}`]))}
+                  onChange={setView}
+                  data-part="list-view"
+                />
               </div>
             )}
 
-            {rows.length === 0 || listed.length === 0 ? (
+            {listed.length === 0 ? (
               <p className="mt-[40px] text-[16px] text-wisteria-deep" data-part="list-empty">
-                {rows.length === 0
+                {view === "topics"
+                  ? "No topics yet. Add material to map this course."
+                  : rows.length === 0
                   ? "Flag what's hard, or miss a question, and its topic shows up here."
-                  : tab === "current"
+                  : view === "current"
                     ? "Nothing to work on right now. Topics you've mastered are under Previous."
                     : "Topics you master show up here."}
               </p>
             ) : (
-              <motion.ul key={tab} variants={stagger()} initial="hidden" animate="show" className="mt-[12px] flex flex-col gap-[12px]" data-part="weak-list">
-                {listed.map(({ topic, status, shown, progress, weakSpots, masteredOn, offExam }) => (
+              <motion.ul key={view} variants={stagger()} initial="hidden" animate="show" className="mt-[12px] flex flex-col gap-[12px]" data-part="weak-list">
+                {listed.map(({ topic, status, shown, progress, states, weakSpots, masteredOn, offExam }) => (
                   <motion.li
                     key={topic.id}
                     variants={fadeUp}
                     data-part="weak-row"
-                    data-status={status}
+                    data-status={status ?? "none"}
                     data-topic={topic.id}
                     data-off-exam={offExam ? "1" : undefined}
                     // Faint through its children: the entrance animation drives the row's own opacity.
-                    className={`${offExam ? "[&>*]:opacity-40 " : ""}flex items-center gap-[16px] rounded-[20px] bg-parchment px-[22px] py-[14px] lip-4 lip-alice`}
+                    className={`${offExam ? "[&>*]:opacity-40 " : ""}flex flex-col rounded-[20px] bg-parchment px-[22px] py-[14px] lip-4 lip-alice`}
                   >
+                    <div className="flex items-center gap-[16px]">
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[19px] font-bold text-prussian">{topic.name}</p>
                       <p className="text-[14px] text-wisteria-deep">
-                        {shown === "mastered" ? (
+                        {status === null ? (
+                          <span>Not flagged</span>
+                        ) : shown === "mastered" ? (
                           <span data-part="mastered-on">{masteredOn ? `Mastered ${new Date(masteredOn).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : "Mastered"}</span>
                         ) : (
                           <>
@@ -198,9 +220,23 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                           </>
                         )}
                         {weakSpots.some((s) => s.markedByStudent) && <span data-part="marked-by-you"> · marked by you</span>}
+                        {states.length > 0 && (
+                          <>
+                            {" · "}
+                            <button
+                              type="button"
+                              onClick={() => toggleOpen(topic.id)}
+                              aria-expanded={open.has(topic.id)}
+                              data-part="weak-row-objectives"
+                              className="cursor-pointer font-bold text-wisteria-deep hover:underline"
+                            >
+                              {states.length} objective{states.length === 1 ? "" : "s"} {open.has(topic.id) ? "▴" : "▾"}
+                            </button>
+                          </>
+                        )}
                       </p>
                     </div>
-                    <StatusSlider
+                    {status !== null && <StatusSlider
                       status={status}
                       pending={pending?.topicId === topic.id ? pending.to : null}
                       label={`${topic.name} status`}
@@ -216,6 +252,14 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                           ids: weakSpots.filter((s) => to === "needs-review" || !(s.status === "mastered" || s.status === "retired")).map((s) => s.objectiveId),
                         })
                       }
+                    />}
+                    <FlagButton
+                      kind="topic"
+                      name={topic.name}
+                      flagged={weakSpots.length > 0}
+                      disabled={states.length === 0}
+                      onFlag={() => flagObjectives(course.id, states.map((s) => s.objectiveId))}
+                      onUnflag={() => unflagObjectives(course.id, weakSpots.map((s) => s.objectiveId))}
                     />
                     <button
                       type="button"
@@ -236,6 +280,32 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                         <path d="M2 1.5v13l11-6.5z" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
                       </svg>
                     </button>}
+                    </div>
+                    {open.has(topic.id) && (
+                      <motion.ul variants={stagger(0.03)} initial="hidden" animate="show" className="mt-[12px] flex flex-col gap-[8px]" data-part="row-objectives">
+                        {states.map((s) => {
+                          const o = catalogue[s.objectiveId];
+                          if (!o) throw new Error(`Objective ${s.objectiveId} isn't in the course's catalogue`);
+                          return (
+                            <motion.li key={o.id} variants={fadeUp} className="flex items-center gap-[12px] rounded-[14px] bg-alice px-[14px] py-[8px]" data-part="row-objective" data-objective={o.id}>
+                              <span className="min-w-0 flex-1 text-[15px] text-prussian">{o.name}</span>
+                              <span className="shrink-0 text-[13px] text-prussian/60">{MASTERY_LABEL[s.status]}</span>
+                              <TextAction tone="danger" onClick={() => editStructure(course.id, (st) => rejectObjective(st, o.id))}>
+                                Reject
+                              </TextAction>
+                              <FlagButton
+                                kind="objective"
+                                size="sm"
+                                name={o.name}
+                                flagged={isWeakSpot(s.status)}
+                                onFlag={() => flagObjectives(course.id, [o.id])}
+                                onUnflag={() => unflagObjectives(course.id, [o.id])}
+                              />
+                            </motion.li>
+                          );
+                        })}
+                      </motion.ul>
+                    )}
                   </motion.li>
                 ))}
               </motion.ul>

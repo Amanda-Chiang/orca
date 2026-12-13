@@ -56,7 +56,7 @@ import {
 import type { LlmConfig } from "./llm";
 import { type AvatarId, DEFAULT_AVATAR } from "./avatars";
 import type { QuizQuestion } from "./data";
-import type { AnswerEvent, ConfusionEvent, EvidenceEvent, MarkEvent } from "./mastery/types";
+import type { AnswerEvent, ConfusionEvent, EvidenceEvent, MarkEvent, UnflagEvent } from "./mastery/types";
 import type { CourseStructure } from "./course/ops";
 import { type CourseMastery, courseMastery } from "./mastery/course-mastery";
 import { type TodoCard, todoCards } from "./mastery/todo";
@@ -206,6 +206,8 @@ interface OrcaActions {
   flagObjectives: (courseId: string, objectiveIds: readonly string[]) => void;
   /** The List view's "mark as mastered": one mark per objective (rules v5: mastered at once, checked later). Not counted if it can't be saved. */
   markMastered: (courseId: string, objectiveIds: readonly string[]) => void;
+  /** Un-flag: take weak spots off the student's list (out of rotation; rules v6). */
+  unflagObjectives: (courseId: string, objectiveIds: readonly string[]) => void;
   /** Ask for questions for flagged objectives that have none (a flag top-up); nothing when they all have some. */
   requestQuestions: (courseId: string, objectiveIds: readonly string[]) => void;
   /** "Which slides were hard?": one struggle flag (source slide) per objective, on the first selected page that names it. */
@@ -951,6 +953,28 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
     [save, postEvidence],
   );
 
+  const unflagObjectives = useCallback<OrcaActions["unflagObjectives"]>(
+    (courseId, objectiveIds) => {
+      const at = new Date().toISOString();
+      const catalogue = stateRef.current.objectives[courseId] ?? {};
+      const unflags: UnflagEvent[] = objectiveIds.map((objectiveId) => {
+        const o = catalogue[objectiveId];
+        if (!o) throw new Error(`Objective ${objectiveId} is not in course ${courseId}`);
+        return { kind: "unflag", id: crypto.randomUUID(), at, courseId, topicId: o.topicId, objectiveId };
+      });
+      if (!unflags.length) return;
+      const ids = new Set(unflags.map((u) => u.id));
+      setState((s) => ({ ...s, evidence: [...s.evidence, ...unflags], pendingEvidence: [...s.pendingEvidence, ...ids] }));
+      save(
+        async () => {
+          for (const u of unflags) await postEvidence(u, { kind: "unflag", id: u.id, courseId, objectiveId: u.objectiveId });
+        },
+        { onFail: () => setState((s) => ({ ...s, evidence: s.evidence.filter((e) => !ids.has(e.id)), pendingEvidence: s.pendingEvidence.filter((id) => !ids.has(id)) })), op: "unflagObjectives" },
+      );
+    },
+    [save, postEvidence],
+  );
+
   const flagSlides = useCallback<OrcaActions["flagSlides"]>(
     (courseId, materialId, pages) => {
       // One flag per objective: overlapping pages name some objectives twice.
@@ -1157,6 +1181,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       recordReflection,
       flagObjectives,
       markMastered,
+      unflagObjectives,
       flagSlides,
       requestQuestions: requestFlagTopUp,
       setOnboarded,
@@ -1172,7 +1197,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       dismissSaveError,
       reload,
     }),
-    [state, hydrated, status, loadError, saving, saveError, flagTopUpRun, addCourse, renameCourse, setConfig, clearConfigOverride, addExam, updateExam, removeExam, rateQuestion, saveProgress, setDefaults, addMaterial, recordQuiz, recordEvidence, recordReflection, flagObjectives, markMastered, flagSlides, requestFlagTopUp, setOnboarded, markTipsSeen, skipTips, setName, setTimezone, setAvatar, setLlm, refresh, afterSaves, editStructure, dismissSaveError, reload],
+    [state, hydrated, status, loadError, saving, saveError, flagTopUpRun, addCourse, renameCourse, setConfig, clearConfigOverride, addExam, updateExam, removeExam, rateQuestion, saveProgress, setDefaults, addMaterial, recordQuiz, recordEvidence, recordReflection, flagObjectives, markMastered, unflagObjectives, flagSlides, requestFlagTopUp, setOnboarded, markTipsSeen, skipTips, setName, setTimezone, setAvatar, setLlm, refresh, afterSaves, editStructure, dismissSaveError, reload],
   );
 
   return <OrcaContext.Provider value={value}>{children}</OrcaContext.Provider>;

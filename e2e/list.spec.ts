@@ -39,7 +39,7 @@ test("the status slider: Discard leaves it; Mark mastered records a mark that su
   // Mastered topics live under Previous; the row moves there at once and holds Mastered while the server records it.
   await expect(page.locator("[data-part=weak-row]")).toHaveCount(0);
   await expect(page.locator("[data-part=list-empty]")).toContainText("Nothing to work on right now");
-  await page.locator('[data-part=list-tab][data-tab="previous"]').click();
+  await page.locator("[data-part=list-view]").selectOption("previous");
   const done = page.locator("[data-part=weak-row]").first();
   await expect(done.locator("[data-part=status-pill]")).toHaveText("Mastered");
   await expect(done).toHaveAttribute("data-status", "mastered");
@@ -47,19 +47,69 @@ test("the status slider: Discard leaves it; Mark mastered records a mark that su
   const today = new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" });
   await expect(done.locator("[data-part=mastered-on]")).toHaveText(`Mastered ${today}`);
   expect((await stored(page, student)).evidence.filter((e) => e.kind === "mark").map((e) => e.objectiveId)).toEqual([F.signExtend]);
-  await page.locator('[data-part=list-tab][data-tab="all"]').click();
+  await page.locator("[data-part=list-view]").selectOption("weak");
   await expect(page.locator("[data-part=weak-row]")).toHaveCount(1);
   await page.reload();
-  await expect(page.locator('[data-part=list-tab][data-tab="previous"]')).toContainText("1");
-  await page.locator('[data-part=list-tab][data-tab="previous"]').click();
+  await expect(page.locator('[data-part=list-view] option[value="previous"]')).toContainText("· 1");
+  await page.locator("[data-part=list-view]").selectOption("previous");
   await expect(page.locator("[data-part=weak-row]").first()).toHaveAttribute("data-status", "mastered");
 
   // Back to Needs review from Previous: it returns to Current.
   await page.locator('[data-part=weak-row] [data-part=status-stop][data-stop="needs-review"]').click();
   await expect(page.locator("[data-part=status-confirm]")).toContainText("Move Two's Complement back to Needs review?");
   await page.locator("[data-part=status-confirm-yes]").click();
-  await page.locator('[data-part=list-tab][data-tab="current"]').click();
+  await page.locator("[data-part=list-view]").selectOption("current");
   await expect(page.locator("[data-part=weak-row]").first()).toHaveAttribute("data-status", "needs-review");
+});
+
+test("All topics lists every topic; a topic's flag flags its objectives, and un-flagging asks first; objectives open under the row with Flag and Reject", async ({ page, student }) => {
+  await seedState(student, FIXTURE_STATE);
+  await page.goto(`/course/${SLUG}/list`);
+  // Nothing flagged: the list opens on All topics, every topic unflagged.
+  const view = page.locator("[data-part=list-view]");
+  await expect(view).toHaveValue("topics");
+  const row = page.locator(`[data-part=weak-row][data-topic="${F.twosComplement}"]`);
+  await expect(row).toHaveAttribute("data-status", "none");
+  const flag = row.locator('[data-part=flag][data-kind="topic"]');
+  await expect(flag).not.toHaveAttribute("data-flagged", "1");
+
+  await flag.click();
+  await expect(flag).toHaveAttribute("data-flagged", "1");
+  await expect(row).toHaveAttribute("data-status", "needs-review");
+  // The list stays on All topics.
+  await expect(view).toHaveValue("topics");
+  await expect.poll(async () => (await stored(page, student)).evidence.filter((e) => e.kind === "confusion" && e.topicId === F.twosComplement).length).toBeGreaterThan(0);
+
+  // Objectives open under the row, each flagged now.
+  await row.locator("[data-part=weak-row-objectives]").click();
+  const objective = row.locator(`[data-part=row-objective][data-objective="${F.signExtend}"]`);
+  await expect(objective.locator("[data-part=flag]")).toHaveAttribute("data-flagged", "1");
+
+  // Un-flagging one asks first; Keep flagged leaves it.
+  await objective.locator("[data-part=flag]").click();
+  await expect(page.locator("[data-part=unflag-confirm]")).toBeVisible();
+  await page.locator("[data-part=unflag-cancel]").click();
+  await expect(objective.locator("[data-part=flag]")).toHaveAttribute("data-flagged", "1");
+  await objective.locator("[data-part=flag]").click();
+  await page.locator("[data-part=unflag-yes]").click();
+  await expect(objective.locator("[data-part=flag]")).not.toHaveAttribute("data-flagged", "1");
+  await expect.poll(async () => (await stored(page, student)).evidence.filter((e) => e.kind === "unflag").map((e) => e.objectiveId)).toEqual([F.signExtend]);
+
+  // Un-flagging the topic takes every weak spot off, and it stays off after a reload.
+  await flag.click();
+  await page.locator("[data-part=unflag-yes]").click();
+  await expect(flag).not.toHaveAttribute("data-flagged", "1");
+  await expect(row).toHaveAttribute("data-status", "none");
+  // Every un-flag saved (stored waits for the app's saves), then the server's state after a reload.
+  expect((await stored(page, student)).evidence.filter((e) => e.kind === "unflag").length).toBeGreaterThan(1);
+  await page.reload();
+  await expect(page.locator(`[data-part=weak-row][data-topic="${F.twosComplement}"]`)).toHaveAttribute("data-status", "none");
+
+  // Reject takes an objective off the topic.
+  const reloaded = page.locator(`[data-part=weak-row][data-topic="${F.twosComplement}"]`);
+  await reloaded.locator("[data-part=weak-row-objectives]").click();
+  await reloaded.locator(`[data-part=row-objective][data-objective="${F.signExtend}"]`).getByRole("button", { name: "Reject" }).click();
+  await expect(reloaded.locator(`[data-part=row-objective][data-objective="${F.signExtend}"]`)).toHaveCount(0);
 });
 
 test("History: a row opens its topic's attempts, with the answer typed in a quiz, the grader's note, the change in mastery and the flags", async ({ page, student }) => {
@@ -163,7 +213,7 @@ test("History: older answers, Claude's questions and problems, marks and signals
   await seedState(student, { ...FIXTURE_STATE, questionBank: { [F.course]: { ...bank, [F.twosComplement]: [...bank[F.twosComplement], claudes] } }, evidence });
 
   await page.goto(`/course/${SLUG}/list`);
-  await page.locator('[data-part=list-tab][data-tab="all"]').click();
+  await page.locator("[data-part=list-view]").selectOption("weak");
   await page.locator("[data-part=weak-row-history]").first().click();
   const section = page.locator(`[data-part=history-objective][data-objective="${F.signExtend}"]`);
   // Newest first: the mark, the signal, Claude's problem, Claude's question, "Don't know", the old answer, the flag.
