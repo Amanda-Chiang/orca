@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chatGate, isWrite, resolveChat, type ChatRow, type ChatStore } from "../../src/lib/connector/chat.ts";
+import { chatGate, isWrite, OFF_OK, resolveChat, WRITE_TOOLS, type ChatRow, type ChatStore } from "../../src/lib/connector/chat.ts";
+import { TOOLS } from "../../src/lib/connector/mcp.ts";
+import { CONNECTOR_TOOLS } from "../../src/lib/logs/events.ts";
 
 const MINE = "e0000000-0000-4000-8000-000000000001";
 const OTHER = "e0000000-0000-4000-8000-000000000002";
@@ -40,13 +42,18 @@ test("course_state with no chatId starts a chat; a write with none is refused; '
   assert.deepEqual(await resolveChat("log_evidence", { chatId: "none" }, undefined, store, null), { chat: null, how: "none" });
 });
 
-test("another student's or a made-up chatId is refused on a write and ignored on a read", async () => {
+test("another student's or a made-up chatId is refused on a write and goes untagged on a read, logged as unknown", async () => {
   const { store } = fakeChats();
   const refused = await resolveChat("set_exam", { chatId: OTHER }, undefined, store, null);
   assert.ok("refuse" in refused && refused.refuse === "chat-id-unknown");
   const junk = await resolveChat("set_exam", { chatId: "abc" }, undefined, store, null);
   assert.ok("refuse" in junk && junk.refuse === "chat-id-unknown");
-  assert.deepEqual(await resolveChat("calendar", { chatId: OTHER }, undefined, store, null), { chat: null, how: "absent" });
+  assert.deepEqual(await resolveChat("calendar", { chatId: OTHER }, undefined, store, null), { chat: null, how: "unknown" });
+  for (const bad of [123, null, "", {}, [MINE], ` ${MINE}`]) {
+    const r = await resolveChat("set_exam", { chatId: bad }, undefined, store, null);
+    assert.ok("refuse" in r && r.refuse === "chat-id-unknown", JSON.stringify(bad));
+  }
+  assert.deepEqual(await resolveChat("calendar", {}, undefined, store, null), { chat: null, how: "absent" });
 });
 
 test("ChatGPT's conversation id maps to a chat; an explicit valid chatId wins; an over-long one is ignored", async () => {
@@ -87,4 +94,14 @@ test("which calls count as writes", () => {
   assert.equal(isWrite("study_timer", { action: "status" }), false);
   assert.equal(isWrite("study_timer", { action: "start" }), true);
   assert.equal(isWrite("chat_recap", {}), false);
+});
+
+// Tools that need no chatId: reads, and send_feedback (TO-DISCUSS 2026-12-13 #8). A new tool must be put here or in WRITE_TOOLS.
+const NO_CHAT_NEEDED = ["calendar", "chat_recap", "course_state", "material_for", "next_questions", "questions_for", "send_feedback", "vault_material"];
+
+test("every tool is either a write or needs no chat, OFF_OK names real tools, and the log's tool names are the tools", () => {
+  const names = TOOLS.map((t) => t.name).sort();
+  assert.deepEqual([...WRITE_TOOLS, ...NO_CHAT_NEEDED].sort(), names);
+  for (const t of OFF_OK) assert.ok((names as string[]).includes(t), t);
+  assert.deepEqual([...CONNECTOR_TOOLS].sort(), names);
 });

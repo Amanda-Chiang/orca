@@ -1774,7 +1774,8 @@ export type RpcObservation =
   | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown; code?: string }
   | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown }
   | { kind: "chat"; tool: unknown; how: ChatHow | RefusalCode; chatId: string | null }
-  | { kind: "chat-course"; chatId: string; courseId: string | null };
+  | { kind: "chat-course"; chatId: string; courseId: string | null }
+  | { kind: "recap"; chatId: string; courseId: string | null; courses: number; moves: number; changes: number; more: number };
 type Observe = (o: RpcObservation) => void;
 const ignore: Observe = () => {};
 
@@ -1871,7 +1872,7 @@ export async function handleRpc(
             const resolved = await resolveChat(name, args, params._meta, options.chats, options.client);
             if ("refuse" in resolved) return refuseCall(req.id, params.name, resolved, observe);
             const gate = resolved.chat ? chatGate(name, args, resolved.chat) : null;
-            if (gate) return refuseCall(req.id, params.name, gate, observe);
+            if (gate) return refuseCall(req.id, params.name, gate, observe, resolved.chat!.id);
             observe({ kind: "chat", tool: params.name, how: resolved.how, chatId: resolved.chat?.id ?? null });
             chat = resolved.chat;
             if (name === "set_chat_course") {
@@ -1900,8 +1901,8 @@ export async function handleRpc(
 }
 
 /** A call the chat check refused: logged with its code, answered as the tool's error. */
-function refuseCall(id: RpcRequest["id"], tool: unknown, refusal: { refuse: RefusalCode; message: string }, observe: Observe): RpcReply {
-  observe({ kind: "chat", tool, how: refusal.refuse, chatId: null });
+function refuseCall(id: RpcRequest["id"], tool: unknown, refusal: { refuse: RefusalCode; message: string }, observe: Observe, chatId: string | null = null): RpcReply {
+  observe({ kind: "chat", tool, how: refusal.refuse, chatId });
   observe({ kind: "tool-fail", tool, outcome: "refused", code: refusal.refuse });
   return result(id, toolText({ error: refusal.message }, true));
 }
@@ -1909,8 +1910,9 @@ function refuseCall(id: RpcRequest["id"], tool: unknown, refusal: { refuse: Refu
 /** set_chat_course: the chat's course as the student confirmed it, or "none" to turn Orca off here. */
 async function setChatCourse(args: Record<string, unknown>, chat: ChatRow | null, chats: ChatStore): Promise<{ chatId: string; courseId: string | null; off: boolean } | { error: string; code: string }> {
   if (!chat) return { code: "chat-none", error: "set_chat_course needs this chat's chatId from course_state." };
-  if (args.courseId !== "none" && !isUuid(args.courseId)) return { code: "chat-course-invalid", error: "courseId must be a course id from course_state, or \"none\"." };
-  const set = await chats.setCourse(chat.id, args.courseId === "none" ? null : args.courseId.toLowerCase());
+  const asked = typeof args.courseId === "string" ? args.courseId.toLowerCase() : args.courseId;
+  if (asked !== "none" && !isUuid(asked)) return { code: "chat-course-invalid", error: "courseId must be a course id from course_state, or \"none\"." };
+  const set = await chats.setCourse(chat.id, asked === "none" ? null : asked);
   if ("error" in set) return { code: set.code, error: set.error };
   return { chatId: set.id, courseId: set.courseId, off: set.off };
 }
@@ -2034,8 +2036,11 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
       case "chat_recap": {
         if (args.courseId !== undefined && !isUuid(args.courseId)) return refused("bad-course-id", "courseId must be a course id from course_state (omit it for this chat's course).");
         if (!chat) return refused("recap-no-chat", "Orca can only recap a chat it gave a chatId to; this call had none. Call course_state for this chat's chatId.");
-        const recap = await tools.chatRecap(chat.id, typeof args.courseId === "string" ? args.courseId.toLowerCase() : undefined);
+        const courseId = typeof args.courseId === "string" ? args.courseId.toLowerCase() : undefined;
+        const recap = await tools.chatRecap(chat.id, courseId);
         if ("error" in recap) return refused(recap.code ?? "refused", recap.error);
+        const sum = (f: (c: ChatRecap["courses"][number]) => number) => recap.courses.reduce((n, c) => n + f(c), 0);
+        observe({ kind: "recap", chatId: chat.id, courseId: courseId ?? chat.courseId, courses: recap.courses.length, moves: sum((c) => c.mastery.length), changes: sum((c) => c.changes.length) + recap.account.changes.length, more: recap.more });
         return toolText(recap);
       }
       case "questions_for": {

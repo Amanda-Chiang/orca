@@ -110,8 +110,10 @@ export interface EventData {
   "connector.chat": { how: "started" | "external" | "course" | "off"; client: ConnectorClient };
   // A call sent chatId "none": counted per tool, so a client that never keeps the chat id shows.
   "connector.chat-none": { tool: string };
-  // chat_recap answered: how many courses, mastery moves and change labels it held, entries cut (`more`), and its time.
-  "connector.recap": { courses: number; moves: number; changes: number; more: number; ms: number };
+  // chat_recap answered: how many courses, mastery moves and change labels it held, and entries cut (`more`).
+  "connector.recap": { courses: number; moves: number; changes: number; more: number };
+  // A chat's last_call_at couldn't be moved on; the call went ahead (reason "touch").
+  "connector.chat-touch": Record<string, never>;
   "connector.review-unreadable": Record<string, never>;
   "connector.edit-structure": { kind: "topics" | "objectives"; actions: string; index?: number };
   "connector.feedback": { rating: "up" | "down" | null; chars: number };
@@ -136,7 +138,7 @@ export const MILESTONES: ReadonlySet<EventName> = new Set<EventName>([
   "topup.finish", "dive.start", "dive.finish", "relink.finish", "cron.runs",
   "session.finish", "cram.enter", "cram.stop", "exam.set",
   "integration.connect", "integration.disconnect", "integration.token-replaced", "integration.import", "integration.session",
-  "connector.weak-spots", "connector.edit-structure", "connector.feedback", "connector.chat",
+  "connector.weak-spots", "connector.edit-structure", "connector.feedback", "connector.chat", "connector.recap",
 ]);
 
 /** The connector's real tool names; anything else a caller names is logged as "unknown". */

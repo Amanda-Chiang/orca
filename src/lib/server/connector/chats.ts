@@ -1,5 +1,6 @@
 import type { ChatClient, ChatRow, ChatStore } from "@/lib/connector/chat";
 import type { Database } from "@/lib/supabase/database.types";
+import { logEvent } from "@/lib/server/log";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 const TOUCH_MS = 60_000;
@@ -10,10 +11,11 @@ const toChat = (r: Row): ChatRow => ({ id: r.id, courseId: r.course_id, off: r.o
 /** The student's connector chats. A plain service-role client: these writes are never a chat's own rows. */
 export function chatStore(db: OrcaSupabase, ownerId: string, tokenId: string): ChatStore {
   const chats = () => db.from("connector_chats");
+  /** Moves last_call_at on. Housekeeping: a failure is logged and the call goes ahead. */
   async function touch(r: Row): Promise<ChatRow> {
     if (Date.now() - Date.parse(r.last_call_at) > TOUCH_MS) {
       const { error } = await chats().update({ last_call_at: new Date().toISOString() }).eq("owner_id", ownerId).eq("id", r.id);
-      if (error) throw new Error(`Couldn't mark the chat's last call: ${error.message}`);
+      if (error) logEvent("error", "connector.chat-touch", { source: "connector", provider: "connector", userId: ownerId, ids: { chatId: r.id, linkId: tokenId }, reason: "touch", error, data: {} });
     }
     return toChat(r);
   }

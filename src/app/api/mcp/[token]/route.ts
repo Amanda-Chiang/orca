@@ -86,6 +86,8 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
       return connectorTools(adminClient({ chatId, ...(known === "unknown" ? {} : { tool: known }), requestId }), studentId, undefined, linkId);
     };
     const base = { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", requestId } as const;
+    // The call's chat, once resolved: every later line of this call names it.
+    let callChat: { chatId: string } | Record<string, never> = {};
     const reply = await log.step("rpc", () => handleRpc(raw, toolsAt, session, (o) => {
       if (o.kind === "courses-fail") {
         logEvent("error", "connector.tools-list", { ...base, ids: { linkId }, reason: "courses", error: o.error, data: { step: o.step } });
@@ -93,7 +95,8 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
         logEvent("info", "integration.session", { ...base, ids: { linkId }, data: { client: connectorClient(o.client) } });
       } else if (o.kind === "chat") {
         // How the call found its chat (or the refusal code); "given" is just the chat named, not a change.
-        log.set({ chatHow: o.how, ...(o.chatId ? { chatId: o.chatId } : {}) });
+        if (o.chatId) callChat = { chatId: o.chatId };
+        log.set({ chatHow: o.how, ...callChat });
         if (o.how === "none") {
           logEvent("warn", "connector.chat-none", { ...base, ids: { linkId }, reason: "chat-none", data: { tool: knownTool(o.tool) } });
         } else if ((o.how === "started" || o.how === "external") && o.chatId) {
@@ -101,9 +104,11 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
         }
       } else if (o.kind === "chat-course") {
         logEvent("info", "connector.chat", { ...base, courseId: o.courseId, ids: { chatId: o.chatId, linkId }, data: { how: o.courseId ? "course" : "off", client: agent } });
+      } else if (o.kind === "recap") {
+        logEvent("info", "connector.recap", { ...base, courseId: o.courseId, ids: { chatId: o.chatId, linkId }, data: { courses: o.courses, moves: o.moves, changes: o.changes, more: o.more } });
       } else if (o.kind === "tool-fail") {
         // A refusal's own code (add_material's `pages-order`, a chat's `chat-off`) when the tool gives one, else "refused".
-        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { ...base, ids: { linkId }, reason: o.code ?? o.outcome, error: o.error, data: { tool: knownTool(o.tool), outcome: o.outcome } });
+        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { ...base, ids: { linkId, ...callChat }, reason: o.code ?? o.outcome, error: o.error, data: { tool: knownTool(o.tool), outcome: o.outcome } });
       }
     }, { chats, client: agent === "other" ? null : agent }));
     if (reply.status >= 400) log.set({ reason: "bad-rpc" });

@@ -5,7 +5,10 @@
 -- copies it into chat_id on every row the server inserts during that call, for the chat's recap. App
 -- writes carry no header (and a student's session is ignored), so their chat_id is null.
 
--- Takes ACCESS EXCLUSIVE locks on ten tables: fail fast instead of queueing every read behind a slow query.
+-- Rollout: everything here changes only the catalog (a nullable column with no default, foreign keys NOT VALID,
+-- triggers), so the ten tables' locks are held for milliseconds and nothing is scanned under them. The foreign
+-- keys are validated by 20261214090200, under a lock that doesn't block reads or writes. Still, fail fast rather
+-- than queue every read behind a slow query while waiting for a lock.
 set lock_timeout = '5s';
 
 alter table public.connector_tokens add constraint connector_tokens_id_owner unique (id, owner_id);
@@ -27,7 +30,6 @@ create table public.connector_chats (
   foreign key (connector_token_id, owner_id) references public.connector_tokens (id, owner_id),
   foreign key (course_id, owner_id) references public.courses (id, owner_id) on delete set null (course_id)
 );
-create index on public.connector_chats (owner_id, last_call_at desc);
 -- Server only, as app_logs: no policies and no grants to students.
 alter table public.connector_chats enable row level security;
 revoke all on public.connector_chats from anon, authenticated;
@@ -64,8 +66,9 @@ begin
     execute format('alter table public.%I add column chat_id uuid', t);
     -- MATCH SIMPLE (the default): a null chat_id is never checked; a set one must be this owner's chat.
     -- No ON DELETE action: chats go only with the account, and its rows cascade in the same statement.
-    execute format('alter table public.%I add constraint %I foreign key (chat_id, owner_id) references public.connector_chats (id, owner_id)', t, t || '_chat_fkey');
-    execute format('create index %I on public.%I (owner_id, chat_id) where chat_id is not null', t || '_chat_idx', t);
+    -- NOT VALID: enforced on every new row at once; the existing rows (all null) are checked by 20261214090200.
+    -- No chat_id index: the recap's reads name the student (and course), which these tables already index.
+    execute format('alter table public.%I add constraint %I foreign key (chat_id, owner_id) references public.connector_chats (id, owner_id) not valid', t, t || '_chat_fkey');
     execute format('create trigger stamp_chat before insert or update on public.%I for each row execute function private.stamp_chat()', t);
   end loop;
 end $$;

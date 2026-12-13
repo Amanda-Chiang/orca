@@ -1134,13 +1134,15 @@ test("a write without a chatId is refused before the tool; \"none\" goes through
   assert.deepEqual(seen, [{ kind: "chat", tool: "log_evidence", how: "none", chatId: null }]);
 });
 
-test("a chat set to another course refuses a save on this one", async () => {
+test("a chat set to another course refuses a save on this one, naming the chat for the log", async () => {
   const { tools, logged, COURSE, OBJ } = fakeTools();
   const { chats } = fakeChats({ id: CHAT, courseId: "c0000000-0000-4000-8000-000000000002", off: false });
-  const reply = await handleRpc(call("log_evidence", { ...WORK(COURSE, OBJ), chatId: CHAT }), tools, "s", undefined, { chats, client: null });
+  const seen: RpcObservation[] = [];
+  const reply = await handleRpc(call("log_evidence", { ...WORK(COURSE, OBJ), chatId: CHAT }), tools, "s", (o) => seen.push(o), { chats, client: null });
   assert.equal(isError(reply), true);
   assert.match(String(text(reply).error), /another course/);
   assert.equal(logged.length, 0);
+  assert.deepEqual(seen.find((o) => o.kind === "chat"), { kind: "chat", tool: "log_evidence", how: "chat-course-other", chatId: CHAT });
 });
 
 test("the tools factory gets the chat's id and the tool's name", async () => {
@@ -1234,6 +1236,7 @@ test("set_chat_course's refusals carry stable codes the route logs as the reason
   assert.deepEqual(await codes({ chatId: "none", courseId: "none" }), ["chat-none"]);
   assert.deepEqual(await codes({ chatId: CHAT, courseId: "c0000000-0000-4000-8000-000000000009" }), ["no-course"]);
   assert.deepEqual(await codes({ chatId: CHAT, courseId: "none" }), ["no-chat"]);
+  assert.deepEqual(await codes({ chatId: CHAT, courseId: "NONE" }), ["no-chat"], "\"NONE\" is \"none\", as chatId's is");
 });
 
 test("a chat that's off refuses a write with chat-off; course_state without a course, send_feedback and set_chat_course still answer", async () => {
@@ -1310,6 +1313,7 @@ test("chat_recap recaps the chat it's called in, this chat's course unless cours
   const reply = await handleRpc(call("chat_recap", { chatId: CHAT }), tools, "s", (o) => seen.push(o), options);
   assert.equal(isError(reply), false);
   assert.equal((text(reply).chat as { id: string }).id, CHAT);
+  assert.deepEqual(seen.filter((o) => o.kind === "recap"), [{ kind: "recap", chatId: CHAT, courseId: COURSE, courses: 0, moves: 0, changes: 0, more: 0 }], "counts only, for the route's connector.recap line; the chat's course when none is asked");
   const other = "c0000000-0000-4000-8000-000000000002";
   await handleRpc(call("chat_recap", { chatId: CHAT, courseId: COURSE.toUpperCase() }), tools, "s", undefined, options);
   const elsewhere = await handleRpc(call("chat_recap", { chatId: CHAT, courseId: other }), tools, "s", (o) => seen.push(o), options);

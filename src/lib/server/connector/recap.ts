@@ -9,7 +9,6 @@ import { flagStrength, isFlaggedWeakSpot } from "@/lib/mastery/flags";
 import { stateAt } from "@/lib/mastery/objective-state";
 import { type CourseView, rebuild } from "@/lib/mastery/snapshots";
 import type { EvidenceEvent, FlagStrength } from "@/lib/mastery/types";
-import { logEvent } from "@/lib/server/log";
 import { readCourseStructure, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
 import { timerLine } from "@/lib/study-timer";
 import { eventFromRow } from "@/lib/supabase/rows";
@@ -55,17 +54,18 @@ const cut = <T>(list: T[], more: { n: number }): T[] => {
 };
 
 export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: string, courseId?: string, now: Date = new Date()): Promise<ChatRecap | { error: string; code: string }> {
-  const started = performance.now();
   const chat = must(
     "record",
     await db.from("connector_chats").select("id, first_call_at, last_call_at, client, connector_token_id, course_id, off_at").eq("owner_id", ownerId).eq("id", chatId).maybeSingle(),
   );
   if (!chat) return { error: "No such chat.", code: "no-chat" };
-  if (courseId) {
-    const mine = must("course", await db.from("courses").select("id").eq("owner_id", ownerId).eq("id", courseId).maybeSingle());
-    if (!mine) return { error: "No such course.", code: "no-course" };
+  // The asked course, else the chat's own; a deleted one is no course (asked: refused; the chat's: every course).
+  let scope = courseId ?? chat.course_id ?? null;
+  if (scope) {
+    const live = must("course", await db.from("courses").select("id").eq("owner_id", ownerId).eq("id", scope).is("deleted_at", null).maybeSingle());
+    if (!live && courseId) return { error: "No such course.", code: "no-course" };
+    if (!live) scope = null;
   }
-  const scope = courseId ?? chat.course_id ?? null;
   const more = { n: 0 };
 
   const link = async () => {
@@ -131,12 +131,12 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
       "courses",
       READ_CAP,
       (a, b) => {
-        let q = db.from("courses").select("id, name").eq("owner_id", ownerId).eq("chat_id", chatId);
+        let q = db.from("courses").select("id, name").eq("owner_id", ownerId).eq("chat_id", chatId).is("deleted_at", null);
         if (scope) q = q.eq("id", scope);
         return q.order("created_at").order("id").range(a, b);
       },
       () => {
-        let q = db.from("courses").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId);
+        let q = db.from("courses").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId).is("deleted_at", null);
         if (scope) q = q.eq("id", scope);
         return q;
       },
@@ -228,17 +228,17 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
   const names = await nameRows(db, ownerId, touched, objectiveRows, changeRows, per);
 
   const courses: ChatRecap["courses"] = [];
-  let moves = 0;
-  let changeCount = 0;
   for (const course of touched) {
     const { view, log } = per.get(course)!;
+    // course_structure answers null for a deleted course: the recap leaves it out.
+    if (!view) continue;
     const events = chatEvents.filter((e) => e.courseId === course);
-    const nowState = (id: string) => stateAt(id, rebuild(id, log, view!), now);
+    const nowState = (id: string) => stateAt(id, rebuild(id, log, view), now);
     const countsFor = (e: EvidenceEvent) => {
-      const id = view?.attribution.countsFor(e) ?? null;
-      return id !== null && view!.attribution.objectives.has(id) ? id : null;
+      const id = view.attribution.countsFor(e) ?? null;
+      return id !== null && view.attribution.objectives.has(id) ? id : null;
     };
-    const objectiveName = (id: string) => view?.attribution.objectives.get(id)?.name ?? names.get(id) ?? "(removed)";
+    const objectiveName = (id: string) => view.attribution.objectives.get(id)?.name ?? names.get(id) ?? "(removed)";
 
     const added = objectiveRows
       .filter((o) => o.course_id === course && o.added_by === "connector")
@@ -260,7 +260,7 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
       if (id && !touchedObjectives.includes(id)) touchedObjectives.push(id);
     }
     const mastery: MasteryMove[] = cut(touchedObjectives, more).map((id) =>
-      masteryMove(id, objectiveName(id), log, chat.first_call_at, events.filter((e) => countsFor(e) === id), now, view!),
+      masteryMove(id, objectiveName(id), log, chat.first_call_at, events.filter((e) => countsFor(e) === id), now, view),
     );
 
     const labels = changeRows.filter((c) => c.courseId === course).map((c) => changeLabel(c, names));
@@ -281,12 +281,9 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
       },
       changes: cut(labels, more),
     };
-    moves += entry.mastery.length;
-    changeCount += entry.changes.length;
     courses.push(entry);
   }
   const account = { changes: cut(changeRows.filter((c) => c.courseId === null).map((c) => changeLabel(c, names)), more) };
-  changeCount += account.changes.length;
 
   const timerMinutes = timerRows.reduce((sum, t) => sum + timerLine({ id: t.id, courseId: t.course_id, examId: t.exam_id, startedAt: t.started_at, endedAt: t.ended_at }, now).minutes, 0);
   const recap: ChatRecap = {
@@ -305,15 +302,6 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
     timerMinutes,
     more: more.n,
   };
-  logEvent("info", "connector.recap", {
-    source: "connector",
-    provider: "connector",
-    userId: ownerId,
-    courseId: scope,
-    route: "/api/mcp/[token]",
-    ids: { chatId },
-    data: { courses: courses.length, moves, changes: changeCount, more: more.n, ms: Math.round(performance.now() - started) },
-  });
   return recap;
 }
 

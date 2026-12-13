@@ -3,7 +3,7 @@
 -- fields keep their old and new values; for the rest (notes, scopes, settings) the column name is enough,
 -- and the student's text isn't copied. A connector-only subset of the planned audit log (plan 2026-10-27).
 
--- Takes ACCESS EXCLUSIVE locks on the tables it adds triggers to: fail fast instead of queueing every read behind a slow query.
+-- Adds triggers to five tables (catalog only, no scan): fail fast instead of queueing every read behind a slow lock wait.
 set lock_timeout = '5s';
 
 create table public.connector_changes (

@@ -64,6 +64,7 @@ Main gained `send_feedback` (#137), weak-spot flags with unflag evidence and rul
 7. **[Task 7]** `chatgptStyleClient` no longer has a ping loop, so the `openai/session` steps can go anywhere. `e2e/connector.spec.ts`'s exact tool list gains `set_chat_course` right after `send_feedback`, and `chat_recap` where `TOOL_DEFS` puts it.
 8. **[Task 8 step 5]** The dev project also needs `20261213100000_unflag`, `20261213110000_atomic_slide_flags`, `20261213120000` and `20261213130000`.
 9. **[Task 8 step 2, Assumption 2]** Also cover `add_weak_spots` and `flag_check` top-ups: questions written later by jobs aren't tagged with the chat.
+10. **[PR #147 review, 2026-12-13]** The migration only changes the catalog: no `chat_id` indexes (the recap's reads name the student and course, which every one of the ten tables already indexes) and no `(owner_id, last_call_at)` index (no query used it); the ten foreign keys are added `not valid` and checked by `20261214090200_validate_chat_fkeys`, which doesn't block reads or writes. `connector.recap` is written by the route from a `recap` observation (with the request and link ids, no `ms`) and is a milestone. A chat-gate refusal and `connector.tool-fail` name the chat; a stale or junk `chatId` on a read logs `chatHow: "unknown"`; a failed `last_call_at` update is logged (`connector.chat-touch`) and the call goes on; the recap leaves deleted courses out.
 
 ## Assumptions to confirm with the owner (written to `docs/TO-DISCUSS.md` in Task 8)
 

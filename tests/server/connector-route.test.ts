@@ -214,6 +214,7 @@ test("the MCP route resolves the call's chat, logs connector.chat and chat-none 
   const token = "T".repeat(43);
   const requests: Array<{ method: string; url: string; headers: Headers }> = [];
   const chatRow = (over: Record<string, unknown> = {}) => ({ id: chatId, course_id: course, off_at: null, last_call_at: new Date().toISOString(), ...over });
+  let touchFails = false;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const method = init?.method ?? "GET";
@@ -224,7 +225,8 @@ test("the MCP route resolves the call's chat, logs connector.chat and chat-none 
     if (path === "/rest/v1/connector_tokens") return method === "GET" ? one({ id: linkId, owner_id: student }) : Response.json([]);
     if (path === "/rest/v1/profiles") return one({ timezone: "UTC" });
     if (path === "/rest/v1/connector_chats" && method === "POST") return one(chatRow({ course_id: null }));
-    if (path === "/rest/v1/connector_chats" && method === "GET") return one(chatRow());
+    if (path === "/rest/v1/connector_chats" && method === "GET") return one(chatRow(touchFails ? { last_call_at: "2026-01-01T00:00:00Z" } : {}));
+    if (path === "/rest/v1/connector_chats" && method === "PATCH" && touchFails) return Response.json({ message: "db down", code: "XX000" }, { status: 500 });
     if (path === "/rest/v1/connector_chats" && method === "PATCH") return one(chatRow({ course_id: null, off_at: new Date().toISOString() }));
     return Response.json({ message: "stub: not answered", code: "XX000" }, { status: 500 });
   }) as typeof fetch;
@@ -309,6 +311,24 @@ test("the MCP route resolves the call's chat, logs connector.chat and chat-none 
     // 7. set_chat_course with a course id that isn't one: a countable reason.
     entries = await send("set_chat_course", { chatId, courseId: "ALD" });
     assert.equal(entries.find((e) => e.event === "connector.tool-fail")?.reason, "chat-course-invalid");
+
+    // 8. A save on another course than the chat's: the refusal's lines name the chat.
+    const otherCourse = "c0000000-0000-4000-8000-000000000099";
+    entries = await send("log_evidence", { ...work, courseId: otherCourse, chatId });
+    const refusal = entries.find((e) => e.event === "connector.tool-fail");
+    assert.equal(refusal?.reason, "chat-course-other");
+    assert.equal(refusal?.chatId, chatId);
+    assert.equal(entries.find((e) => e.event === "connector.call")?.chatId, chatId);
+
+    // 9. last_call_at can't be moved on: logged, and the call still goes on to its own answer (here the same refusal).
+    touchFails = true;
+    entries = await send("log_evidence", { ...work, courseId: otherCourse, chatId });
+    const touch = entries.find((e) => e.event === "connector.chat-touch");
+    assert.equal(touch?.level, "error");
+    assert.equal(touch?.reason, "touch");
+    assert.equal(touch?.chatId, chatId);
+    assert.equal(entries.find((e) => e.event === "connector.tool-fail")?.reason, "chat-course-other", "not chat-store");
+    touchFails = false;
   } finally {
     Object.assign(console, was);
     globalThis.fetch = fetchWas;
@@ -324,7 +344,7 @@ test("the MCP route resolves the call's chat, logs connector.chat and chat-none 
  * rename labelled with its tool; its connector.recap line carries counts and ids, never the student's words.
  * A failed read throws, naming what it was reading.
  */
-test("chatRecap reads the chat's rows, labels its changes and logs connector.recap with counts only", async () => {
+test("chatRecap reads the chat's rows, labels its changes, leaves deleted courses out and logs nothing of the student's", async () => {
   const saved = { ...process.env };
   const fetchWas = globalThis.fetch;
   Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "http://supabase.test", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SECRET_KEY: "sb_secret_test" });
@@ -342,8 +362,10 @@ test("chatRecap reads the chat's rows, labels its changes and logs connector.rec
     { ...blank, ...base, id: "e1000000-0000-4000-8000-000000000001", at: "2026-12-13T10:05:00+00:00", kind: "confusion", flag_source: "connector-struggled", note: words },
     { ...blank, ...base, id: "e1000000-0000-4000-8000-000000000002", at: "2026-12-13T10:10:00+00:00", kind: "answer", question_id: question, outcome: "correct", grader: "choice", source: "connector", session_id: "connector:x", note: words },
   ];
+  const gone = "c2000000-0000-4000-8000-000000000006";
   let failEvidence = false;
   let unflagged = false;
+  let courseDeleted = false;
   const paths: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -369,10 +391,13 @@ test("chatRecap reads the chat's rows, labels its changes and logs connector.rec
         assert.ok(!/(^|,)(before|after)(,|$)/.test(q.get("select") ?? ""), "connector_changes' before/after aren't read whole");
         return Response.json([{ table_name: "topics", row_id: topic, course_id: course, op: "update", columns: ["name"], before_name: "Caches", before_title: null, after_name: "Cache memory", after_title: null, after_date: null, after_cramming: null, after_review: null, after_merged_into: null, after_topic_id: null, at: "2026-12-13T10:20:00+00:00", tool: "edit_topics" }]);
       case "courses":
+        // A deleted course answers nothing to a live-course read (deleted_at=is.null).
+        if (q.get("deleted_at") === "is.null" && (q.get("id") === `eq.${gone}` || (courseDeleted && q.get("id") === `eq.${course}`))) return Response.json([]);
         return Response.json(byChat ? [] : [{ id: course, name: "Computer Systems" }]);
       case "topics":
         return Response.json(byChat ? [] : [{ id: topic, name: "Cache memory" }]);
       case "rpc/course_structure":
+        if (courseDeleted) return Response.json(null);
         return Response.json({
           topics: [{ id: topic, review: "confirmed", sort_order: 0, merged_into: null }],
           objectives: [{ id: objective, topic_id: topic, name: "Find a block's tag", review: "confirmed", merged_into: null }],
@@ -402,13 +427,7 @@ test("chatRecap reads the chat's rows, labels its changes and logs connector.rec
     assert.equal(c.mastery.length, 1);
     assert.deepEqual([c.mastery[0].before.status, c.mastery[0].results], ["unseen", { correct: 1, partial: 0, incorrect: 0 }]);
     assert.ok(paths.some((p) => p.startsWith("evidence_events?") && p.includes(`course_id=eq.${course}`) && p.includes("chat_id=eq.")), "the chat's evidence, scoped to the chat's course");
-    const entry = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((e) => e.event === "connector.recap");
-    assert.ok(entry, "one connector.recap line");
-    assert.equal(entry.chatId, chatId);
-    assert.equal(entry.courseId, course);
-    const data = entry.data as Record<string, number>;
-    assert.deepEqual({ ...data, ms: 0 }, { courses: 1, moves: 1, changes: 1, more: 0, ms: 0 });
-    assert.equal(typeof data.ms, "number");
+    // connector.recap is the route's line (from the protocol's recap observation, tests/connector/mcp.test.ts).
     assert.ok(!lines.some((l) => l.includes("purple-monkey") || l.includes("Caches") || l.includes("Midterm")), "the log holds no student text or names");
 
     unflagged = true;
@@ -416,6 +435,15 @@ test("chatRecap reads the chat's rows, labels its changes and logs connector.rec
     assert.ok(!("error" in after));
     assert.deepEqual(after.courses[0].weakSpots.flagged, [], "unflagged in the app since: no longer shown as flagged");
     assert.equal(after.courses[0].mastery[0].after.status, "verified", "the unflag takes it out of rotation; the chat's right answer stays");
+
+    assert.deepEqual(await tools.chatRecap(chatId, gone), { error: "No such course.", code: "no-course" }, "a deleted course asked for is no course");
+    courseDeleted = true;
+    paths.length = 0;
+    const deleted = await tools.chatRecap(chatId);
+    assert.ok(!("error" in deleted));
+    assert.deepEqual(deleted.courses, [], "the chat's course was deleted: left out");
+    assert.ok(paths.some((p) => p.startsWith("evidence_events?") && !p.includes("course_id=")), "with its course deleted, the recap reads the whole chat");
+    courseDeleted = false;
 
     failEvidence = true;
     await assert.rejects(tools.chatRecap(chatId), /Couldn't read the chat's evidence: db down/);

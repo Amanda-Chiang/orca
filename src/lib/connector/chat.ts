@@ -21,11 +21,11 @@ export interface ChatStore {
  * (set_chat_course), or Orca is off for it. Pure.
  */
 
-export type ChatHow = "given" | "external" | "started" | "none" | "absent";
+export type ChatHow = "given" | "external" | "started" | "none" | "absent" | "unknown";
 export type RefusalCode = "chat-id-missing" | "chat-id-unknown" | "chat-off" | "chat-course-unset" | "chat-course-other";
-export type ChatResolution =
+type ChatResolution =
   | { chat: ChatRow; how: "given" | "external" | "started" }
-  | { chat: null; how: "none" | "absent" }
+  | { chat: null; how: "none" | "absent" | "unknown" }
   | { refuse: RefusalCode; message: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -85,12 +85,13 @@ export async function resolveChat(tool: string, args: Record<string, unknown>, m
   if (external) return { chat: await chats.forExternal("chatgpt", external), how: "external" };
   if (asked === "none") return { chat: null, how: "none" };
   if (tool === "course_state") return { chat: await chats.start(client), how: "started" };
-  if (!isWrite(tool, args)) return { chat: null, how: "absent" };
+  // A read goes ahead untagged; "unknown" puts the junk or stale id on the call's log line.
+  if (!isWrite(tool, args)) return { chat: null, how: unknown ? "unknown" : "absent" };
   const code = unknown ? "chat-id-unknown" : "chat-id-missing";
   return { refuse: code, message: TEXT[code] };
 }
 
-const OFF_OK: ReadonlySet<string> = new Set(["set_chat_course", "send_feedback", "chat_recap"]);
+export const OFF_OK: ReadonlySet<string> = new Set(["set_chat_course", "send_feedback", "chat_recap"]);
 
 /** Null when the call may go ahead in this chat; else the refusal. */
 export function chatGate(tool: string, args: Record<string, unknown>, chat: ChatRow): { refuse: RefusalCode; message: string } | null {
