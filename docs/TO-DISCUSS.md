@@ -6,6 +6,22 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Adaptive learning progress: assumptions (2026-12-13)
+
+- **Who judges.** The chat AI judges in chats (prompted by the guide, its judgment saved, not checked by a second model);
+  Orca's grader judges prose answers in the same grading call; choice/exact answers use a fixed rule. Nothing judges a
+  self-marked answer (grading off or no key): it updates recall but never moves progress.
+- **The choice/exact rule.** 2 different questions right confirm; the first sets progress to at least 50. A partial
+  counts as a miss and resets the count; a struggle flag does not reset it (only a miss does).
+- **No new evidence, no move.** Applies to every assessment. The SQL backstop compares only the objective's own
+  assessment rows (it doesn't follow merges); the code check does.
+- **Stale on rebuild.** An app assessment is dropped as stale if the objective's snapshot was rebuilt between grading
+  and saving; the answer stays and the objective shows "Assessment pending".
+- **Remaining learning questions.** A session doesn't skip its remaining questions on an objective confirmed mid-session.
+- **Evaluation cases** in `scripts/fixtures/assessment-cases.json` were drafted by Claude; they need an expert's review,
+  and no real-model run has been recorded yet.
+- **Grader output cap** rose from 1,024 to 3,000 tokens for grade calls that also assess.
+
 ### Connector chats and the recap: assumptions (2026-12-13)
 
 Connector v0.9 (`connector_chats`, `connector_changes`, `set_chat_course`, `chat_recap`; plan

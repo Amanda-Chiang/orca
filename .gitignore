@@ -57,3 +57,4 @@ docs/samples/ald/
 
 # Browser PDF worker copied from the installed pdfjs-dist before dev/build
 /public/pdfjs/
+scripts/fixtures/assessment-eval.*.json

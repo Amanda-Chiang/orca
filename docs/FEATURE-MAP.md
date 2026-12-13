@@ -14,7 +14,7 @@ Orca maps class material into learning objectives, finds weak spots, and schedul
 | Quick reviews and dives | Retain and deepen skills | Due today offers spaced reviews; open a topic for harder questions at your chosen length. |
 | Knowledge Atlas | Understand connections | Explore topic relationships and prerequisites; hover links for explanations, open nodes for practice. |
 | Path and List | Choose what to study | Path shows the trail; List shows weak-topic status. Mark mastered or needing review, or open History. |
-| Topic/objective History | Understand progress | In List, open History: dated attempts grouped by objective, outcomes, help given, flags, and mastery before/after. Expand attempts for questions, saved answers, keys, and feedback. |
+| Topic/objective History | Understand progress | In List, open History: attempts and assessments by objective, with help, flags, and progress before/after. Expand one for the question, your words, the key, parts shown, and who judged it. |
 | Cram mode | Prepare for an exam | Study with your connected AI; follow the plan and review progress in Orca. See the workflow below. |
 | Calendar and progress | Plan and track time | Classes, reviews, homework, exams; study totals combine Orca sessions, recorded AI study, and timers. |
 | Preferences | Tailor study | Settings holds review defaults, Notes for Orca, and confusion markers; course overrides apply per class. |
@@ -44,4 +44,4 @@ Set up in Settings → Connections. Combine material sources, AI tutoring, and c
 - Keep connector and subscription links private. Disconnecting a connector revokes that link.
 - Turn tracking off per chat or switch courses with confirmation. Recaps and help remain available with tracking off.
 - Past and practice exams are held back by default: the tutor can read them for planning; a reserved exam stays unread until its timed sitting.
-- Recorded evidence and independent checks establish mastery. Island progress measures weak spots mastered, not the whole syllabus.
+- Progress is what you have shown you understand. Mastery needs every part shown unaided; until then 100% reads "Confirmation needed". Island progress measures weak spots mastered, not the whole syllabus.

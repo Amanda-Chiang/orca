@@ -1,5 +1,11 @@
 # Orca — study app (v1 web prototype)
 
+> **2026-12-13: adaptive learning progress.** Rules v8 and connector v0.11 replace the fixed mastery bar (3 credit,
+> 2 graded, 2 days) for new evidence: progress is an assessed 0–100 of what the student has shown; mastery needs every
+> required part shown unaided ("100% · Confirmation needed" until then); recall stays FSRS. The chat AI judges through
+> `record_assessment`, the app's prose grader in the same grading call, choice/exact answers by a fixed rule (2 different
+> questions right). Contract: [ADAPTIVE-PROGRESS.md](docs/ADAPTIVE-PROGRESS.md). Older mastery-rule descriptions below are historical for v1 evidence.
+
 Orca turns every college class into an "island" on a knowledge map. Inside an island is a
 Duolingo-style trail of topics; topics run quizzes; the orca mascot nudges reviews on a cadence the
 student configures per class. Tagline: "Mastery Made Easy."
@@ -244,6 +250,15 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   A topic's flag is filled when all its objectives are weak spots (`isWeakSpot`), half-filled when some are; tapping an
   empty or half-filled one flags the rest (`manual` flags), a filled one asks first, then un-flags its weak spots: an `unflag` evidence event
   (mastery rules v6, `applyUnflag`: out of rotation, credit kept; migration `20261213100000`, `POST /api/evidence`).
+  Assumptions in `docs/TO-DISCUSS.md`.
+- **Adaptive learning progress** (2026-12-13, owner; branch `adaptive-learning-progress`; contract
+  `docs/ADAPTIVE-PROGRESS.md`): `assessment` evidence (rules v8, `applyAssessment`; `src/lib/mastery/assessment.ts`
+  validates, `src/lib/server/assessment.ts` `recordAssessment` records atomically with idempotent receipts, stale and
+  no-new-evidence refusals; migration `20261214100000`, pgTAP 38). MCP `record_assessment`; app prose answers get the
+  grader's judgment from the same call, kept in `grade_assessments` (service role) under a `gradeId` that
+  `POST /api/evidence` redeems once (`src/lib/server/grade-assessment.ts`); choice/exact app answers use the fixed rule
+  in `applyAdaptiveAttempt`. History shows each assessment (quote, parts, gaps, the judge's reasoning, Orca's reason).
+  `npm run check:assessments` (real recorder flow, under the lock) and `npm run eval:assessments` (real model, offline).
   Assumptions in `docs/TO-DISCUSS.md`.
 - **After a wrong answer** (2026-11-22, owner; `src/lib/quiz/after-miss.ts`, `src/components/quiz/AfterMiss.tsx`): the
   miss is recorded at once, then the solution waits: a second try (practice only, nothing recorded; `retry-prompt`,

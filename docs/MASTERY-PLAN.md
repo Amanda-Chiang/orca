@@ -1,5 +1,7 @@
 # Mastery, progress and spaced repetition: implementation plan
 
+> **2026-12-13:** for evidence from rules v8 on, mastery is decided by assessments, not the credit bar below (`docs/ADAPTIVE-PROGRESS.md`). The bar still interprets v1 evidence.
+
 > **Status 2026-10-04.** This is the learner model. How and when it gets built is in
 > `docs/BACKEND-ROADMAP.md` (§2.2–2.5 are implemented in `src/lib/mastery/` (Phase 1, on-device); self-reported confusion (§2.2) is `applyConfusion` (Phase 2); §2.6 priority and the §3 loops are built in Phase 3: `priority.ts`, `agenda.ts`, `session.ts`, `src/lib/pipeline/topup.ts`).
 > Not built from §2.6/§3: exam proximity and exam review (Phase 5); the 60–80% / "quick but not deep mastery" deep-review nudges (open in

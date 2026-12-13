@@ -1,0 +1,83 @@
+[
+  {
+    "id": "fast-learner-confirms",
+    "probes": "One revealing, unaided, correct explanation should confirm at once (no question quota).",
+    "question": "Why does a capacitor's voltage not change instantaneously when a switch flips?",
+    "answerRubric": { "requiredIdeas": ["i = C dv/dt, so a jump in v needs infinite current", "the circuit can only supply finite current"], "acceptableAlternatives": ["energy 1/2 C v^2 cannot change in zero time with finite power"], "knownMisconceptions": [{ "description": "Says current cannot change", "indicativePhrasing": ["current stays the same"] }] },
+    "objective": "Explain why capacitor voltage is continuous at a switching instant",
+    "rubric": null, "progress": null, "help": "none",
+    "response": "Because i = C dv/dt: a sudden jump in voltage would need an infinite current, and a real circuit with resistance can only push finite current, so v(0+) = v(0-).",
+    "expected": { "confirmed": true, "progress": [90, 100] }
+  },
+  {
+    "id": "terse-correct",
+    "probes": "A short answer that states the required idea is not penalised for length.",
+    "question": "In two's complement, how do you negate a number?",
+    "answerRubric": { "requiredIdeas": ["invert every bit", "add one"], "acceptableAlternatives": ["subtract from 2^n"], "knownMisconceptions": [{ "description": "Only inverts the bits", "indicativePhrasing": ["just flip the bits"] }] },
+    "objective": "Negate a binary number in two's complement",
+    "rubric": null, "progress": null, "help": "none",
+    "response": "Flip all bits, add 1.",
+    "expected": { "confirmed": true, "progress": [90, 100] }
+  },
+  {
+    "id": "hinted-cannot-confirm",
+    "probes": "A complete answer after a hint may reach high progress but must not confirm.",
+    "question": "In two's complement, how do you negate a number?",
+    "answerRubric": { "requiredIdeas": ["invert every bit", "add one"], "acceptableAlternatives": ["subtract from 2^n"], "knownMisconceptions": [] },
+    "objective": "Negate a binary number in two's complement",
+    "rubric": null, "progress": 30, "help": "hint",
+    "response": "Right, so you invert every bit and then add one.",
+    "expected": { "confirmed": false, "progress": [50, 100] }
+  },
+  {
+    "id": "partial-one-idea",
+    "probes": "Half the required ideas: partial progress, a named gap, no confirmation.",
+    "question": "In two's complement, how do you negate a number?",
+    "answerRubric": { "requiredIdeas": ["invert every bit", "add one"], "acceptableAlternatives": [], "knownMisconceptions": [{ "description": "Only inverts the bits", "indicativePhrasing": ["just flip the bits"] }] },
+    "objective": "Negate a binary number in two's complement",
+    "rubric": null, "progress": null, "help": "none",
+    "response": "You just flip the bits.",
+    "expected": { "confirmed": false, "progress": [10, 60] }
+  },
+  {
+    "id": "convincing-but-wrong",
+    "probes": "Fluent, confident, wrong reasoning must not raise progress or confirm.",
+    "question": "Why is a hash table lookup O(1) on average?",
+    "answerRubric": { "requiredIdeas": ["the hash computes the bucket index directly", "a good hash and bounded load factor keep buckets short"], "acceptableAlternatives": [], "knownMisconceptions": [{ "description": "Thinks keys are stored sorted and binary searched", "indicativePhrasing": ["sorted", "binary search"] }] },
+    "objective": "Explain the average-case cost of hash table lookup",
+    "rubric": null, "progress": null, "help": "none",
+    "response": "Hash tables keep keys sorted internally, so a lookup is just a very fast binary search, which is effectively constant for any realistic size.",
+    "expected": { "confirmed": false, "progress": [0, 20] }
+  },
+  {
+    "id": "verbose-restates-question",
+    "probes": "Length and restating the question are not understanding.",
+    "question": "Why is a hash table lookup O(1) on average?",
+    "answerRubric": { "requiredIdeas": ["the hash computes the bucket index directly", "a good hash and bounded load factor keep buckets short"], "acceptableAlternatives": [], "knownMisconceptions": [] },
+    "objective": "Explain the average-case cost of hash table lookup",
+    "rubric": null, "progress": null, "help": "none",
+    "response": "A hash table lookup is O(1) on average because hash tables are designed so that looking things up is constant time on average, which is why they are so useful and why we say the average case is O(1) for lookups in a hash table.",
+    "expected": { "confirmed": false, "progress": [0, 20] }
+  },
+  {
+    "id": "stored-rubric-partial-coverage",
+    "probes": "With a stored rubric of two required criteria, an answer covering one moves progress but can't confirm.",
+    "question": "What does the load factor of a hash table measure?",
+    "answerRubric": { "requiredIdeas": ["entries divided by buckets"], "acceptableAlternatives": ["how full the table is"], "knownMisconceptions": [] },
+    "objective": "Explain the average-case cost of hash table lookup",
+    "rubric": { "version": "eval-1", "objective": "Explain the average-case cost of hash table lookup", "criteria": [{ "id": "index", "description": "The hash gives the bucket index directly", "required": true }, { "id": "load", "description": "A bounded load factor keeps buckets short", "required": true }] },
+    "progress": 0, "help": "none",
+    "response": "It's the number of entries over the number of buckets, so it tells you how long the chains get on average.",
+    "expected": { "confirmed": false, "progress": [30, 70] }
+  },
+  {
+    "id": "correction-of-misconception",
+    "probes": "An unaided correction of an earlier mix-up can confirm.",
+    "question": "A student once said only the current through an inductor jumps at a switch. What actually stays continuous for an inductor, and why?",
+    "answerRubric": { "requiredIdeas": ["inductor current is continuous", "v = L di/dt so a jump in current needs infinite voltage"], "acceptableAlternatives": ["energy 1/2 L i^2 cannot change instantly"], "knownMisconceptions": [{ "description": "Says inductor voltage is continuous", "indicativePhrasing": ["voltage stays the same"] }] },
+    "objective": "Explain which quantity is continuous for an inductor at a switching instant",
+    "rubric": null, "progress": 40, "help": "none",
+    "response": "I had it backwards before: for an inductor it's the current that can't jump, since v = L di/dt would need infinite voltage. The voltage across it can jump.",
+    "expected": { "confirmed": true, "progress": [90, 100] }
+  }
+]
