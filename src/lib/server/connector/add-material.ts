@@ -45,6 +45,6 @@ export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: s
   if (out.status === 200) return { duplicate: { id: out.body.duplicate.id, filename: out.body.duplicate.filename } };
   // A refusal is the same upload.start line the app's text route writes, with its status and reason; never the text.
   const reason = out.status === 429 ? "rate-limited" : out.reason;
-  logEvent(out.status >= 500 ? "error" : "warn", "upload.start", { ...logged, status: out.status, reason, data: { kind: "text", via: "connector", materialType: input.type, pages: input.pages?.length ?? null, bytes: null, heldBack: input.holdBack, handwritten: false } });
+  logEvent(out.status >= 500 ? "error" : "warn", "upload.start", { ...logged, status: out.status, reason, ...(out.status !== 429 && out.cause !== undefined ? { error: out.cause } : {}), data: { kind: "text", via: "connector", materialType: input.type, pages: input.pages?.length ?? null, bytes: null, heldBack: input.holdBack, handwritten: false } });
   return { error: out.body.error, code: reason };
 }

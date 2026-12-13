@@ -6,6 +6,7 @@ import { heldBackByDefault } from "@/lib/material/hold-back";
 import { materialFromRow } from "@/lib/supabase/app-rows";
 import { sanitize } from "@/lib/untrusted/sanitize";
 import { startUploadJob } from "@/lib/server/jobs/start";
+import { addMaterialWithPages } from "@/lib/server/material-insert";
 import { fetchPublicPage } from "@/lib/server/public-page";
 import { rateLimit, tooManyRequests } from "@/lib/server/rate-limit";
 import { forStudent, reply } from "@/lib/server/student";
@@ -69,16 +70,12 @@ export async function POST(request: Request) {
       log.set({ reason: "conflict" });
       return reply(409, { error: "That course page was already added." });
     }
-    const { data, error } = await db.from("materials").insert({ id, owner_id: student.id, course_id: parsed.data.courseId, filename, type: parsed.data.type, assigned: parsed.data.assigned, due: parsed.data.due, reflect: false, held_back: parsed.data.heldBack ?? heldBackByDefault(parsed.data.type), status: "ready", content_hash: hash, mime: "text/html" }).select().single();
-    if (error) {
-      log.set({ reason: "error" });
-      return reply(500, { error: "Orca couldn't save that website." });
-    }
-    const pages = [{ owner_id: student.id, material_id: id, n: 1, text }];
-    const inserted = await db.from("material_pages").insert(pages);
-    if (inserted.error) {
-      log.set({ reason: "error" });
-      return reply(500, { error: "Orca saved the website but couldn't read it." });
+    // The material and its page in one transaction (2026-12-13): no "ready" material left without its page.
+    const { data, error } = await addMaterialWithPages(db, { id, owner_id: student.id, course_id: parsed.data.courseId, filename, type: parsed.data.type, assigned: parsed.data.assigned, due: parsed.data.due, reflect: false, held_back: parsed.data.heldBack ?? heldBackByDefault(parsed.data.type), status: "ready", content_hash: hash, mime: "text/html" }, [{ n: 1, text }]);
+    if (error || !data) {
+      log.set({ reason: "save-failed" });
+      if (error) log.fail(error);
+      return reply(500, { error: "Orca couldn't save that website. Try again." });
     }
     attached = true;
     log.milestone("upload.start", { kind: "text", via: "web", materialType: parsed.data.type, pages: 1, bytes: null, heldBack: data.held_back, handwritten: false }, { materialId: id });

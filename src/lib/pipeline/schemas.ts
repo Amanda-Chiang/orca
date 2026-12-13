@@ -16,7 +16,7 @@ export const MAX_HINTS = 3;
 const TEXT = 1200;
 
 const Anchor = z.object({
-  locator: z.string().max(60).describe("e.g. 'slide 14'"),
+  locator: z.string().max(60).describe("e.g. 'slide 14': the material entry's n, not a number printed in its text"),
   excerpt: z.string().max(SHORT).describe("Short quote or close paraphrase from that place"),
 });
 
@@ -24,7 +24,7 @@ const Anchor = z.object({
 
 /** Mapped text has no length limit and topics and objectives no count limit (2026-10-25): a long summary or a long lecture lost whole topics. */
 const ExtractAnchor = z.object({
-  locator: z.string().max(60).describe("e.g. 'slide 14'"),
+  locator: z.string().max(60).describe("e.g. 'slide 14': the material entry's n, not a number printed in its text"),
   excerpt: z.string().describe("Short quote or close paraphrase from that place"),
 });
 

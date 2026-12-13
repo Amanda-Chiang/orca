@@ -8,6 +8,7 @@
 import { type BlockNode, NOTION_API, NOTION_VERSION, type NotionBlock, type NotionList, type NotionPage, blocksToText, pageTitle } from "@/lib/notion/api";
 import type { MaterialType } from "@/lib/data";
 import { decryptToken, encryptToken } from "@/lib/server/canvas";
+import { logEvent } from "@/lib/server/log";
 import { addTextMaterial } from "@/lib/server/text-material";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 import { sanitize } from "@/lib/untrusted/sanitize";
@@ -180,6 +181,8 @@ export async function importNotionPages(db: OrcaSupabase, ownerId: string, input
       } else {
         results.push({ pageId, title, result: "failed", materialId: null, error: out.body.error });
         if (out.status === 429) break;
+        // A database failure is nobody's to see in the import's answer: its own error line (ids and codes only).
+        if (out.status === 500) logEvent("error", "upload.start", { source: "api", provider: "notion", route: "/api/notion/import", method: "POST", userId: ownerId, courseId: input.courseId, status: 500, reason: out.reason, ...(out.cause !== undefined ? { error: out.cause } : {}), data: { kind: "text", via: "notion", materialType: input.type, pages: null, bytes: null, heldBack: input.heldBack, handwritten: false } });
       }
     } catch (e) {
       if (e instanceof NotionError && e.status === 401) throw e;

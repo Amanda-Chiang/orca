@@ -70,3 +70,12 @@ test("a plain object keeps its own name when it has one", () => {
   assert.equal(errorDetail({ name: "JobFailed", message: "m" }).name, "JobFailed");
   assert.equal(errorDetail({ name: 3, message: "m" }).name, "object");
 });
+
+test("a constraint error's quoted row (what the student wrote) is redacted from the stored details", () => {
+  const pg = { name: "PostgrestError", code: "23514", message: 'new row for relation "material_pages" violates check constraint "material_pages_n_check"', details: "Failing row contains (a1, m1, 0, Amdahl's law and my private notes, text).", hint: null };
+  const d = errorDetail(pg);
+  assert.equal(d.details, "Failing row contains (redacted)");
+  assert.equal(d.code, "23514");
+  assert.match(d.message, /violates check constraint/, "the message still says which constraint");
+  assert.equal(errorDetail({ ...pg, details: "Key (id)=(x) already exists." }).details, "Key (id)=(x) already exists.", "other details are kept");
+});
