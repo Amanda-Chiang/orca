@@ -166,22 +166,21 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
               <motion.div variants={fadeUp} className="mt-[4px] flex items-center gap-[10px]">
                 <AtlasSwitch slug={course.slug} current="list" />
                 <UploadsLink course={course} />
+                {everyTopic.length > 0 && (
+                  <div className="ml-auto" data-part="list-views">
+                    <Select
+                      size="sm"
+                      label="Which topics"
+                      value={view}
+                      options={VIEWS}
+                      labels={Object.fromEntries(VIEWS.map((v) => [v, `${VIEW_LABEL[v]} · ${counts[v]}`]))}
+                      onChange={setView}
+                      data-part="list-view"
+                    />
+                  </div>
+                )}
               </motion.div>
             </motion.header>
-
-            {everyTopic.length > 0 && (
-              <div className="mt-[24px] flex justify-end" data-part="list-views">
-                <Select
-                  size="sm"
-                  label="Which topics"
-                  value={view}
-                  options={VIEWS}
-                  labels={Object.fromEntries(VIEWS.map((v) => [v, `${VIEW_LABEL[v]} · ${counts[v]}`]))}
-                  onChange={setView}
-                  data-part="list-view"
-                />
-              </div>
-            )}
 
             {listed.length === 0 ? (
               <p className="mt-[40px] text-[16px] text-wisteria-deep" data-part="list-empty">
@@ -194,7 +193,7 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                     : "Topics you master show up here."}
               </p>
             ) : (
-              <motion.ul key={view} variants={stagger()} initial="hidden" animate="show" className="mt-[12px] flex flex-col gap-[12px]" data-part="weak-list">
+              <motion.ul key={view} variants={stagger()} initial="hidden" animate="show" className="mt-[24px] flex flex-col gap-[12px]" data-part="weak-list">
                 {listed.map(({ topic, status, shown, progress, states, weakSpots, masteredOn, offExam }) => (
                   <motion.li
                     key={topic.id}

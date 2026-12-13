@@ -70,7 +70,7 @@ export function FlagButton({
             <motion.div variants={popIn} initial="hidden" animate="show" exit="exit" className="w-full max-w-[26rem] rounded-[20px] border-2 border-alice-deep bg-parchment p-[22px] text-prussian lip-4 lip-alice">
               <h2 className="text-[19px] font-bold">Un-flag {name}?</h2>
               <p className="mt-[6px] text-[15px] text-prussian/80">
-                {kind === "topic" ? "Its weak spots leave your reviews." : "It leaves your reviews."} A missed question brings it back.
+                {kind === "topic" ? "Unflagging this topic will unflag all objectives within it." : "It leaves your reviews. A missed question brings it back."}
               </p>
               <div className="mt-[16px] flex justify-end gap-[10px]">
                 <Button size="sm" variant="secondary" onClick={() => setAsking(false)} data-part="unflag-cancel">
