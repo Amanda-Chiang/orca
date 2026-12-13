@@ -64,10 +64,10 @@ export function FeedbackButton({ spot = "settings", question = "", noteTemplate,
           <IconChat size={24} />
         </RoundButton>
       )}
-      <SetupDialog open={open} title="Leave feedback for Orca" onClose={() => setOpen(false)} data-part="feedback-dialog">
+      <SetupDialog open={open} title="Leave feedback for Orca" showTitle={false} onClose={() => setOpen(false)} data-part="feedback-dialog">
         {open && (
           <div ref={content}>
-            <FeedbackPrompt spot={spot} always question={question} noteTemplate={noteTemplate} />
+            <FeedbackPrompt heading="Leave feedback for Orca" spot={spot} always question={question} noteTemplate={noteTemplate} />
           </div>
         )}
       </SetupDialog>

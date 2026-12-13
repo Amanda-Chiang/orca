@@ -66,7 +66,7 @@ export function ConfirmRow({ children, ...rest }: { children: ReactNode } & { [a
 const noSubscribe = () => () => {};
 
 /** A connection's setup (a form, or a link shown once), over the page; Escape or the X closes it. */
-export function SetupDialog({ open, title, onClose, children, ...rest }: { open: boolean; title: string; onClose: () => void; children: ReactNode } & { [attribute: `data-${string}`]: string | undefined }) {
+export function SetupDialog({ open, title, showTitle = true, onClose, children, ...rest }: { open: boolean; title: string; showTitle?: boolean; onClose: () => void; children: ReactNode } & { [attribute: `data-${string}`]: string | undefined }) {
   // False on the server and while hydrating, true after: the portal needs document.body.
   const mounted = useSyncExternalStore(noSubscribe, () => true, () => false);
   useEffect(() => {
@@ -96,7 +96,7 @@ export function SetupDialog({ open, title, onClose, children, ...rest }: { open:
             <RoundButton size={44} label="Close" onClick={onClose} className="absolute right-[16px] top-[16px]">
               <IconClose size={16} />
             </RoundButton>
-            <h2 className="pr-[52px] text-[20px] font-bold leading-tight text-prussian">{title}</h2>
+            {showTitle && <h2 className="pr-[52px] text-[20px] font-bold leading-tight text-prussian">{title}</h2>}
             {children}
           </motion.div>
         </motion.div>

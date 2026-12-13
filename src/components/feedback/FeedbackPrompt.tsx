@@ -43,7 +43,7 @@ async function send(body: Record<string, unknown>): Promise<boolean> {
  * check and stays open for another message. `noteTemplate` prefills a request and requires an edited,
  * nonempty note; ratings cannot submit it on their own.
  */
-export function FeedbackPrompt({ spot, question = "How was that?", always = false, className, noteTemplate }: { spot: Spot; question?: string; always?: boolean; className?: string; noteTemplate?: string }) {
+export function FeedbackPrompt({ spot, question = "How was that?", always = false, className, noteTemplate, heading }: { spot: Spot; question?: string; always?: boolean; className?: string; noteTemplate?: string; heading?: string }) {
   const pathname = usePathname();
   const [open, setOpen] = useState<boolean>(always);
   const [rating, setRating] = useState<"up" | "down" | null>(null);
@@ -79,6 +79,13 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
     if (ok && !always) spotsPromise = null;
   };
 
+  const ratingControls = (
+    <span className="flex shrink-0 gap-[6px]" data-part="feedback-rating">
+      <Thumb kind="up" picked={rating} onPick={(r) => { setRating(r); if (!note.trim()) void submitQuick(r); }} />
+      <Thumb kind="down" picked={rating} onPick={(r) => setRating(r)} />
+    </span>
+  );
+
   return (
     <AnimatePresence>
       {open && (
@@ -92,8 +99,14 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
           data-part="feedback-prompt"
           data-spot={spot}
           data-state={state}
-          className={cn("relative flex flex-col gap-[8px] rounded-[18px] border-2 border-alice-deep bg-parchment px-[16px] py-[12px] text-prussian lip-3 lip-alice", className)}
+          className={cn("relative flex flex-col text-prussian", heading ? "gap-[16px]" : "gap-[8px] rounded-[18px] border-2 border-alice-deep bg-parchment px-[16px] py-[12px] lip-3 lip-alice", className)}
         >
+          {heading && (
+            <div className="flex flex-wrap items-center gap-[12px] pr-[52px]" data-part="feedback-header">
+              <h2 className="text-[20px] font-bold leading-tight">{heading}</h2>
+              {state !== "sent" && ratingControls}
+            </div>
+          )}
           {!always && state !== "sent" && (
             <button type="button" onClick={dismiss} aria-label="Not now" data-part="feedback-dismiss" className="absolute right-[10px] top-[10px] rounded-pill p-[4px] text-wisteria-deep hover:bg-alice">
               <IconClose size={14} />
@@ -110,23 +123,22 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-[10px] pr-[24px]">
-                {question && <span className="text-[14px] font-bold">{question}</span>}
-                <span className="flex gap-[6px]">
-                  <Thumb kind="up" picked={rating} onPick={(r) => { setRating(r); if (!note.trim()) void submitQuick(r); }} />
-                  <Thumb kind="down" picked={rating} onPick={(r) => setRating(r)} />
-                </span>
-              </div>
+              {!heading && (
+                <div className="flex flex-wrap items-center gap-[10px] pr-[24px]">
+                  {question && <span className="text-[14px] font-bold">{question}</span>}
+                  {ratingControls}
+                </div>
+              )}
               {(rating === "down" || always || noteTemplate !== undefined || note) && (
                 <>
                   <textarea
                     aria-label="Feedback note"
                     value={note}
                     onChange={(e) => setNote(e.target.value.slice(0, NOTE_MAX))}
-                    rows={2}
+                    rows={heading ? 5 : 2}
                     placeholder={rating === "down" ? "What went wrong? Even one line helps." : "Anything we should know?"}
                     data-part="feedback-note"
-                    className="resize-y rounded-[12px] border-2 border-alice-deep bg-parchment px-[12px] py-[8px] text-[14px] font-medium text-prussian outline-none focus:border-wisteria"
+                    className={cn("w-full resize-y rounded-[12px] border-2 border-alice-deep bg-parchment px-[12px] py-[8px] text-[14px] font-medium text-prussian outline-none focus:border-wisteria", heading && "min-h-[140px]")}
                   />
                   <div className="flex items-center gap-[10px]">
                     <Button size="xs" onClick={() => void submit(rating)} disabled={state === "sending" || needsNote || (!rating && !note.trim())} data-part="feedback-send">
