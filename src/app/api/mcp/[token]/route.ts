@@ -4,6 +4,7 @@ import { connectorTools } from "@/lib/server/connector";
 import { chatStore } from "@/lib/server/connector/chats";
 import { studentForToken } from "@/lib/server/connector/links";
 import { CONNECTOR_TOOLS, connectorClient } from "@/lib/logs/events";
+import { isUuid } from "@/lib/logs/row";
 import { logEvent, markLogged, requestLog } from "@/lib/server/log";
 import { scheduleFlush } from "@/lib/server/log-sink";
 import { rateLimit } from "@/lib/server/rate-limit";
@@ -34,7 +35,9 @@ const json = (status: number, body: unknown) => new Response(body === null ? nul
 export async function POST(request: Request, context: RouteContext<"/api/mcp/[token]">) {
   const { token } = await context.params;
   // Joins this call's log line to the connector_changes rows its tools write (the chat's client sends it).
-  const requestId = request.headers.get("x-request-id")?.slice(0, 100) || crypto.randomUUID();
+  // The header is the caller's: kept only when it's a UUID (an id, and what app_logs.request_id stores), else a fresh one.
+  const sentId = request.headers.get("x-request-id")?.toLowerCase();
+  const requestId = isUuid(sentId) ? sentId : crypto.randomUUID();
   // One line per call (src/lib/server/log.ts): the student and link, the method, tool and chat; never the token.
   const log = requestLog("connector.call", { requestId }, { source: "connector", route: "/api/mcp/[token]", method: "POST", requestId, provider: "connector" });
   const refuse = (status: number, reason: string, message: string, code = -32000, headers: Record<string, string> = {}) => {

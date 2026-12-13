@@ -1061,7 +1061,7 @@ function fakeChats(mine: ChatRow = { id: CHAT, courseId: "c0000000-0000-4000-800
     async forExternal() { throw new Error("not used"); },
     async setCourse(chatId, courseId) {
       set.push({ chatId, courseId });
-      if (courseId === "c0000000-0000-4000-8000-000000000009") return { error: "No such course." };
+      if (courseId === "c0000000-0000-4000-8000-000000000009") return { error: "No such course.", code: "no-course" };
       return { id: chatId, courseId, off: courseId === null };
     },
   };
@@ -1190,7 +1190,7 @@ test("a chat store that throws is a tool error and a threw failure, not a 500", 
 test("set_chat_course's refusals carry stable codes the route logs as the reason", async () => {
   const { tools } = fakeTools();
   const { chats } = fakeChats();
-  chats.setCourse = async (chatId, courseId) => (courseId === "c0000000-0000-4000-8000-000000000009" ? { error: "No such course." } : { error: "No such chat." });
+  chats.setCourse = async (chatId, courseId) => (courseId === "c0000000-0000-4000-8000-000000000009" ? { error: "No such course.", code: "no-course" } : { error: "Whatever wording the store picks.", code: "no-chat" });
   const options = { chats, client: null };
   const codes = async (args: Record<string, unknown>) => {
     const seen: RpcObservation[] = [];

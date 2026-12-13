@@ -268,26 +268,31 @@ test("the MCP route resolves the call's chat, logs connector.chat and chat-none 
     assert.deepEqual(entries.find((e) => e.event === "connector.chat-none")?.data, { tool: "unknown" });
     assert.ok(!lines.some((l) => l.includes("drop_tables_please")), "the made-up name is in no line");
 
-    // 4. course_state without a chatId starts a chat: connector.chat started, and the call line names it with the request id.
-    entries = await send("course_state", {}, { "x-request-id": "req-abc-123" });
+    // 4. course_state without a chatId starts a chat: connector.chat started, and the call line names it with the request id
+    // (a UUID header is kept, lower-cased; anything else is replaced by a fresh UUID and never logged as sent).
+    const sentId = "AB000000-0000-4000-8000-0000000000CD";
+    entries = await send("course_state", {}, { "x-request-id": sentId });
     const started = entries.find((e) => e.event === "connector.chat");
     assert.equal(started?.level, "info");
     assert.deepEqual(started?.data, { how: "started", client: "claude" });
     assert.equal(started?.chatId, chatId);
     assert.equal(started?.linkId, linkId);
     const callLine = entries.find((e) => e.event === "connector.call");
-    assert.equal(callLine?.requestId, "req-abc-123");
+    assert.equal(callLine?.requestId, sentId.toLowerCase());
     assert.equal(callLine?.chatId, chatId);
     assert.equal(callLine?.chatHow, "started");
     assert.ok(requests.some((r) => r.method === "POST" && r.url.includes("/rest/v1/connector_chats")), "the chat was made");
 
     // 5. A write in the chat goes out on a client naming the chat, the tool and the request.
-    await send("log_evidence", { ...work, chatId }, { "x-request-id": "req-def-456" });
+    entries = await send("log_evidence", { ...work, chatId }, { "x-request-id": "req-def-456 <free text>" });
+    const minted = String(entries.find((e) => e.event === "connector.call")?.requestId);
+    assert.match(minted, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, "a header that isn't a UUID is replaced");
+    assert.ok(!lines.some((l) => l.includes("req-def-456")), "the sent header is in no line");
     const tagged = requests.filter((r) => r.headers.get("x-orca-chat") === chatId);
     assert.ok(tagged.length > 0, "the tool's requests name the chat");
     for (const r of tagged) {
       assert.equal(r.headers.get("x-orca-tool"), "log_evidence");
-      assert.equal(r.headers.get("x-request-id"), "req-def-456");
+      assert.equal(r.headers.get("x-request-id"), minted);
     }
     assert.ok(!requests.some((r) => r.url.includes("connector_chats") && r.headers.get("x-orca-chat")), "the chat store's own requests name no chat");
     assert.ok(!lines.some((l) => l.includes("purple-monkey")), "no line holds the student's words");

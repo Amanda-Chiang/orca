@@ -45,7 +45,7 @@ test("setCourse refuses a course that isn't one of the student's live courses", 
     const { adminClient } = await import("../../src/lib/supabase/server.ts");
     const { chatStore } = await import("../../src/lib/server/connector/chats.ts");
     const out = await chatStore(adminClient(), OWNER, TOKEN).setCourse(CHAT, COURSE);
-    assert.deepEqual(out, { error: "No such course." });
+    assert.deepEqual(out, { error: "No such course.", code: "no-course" });
     assert.ok(!calls.some((c) => c.includes("connector_chats")), "nothing written when the course isn't the student's");
   } finally {
     globalThis.fetch = fetchWas;

@@ -52,12 +52,12 @@ export function chatStore(db: OrcaSupabase, ownerId: string, tokenId: string): C
       if (courseId !== null) {
         const { data, error } = await db.from("courses").select("id").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
         if (error) throw new Error(`Couldn't read the course: ${error.message}`);
-        if (!data) return { error: "No such course." };
+        if (!data) return { error: "No such course.", code: "no-course" };
       }
       const change = courseId === null ? { course_id: null, off_at: new Date().toISOString() } : { course_id: courseId, off_at: null };
       const { data, error } = await chats().update(change).eq("owner_id", ownerId).eq("id", chatId).select(COLUMNS).maybeSingle();
       if (error) throw new Error(`Couldn't set the chat's course: ${error.message}`);
-      return data ? toChat(data) : { error: "No such chat." };
+      return data ? toChat(data) : { error: "No such chat.", code: "no-chat" };
     },
   };
 }
