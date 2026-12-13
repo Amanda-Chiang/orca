@@ -24,6 +24,8 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
  * page) and manual (neither) flags; markers and connector flags are written on the server.
  * A mark (kind "mark"): { kind, id, courseId, objectiveId }, the student marking a weak spot
  * mastered in the List view (owner, 2026-11-22; rules v5).
+ * An un-flag (kind "unflag"): { kind, id, courseId, objectiveId }, the student taking a weak spot off
+ * their list in the List view or Review (owner, 2026-12-13; rules v6).
  *
  * The server stamps the time (a browser's clock can't be trusted for spacing) and takes the topic,
  * objective and tier from the question or objective rows, not from the request.
@@ -74,7 +76,8 @@ const Confusion = z
   .refine((b) => b.flagSource !== "slide" || (b.materialId !== null && b.page !== null), "A slide flag needs its upload and page.")
   .refine((b) => b.flagSource !== "manual" || (b.materialId === null && b.page === null), "A manual flag isn't about an upload.");
 const Mark = z.object({ kind: z.literal("mark"), id: uuid, courseId: uuid, objectiveId: uuid });
-const Body = z.union([Answer, Confusion, Mark]);
+const Unflag = z.object({ kind: z.literal("unflag"), id: uuid, courseId: uuid, objectiveId: uuid });
+const Body = z.union([Answer, Confusion, Mark, Unflag]);
 
 export async function POST(request: Request) {
   // One line per request (src/lib/server/log.ts), opened by forStudent: who, what, the outcome, a
@@ -155,10 +158,10 @@ async function record(request: Request, studentId: string, db: OrcaSupabase, log
       ...(body.graderNote ? { graderNote: body.graderNote } : {}),
       ...(body.help ? { help: body.help } : {}),
     };
-  } else if (body.kind === "mark") {
+  } else if (body.kind === "mark" || body.kind === "unflag") {
     const objective = objectiveRow(body.objectiveId);
     if (!objective) return refuse(404, "no-objective", { error: "No such objective in this course." });
-    event = { kind: "mark", id: body.id, at, courseId: body.courseId, topicId: objective.topic_id, objectiveId: body.objectiveId };
+    event = { kind: body.kind, id: body.id, at, courseId: body.courseId, topicId: objective.topic_id, objectiveId: body.objectiveId };
   } else {
     if (material.error) throw new Error(`Couldn't read the material: ${material.error.message}`);
     const objective = objectiveRow(body.objectiveId);

@@ -6,6 +6,20 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Flags in List and Review: assumptions (2026-12-13)
+
+The List view's drop-down, flags on topics and objectives there and in Review, and un-flag (rules v6). Assumed:
+- A topic's flag is filled when all its objectives are weak spots (in rotation or a check waiting) and half-filled (owner,
+  2026-12-13) when some are; tapping a half-filled flag flags the rest, no pop-up. To un-flag a partly flagged topic, flag
+  the rest first, or un-flag its objectives one by one.
+- Un-flag takes the objective out of rotation and closes an open check, a missed check and the student's own mark;
+  credit, the mastery bar and FSRS's memory stay (shown as unseen, or verified if Orca once graded it fully right). The
+  next miss or flag brings it back. Questions a flag top-up already wrote stay in the bank.
+- Flagging asks nothing; un-flagging asks in a pop-up. Reject in the List view asks nothing (Restore is on the
+  objectives page), as on the objectives page.
+- The list opens on Current weak spots, or All topics when nothing is current, and keeps the student's choice while
+  they flag.
+
 ### Review and the study timer from the chat: assumptions (2026-12-12)
 
 Connector v0.8 adds `edit_topics`, `edit_objectives` and `study_timer`. Assumed, for the owner to confirm:

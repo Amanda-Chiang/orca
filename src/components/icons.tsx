@@ -188,6 +188,17 @@ export function IconInfo({ size = 16, ...props }: IconProps) {
   );
 }
 
+/** A flag on a pole: a weak spot. `filled` when it's flagged; "half" when only part of it is (a topic with some objectives flagged). */
+export function IconFlag({ size = 20, filled = false, ...props }: IconProps & { filled?: boolean | "half" }) {
+  return (
+    <svg viewBox="0 0 20 20" {...base(size, props)} strokeWidth={1.9}>
+      {filled === "half" && <path d="M4.5 3.5h4.6v7.2H4.5Z" fill="currentColor" stroke="none" />}
+      <path d="M4.5 17.5V3" />
+      <path d="M4.5 3.5h9.2l-2.1 3.6 2.1 3.6H4.5" fill={filled === true ? "currentColor" : "none"} />
+    </svg>
+  );
+}
+
 /** Figma's icon/chat asset: a speech bubble, used to leave feedback. */
 export function IconChat({ size = 26, ...props }: IconProps) {
   return (

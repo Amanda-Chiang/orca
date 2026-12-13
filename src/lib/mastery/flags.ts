@@ -1,5 +1,5 @@
 /** Struggle flags (docs/superpowers/specs/2026-11-04-weak-points-first-design.md). Pure. */
-import type { ConfusionEvent, FlagSource, FlagStrength, ObjectiveStatus } from "./types.ts";
+import type { ConfusionEvent, FlagSource, FlagStrength, ObjectiveState, ObjectiveStatus } from "./types.ts";
 
 /** A flag's strength follows from its source: only Claude's flag_check (connector) asks for a check; Claude's struggled flag is struggled like the rest. */
 export const FLAG_STRENGTH: Readonly<Record<FlagSource, FlagStrength>> = {
@@ -23,6 +23,16 @@ const OUT_OF_ROTATION: ReadonlySet<ObjectiveStatus> = new Set(["unseen", "verifi
 /** In rotation: struggled-flagged, missed or partly right, or mastered before the weak-points rules. */
 export function isInRotation(status: ObjectiveStatus): boolean {
   return !OUT_OF_ROTATION.has(status);
+}
+
+/** On the student's current or previous weak spots: in rotation, or a check waiting on one question. */
+export function isWeakSpot(status: ObjectiveStatus): boolean {
+  return isInRotation(status) || status === "check-due";
+}
+
+/** A manual mastery override clears the flag until the objective needs review again. */
+export function isFlaggedWeakSpot(state: Pick<ObjectiveState, "status" | "markedByStudent">): boolean {
+  return isWeakSpot(state.status) && !(state.markedByStudent && (state.status === "mastered" || state.status === "retired"));
 }
 
 /**

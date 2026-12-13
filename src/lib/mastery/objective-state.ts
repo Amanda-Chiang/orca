@@ -6,7 +6,7 @@
  */
 import { type Card, type Grade, Rating, type State, createEmptyCard, fsrs, generatorParameters } from "ts-fsrs";
 import { flagStrength } from "./flags.ts";
-import type { AnswerEvent, ConfusionEvent, EvidenceEvent, Help, MarkEvent, ObjectiveState, ObjectiveStatus, Outcome, SignalEvent, WorkEvent } from "./types.ts";
+import type { AnswerEvent, ConfusionEvent, EvidenceEvent, Help, MarkEvent, ObjectiveState, ObjectiveStatus, Outcome, SignalEvent, UnflagEvent, WorkEvent } from "./types.ts";
 
 export const MASTERY_RULES = {
   /** Credited answers needed for mastery. */
@@ -55,8 +55,9 @@ export const MASTERY_RULES = {
  * Version 4 (2026-11-10, cram mode): help (hint = assisted, shown = a miss), grader claude, work
  * and signal events, and the connector-struggled flag source.
  * Version 5 (2026-11-22, owner): the student can mark a weak spot mastered (MarkEvent, markedCheckDays).
+ * Version 6 (2026-12-13, owner): the student can un-flag a weak spot (UnflagEvent, applyUnflag).
  */
-export const RULES_VERSION = 5;
+export const RULES_VERSION = 6;
 
 /** Deterministic (no fuzz), day-based (no same-day learning steps; sessions are daily), capped at 60 days. */
 export const FSRS_PARAMETERS = Object.freeze(
@@ -477,6 +478,20 @@ export function applyMark(acc: ObjectiveAccumulator, e: MarkEvent): ObjectiveAcc
   };
 }
 
+/**
+ * The student un-flagged it (owner, 2026-12-13): out of rotation at once, so it reads unseen (or
+ * verified, if Orca once graded it fully right) and is never due; an open check, a missed check and
+ * the student's own mark go with it. Credit, the mastery bar and FSRS's memory estimate stay as they
+ * were (an un-flag isn't an answer): the next miss or flag puts it back in rotation as usual.
+ */
+export function applyUnflag(acc: ObjectiveAccumulator, e: UnflagEvent): ObjectiveAccumulator {
+  const t = timeOf(e);
+  if (acc.lastAt !== null && t < Date.parse(acc.lastAt)) {
+    throw new Error(`Evidence ${e.id} is older than the last event applied to objective ${e.objectiveId}; rebuild its state from the log`);
+  }
+  return { ...acc, lastAt: e.at, inRotation: false, checkOpen: false, missPending: false, missSessionId: null, markedByStudent: false };
+}
+
 /** One step of the fold for any event. */
 export function applyEvidence(acc: ObjectiveAccumulator, e: EvidenceEvent, options: ObjectiveStateOptions): ObjectiveAccumulator {
   switch (e.kind) {
@@ -490,6 +505,8 @@ export function applyEvidence(acc: ObjectiveAccumulator, e: EvidenceEvent, optio
       return applySignal(acc, e);
     case "mark":
       return applyMark(acc, e);
+    case "unflag":
+      return applyUnflag(acc, e);
   }
 }
 
