@@ -189,6 +189,24 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   with its minutes). `study_timer` (start, stop, discard, status) is the app's timer: `timerAction` in
   `src/lib/server/study-timer.ts` serves both it and `POST /api/study-timer`. The instructions have Claude change
   structure only as the student decides (a merge or reject confirmed first) and offer the timer once when a sitting starts.
+- **Chats, their course, and the recap (2026-12-12/13, owner; connector v0.9, twenty-four tools; plan
+  `docs/superpowers/plans/2026-12-12-chat-recap.md`):** a chat is Orca's own id, since MCP sessions don't identify one
+  (Claude.ai shares one across a user's chats). `connector_chats` (migration `20261214090000`) holds each chat with its
+  link, client, first and last call, and its course (`course_id`) or Orca off (`off_at`); ChatGPT's own conversation id
+  (`_meta["openai/session"]`) is kept as `external_id` and maps to a chat without asking. `course_state` hands out the id
+  and every tool takes it back as `chatId` (`src/lib/connector/chat.ts`: `resolveChat`, `chatGate`). A call in a chat
+  runs its tools on a service-role client whose `x-orca-chat` header (with the tool and request id) the database reads:
+  `private.stamp_chat` sets `chat_id` on ten tables (evidence, questions, materials, topics, objectives, exams, study
+  sessions, problem attempts, study timers, courses), once, on insert. `connector_changes` (`20261214090100`) records the
+  updates and deletes the server makes during a chat, with the tool and request id; short fields keep old and new
+  values, notes and settings only their column names. Refusals carry codes: `chat-id-missing`, `chat-id-unknown`,
+  `chat-course-unset`, `chat-course-other`, `chat-off`; `chatId: "none"` goes through untagged and is counted
+  (`connector.chat-none`). `set_chat_course` sets the chat's course as the student confirms it, or `"none"` for Orca off
+  (account-wide saves, `send_feedback` and `chat_recap` need no course). `chat_recap` (`src/lib/connector/recap.ts`,
+  `src/lib/server/connector/recap.ts`) shows what a chat did: weak spots added and still flagged, mastery replayed
+  before the chat and now, what it added and changed (labelled), timer minutes; every read pages past PostgREST's 1,000
+  rows and the rest is counted into `more`. The `study-session-recap` prompt asks for it. `session_id` stays
+  `connector:<day>` because the mastery rules read it. Assumptions in `docs/TO-DISCUSS.md`.
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
   so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its
@@ -656,7 +674,7 @@ All 11 Figma screens are built. Where things live:
   `POST /api/deep-review` when a deep review starts; questions marked `deep`, asked only there);
   `link.ts` is the link step (topic links from names and summaries, after each upload and from
   "Find connections" on the Atlas, `POST /api/relink`).
-- `src/lib/connector/mcp.ts` + `src/lib/server/connector.ts` — **the Claude connector** (2026-11-04, owner's pivot:
+- `src/lib/connector/mcp.ts` + `src/lib/server/connector.ts` (chats: `src/lib/connector/chat.ts`, `src/lib/server/connector/chats.ts`; the recap: `src/lib/connector/recap.ts`, `src/lib/server/connector/recap.ts`; v0.9 adds `set_chat_course` and `chat_recap`) — **the Claude connector** (2026-11-04, owner's pivot:
   Claude teaches in the chat the student already uses; Orca keeps score). An MCP server at `POST /api/mcp/<token>`
   (one JSON-RPC message per POST, no stream); `INSTRUCTIONS` scripts the session (setup questions, check first,
   `material_for` before teaching, Claude writes and grades in a cram, confidence before the reveal, never opens the

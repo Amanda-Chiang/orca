@@ -17,7 +17,26 @@ async function rpc(page: Page, url: string, method: string, params?: unknown) {
   return { status: res.status(), body: (await res.json().catch(() => null)) as { result?: { content?: Array<{ text: string }>; isError?: boolean; tools?: Array<{ name: string; description: string }>; protocolVersion?: string }; error?: { message: string } } | null };
 }
 const toolText = (r: Awaited<ReturnType<typeof rpc>>) => JSON.parse(r.body!.result!.content![0].text) as Record<string, unknown>;
-const call = (page: Page, url: string, name: string, args: unknown) => rpc(page, url, "tools/call", { name, arguments: args });
+const send = (page: Page, url: string, name: string, args: unknown) => rpc(page, url, "tools/call", { name, arguments: args });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** One chat per link, as Claude keeps one: started by course_state, set to the call's course, its id on every call. */
+const chats = new Map<string, { id: string; courseId: string | null }>();
+/** A tool call in the link's chat; `raw` sends the arguments as given (for the chat refusals themselves). */
+async function call(page: Page, url: string, name: string, args: Record<string, unknown>, opts: { raw?: boolean } = {}) {
+  if (opts.raw) return send(page, url, name, args);
+  let chat = chats.get(url);
+  if (!chat) {
+    const opened = toolText(await send(page, url, "course_state", {})).chat as { id: string; courseId: string | null };
+    chat = { id: opened.id, courseId: opened.courseId };
+    chats.set(url, chat);
+  }
+  const courseId = typeof args.courseId === "string" && UUID.test(args.courseId) ? args.courseId.toLowerCase() : null;
+  if (courseId && name !== "set_chat_course" && courseId !== chat.courseId) {
+    const set = await send(page, url, "set_chat_course", { chatId: chat.id, courseId });
+    if (!set.body?.result?.isError) chat.courseId = toolText(set).courseId as string | null;
+  }
+  return send(page, url, name, { ...args, chatId: chat.id });
+}
 
 /** Make a named link from Settings → AI connector and read its URL, shown once in the pop-up. */
 async function makeLink(page: Page, name: string): Promise<string> {
@@ -78,7 +97,7 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   const note = await page.request.post(url, { data: { jsonrpc: "2.0", method: "notifications/initialized" } });
   expect(note.status()).toBe(202);
   const tools = await rpc(page, url, "tools/list");
-  expect(tools.body!.result!.tools!.map((t) => t.name)).toEqual(["course_state", "next_questions", "set_exam", "set_course", "set_preferences", "send_feedback", "questions_for", "check_answer", "record_answer", "flag_check", "add_weak_spots", "calendar", "edit_topics", "edit_objectives", "study_timer", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
+  expect(tools.body!.result!.tools!.map((t) => t.name)).toEqual(["course_state", "next_questions", "set_exam", "set_course", "set_preferences", "send_feedback", "set_chat_course", "chat_recap", "questions_for", "check_answer", "record_answer", "flag_check", "add_weak_spots", "calendar", "edit_topics", "edit_objectives", "study_timer", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
   // course_state names the student's courses, so Claude finds Orca for a pasted problem without the server's instructions.
   expect(tools.body!.result!.tools!.find((t) => t.name === "course_state")!.description).toContain('courses in Orca: "Logic Fixture"');
 
