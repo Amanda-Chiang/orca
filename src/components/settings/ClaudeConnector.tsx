@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { LINK_NAME_MAX, parseLinkName } from "@/lib/connector/link-name";
 import { ConnectionTile, SetupDialog } from "./ConnectionTile";
+import { useConnection } from "./connections";
 
 interface Link {
   id: string;
@@ -21,22 +22,10 @@ const field = "h-[36px] w-full rounded-[12px] border-2 border-alice-deep bg-parc
  * and each link is renamed or disconnected on its own.
  */
 export function ClaudeConnectorCard() {
-  const [links, setLinks] = useState<Link[] | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const { status, failed, setStatus } = useConnection("connector");
+  const links: Link[] | null = status?.links ?? null;
+  const setLinks = (change: (all: Link[]) => Link[]) => setStatus((s) => ({ links: change(s.links) }));
   const [making, setMaking] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    (async () => {
-      const res = await fetch("/api/connector", { cache: "no-store" });
-      if (!live) return;
-      if (!res.ok) return setProblem("Couldn't read your links.");
-      setLinks(((await res.json()) as { links: Link[] }).links);
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
 
   const count = links?.length ?? 0;
   return (
@@ -55,8 +44,8 @@ export function ClaudeConnectorCard() {
                   <LinkRow
                     key={link.id}
                     link={link}
-                    onRenamed={(renamed) => setLinks((all) => all?.map((l) => (l.id === renamed.id ? renamed : l)) ?? null)}
-                    onDisconnected={() => setLinks((all) => all?.filter((l) => l.id !== link.id) ?? null)}
+                    onRenamed={(renamed) => setLinks((all) => all.map((l) => (l.id === renamed.id ? renamed : l)))}
+                    onDisconnected={() => setLinks((all) => all.filter((l) => l.id !== link.id))}
                   />
                 ))}
               </ul>
@@ -68,9 +57,9 @@ export function ClaudeConnectorCard() {
             New link
           </Button>
         }
-        problem={problem}
+        problem={failed ? "Couldn't read your links." : null}
       />
-      <NewLinkDialog open={making} onClose={() => setMaking(false)} onMade={(link) => setLinks((all) => [link, ...(all ?? [])])} />
+      <NewLinkDialog open={making} onClose={() => setMaking(false)} onMade={(link) => setLinks((all) => [link, ...all])} />
     </>
   );
 }

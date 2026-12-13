@@ -21,6 +21,7 @@ import { CanvasConnectionCard } from "@/components/settings/CanvasConnection";
 import { ClaudeConnectorCard } from "@/components/settings/ClaudeConnector";
 import { FeedbackCard } from "@/components/settings/FeedbackCard";
 import { NotionConnectionCard } from "@/components/settings/NotionConnection";
+import { ConnectionsProvider } from "@/components/settings/connections";
 import { fadeSwap, fadeUp, stagger } from "@/lib/motion";
 import { Button } from "@/components/ui/Button";
 import { InfoTip } from "@/components/ui/InfoTip";
@@ -58,9 +59,12 @@ export default function SettingsPage() {
         <BackButton />
         <h1 className="text-[32px] font-bold leading-none text-prussian">Settings</h1>
       </header>
-      <Suspense>
-        <SettingsBody />
-      </Suspense>
+      {/* Connections load as Settings opens, whichever section is shown, so that tab is ready when opened. */}
+      <ConnectionsProvider>
+        <Suspense>
+          <SettingsBody />
+        </Suspense>
+      </ConnectionsProvider>
     </Screen>
   );
 }

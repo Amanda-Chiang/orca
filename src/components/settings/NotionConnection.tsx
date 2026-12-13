@@ -1,16 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useConnection } from "./connections";
 import { Button } from "@/components/ui/Button";
 import { ConfirmRow, ConnectionTile, SetupDialog } from "./ConnectionTile";
-
-interface Status {
-  connected: boolean;
-  workspaceName: string | null;
-  botName: string | null;
-  lastUsedAt: string | null;
-}
 
 const field = "h-[40px] w-full rounded-[12px] border-2 border-alice-deep bg-parchment px-[12px] text-[14px] font-semibold text-prussian outline-none focus:border-wisteria";
 
@@ -19,26 +13,13 @@ const field = "h-[40px] w-full rounded-[12px] border-2 border-alice-deep bg-parc
  * Connected, the pages they share with the integration can be imported from `/import/notion`.
  */
 export function NotionConnectionCard() {
-  const [status, setStatus] = useState<Status | null>(null);
+  const { status, failed, setStatus } = useConnection("notion");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   /** The steps and the secret, in a pop-up so the tile stays small. */
   const [setup, setSetup] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    (async () => {
-      const res = await fetch("/api/notion", { cache: "no-store" });
-      if (!live) return;
-      if (!res.ok) return setProblem("Couldn't read the Notion connection.");
-      setStatus((await res.json()) as Status);
-    })();
-    return () => {
-      live = false;
-    };
-  }, []);
 
   const connect = async () => {
     setBusy(true);
@@ -110,7 +91,7 @@ export function NotionConnectionCard() {
             </ConfirmRow>
           ) : undefined
         }
-        problem={setup ? null : problem}
+        problem={setup ? null : (problem ?? (failed ? "Couldn't read the Notion connection." : null))}
       />
       <SetupDialog open={setup} title="Connect Notion" onClose={() => setSetup(false)} data-part="notion-setup-dialog">
         <ol className="flex list-decimal flex-col gap-[2px] pl-[18px] text-[13px] font-medium text-prussian">

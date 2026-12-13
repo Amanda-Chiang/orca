@@ -30,7 +30,7 @@ import { type TopUpStatus, useTopUp } from "@/hooks/useTopUp";
 import { goBack } from "@/lib/nav-history";
 import { RateAnswered, RateUnanswered } from "./RateQuestion";
 import { shuffleChoices } from "@/lib/shuffle-choices";
-import { FeedbackPrompt } from "@/components/feedback/FeedbackPrompt";
+import { FeedbackButton } from "@/components/feedback/FeedbackButton";
 import { QuizEnd } from "@/components/quiz/QuizEnd";
 import { type PastAnswer, PastQuestion } from "@/components/quiz/PastQuestion";
 import { Pill } from "@/components/review/parts";
@@ -590,7 +590,10 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         extra={
           <>
             <TopUpNote status={topUp.status} />
-            <FeedbackPrompt spot="session-end" question="How was this session?" className="mt-[10px] w-full max-w-[520px] text-left" />
+            <div className="mt-[14px] flex items-center justify-center gap-[12px] text-[14px] font-semibold text-wisteria-deep" data-part="session-feedback">
+              <span>Leave feedback for Orca?</span>
+              <FeedbackButton spot="session-end" question="How was this session?" />
+            </div>
           </>
         }
         correct={correct}

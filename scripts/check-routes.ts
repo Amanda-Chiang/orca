@@ -64,6 +64,7 @@ async function signedOut() {
     ["GET", "/api/study-time"],
     ["GET", `/api/study-log?courseId=${anyId}`],
     ["GET", "/api/usage"],
+    ["GET", "/api/connections"],
     ["GET", "/api/connector"],
     ["POST", "/api/connector", { name: "Claude" }],
     ["PATCH", `/api/connector/${anyId}`, { name: "Claude" }],

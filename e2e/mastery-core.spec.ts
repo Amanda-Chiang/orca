@@ -40,6 +40,12 @@ test.describe("a course with uploaded questions", () => {
       await page.getByRole("button", { name: i === 4 ? "Finish" : "Continue" }).click();
     }
     await expect(page.locator("[data-part=quiz-end-summary]")).toBeVisible();
+    await page.locator("[data-part=session-feedback]").getByRole("button", { name: "Leave feedback" }).click();
+    const feedback = page.getByRole("dialog", { name: "Leave feedback for Orca", exact: true });
+    await expect(feedback.locator('[data-spot="session-end"]')).toBeVisible();
+    await expect(feedback.getByText("How was this session?", { exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(feedback).toBeHidden();
     const evidence = await storedEvidence(page, student);
     expect(evidence.map((e) => [e.outcome, e.source])).toEqual(Array.from({ length: 5 }, () => ["incorrect", "quick-review"]));
     expect(new Set(evidence.map((e) => e.objectiveId)).size).toBe(3);

@@ -301,11 +301,15 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   reusable pieces: `ui/AnchoredBubble` (a popover pointing at an element, placed by `src/lib/anchor-geometry.ts`),
   `ui/Spotlight`, `ui/Kbd`, `ui/InlineConfirm`, `Button size="xs"`, `useElementBox`.
 - **Feedback and activity** (2026-11-25, owner: before Orca goes public): a small inline prompt
-  (`src/components/feedback/FeedbackPrompt.tsx`: one line, a thumb, an optional note, X) after a
-  session (QuizEnd), on the built upload card opened from a toast, under a practice test's timed score,
+  (`src/components/feedback/FeedbackPrompt.tsx`: one line, a thumb, an optional note, X) on the
+  built upload card opened from a toast, under a practice test's timed score,
   and always in Settings → Feedback (`FeedbackCard`). Answers and dismissals go to `app_feedback`
   (migration `20261125110000`, server-only; `POST /api/feedback`, `GET /api/feedback` says where each
   spot stands; a spot stops asking once answered or dismissed `LIMITS.feedbackDismissals` times).
+  `FeedbackButton` opens that same form in the existing `SetupDialog`: left of the bottom-right
+  navigation icons and beside “Leave feedback for Orca?” on every quiz/dive end screen (`QuizEnd`).
+  It uses the Figma chat-bubble asset (`IconChat`). Explicit buttons stay available after prior
+  answers or dismissals; navigation uses the existing `settings` spot, session ends `session-end`.
   The heartbeat also marks the UTC day in `activity_days` (`touch_activity`, backfilled from older
   rows); `/admin/feedback` lists what students said with active / came back / dropped off counts
   (`admin_activity_summary`), and each account's admin page shows its 90-day strip and gaps
