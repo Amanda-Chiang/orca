@@ -78,7 +78,7 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
     const studentId = student.id;
     const linkId = student.linkId;
     const agent = connectorClient(request.headers.get("user-agent"));
-    const chats = chatStore(db, studentId, linkId);
+    const chats = chatStore(db, studentId, linkId, requestId);
     // A call in a chat gets a client that names it (and the tool and request) to the database; others share db.
     const toolsAt = (chatId: string | null, tool: string) => {
       if (!chatId) return connectorTools(db, studentId, undefined, linkId);
@@ -94,13 +94,11 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
       } else if (o.kind === "session") {
         logEvent("info", "integration.session", { ...base, ids: { linkId }, data: { client: connectorClient(o.client) } });
       } else if (o.kind === "chat") {
-        // How the call found its chat (or the refusal code); "given" is just the chat named, not a change.
+        // How the call found its chat (or the refusal code). A new chat's connector.chat line is the chat store's.
         if (o.chatId) callChat = { chatId: o.chatId };
         log.set({ chatHow: o.how, ...callChat });
         if (o.how === "none") {
           logEvent("warn", "connector.chat-none", { ...base, ids: { linkId }, reason: "chat-none", data: { tool: knownTool(o.tool) } });
-        } else if ((o.how === "started" || o.how === "external") && o.chatId) {
-          logEvent("info", "connector.chat", { ...base, ids: { chatId: o.chatId, linkId }, data: { how: o.how, client: o.how === "external" ? "chatgpt" : agent } });
         }
       } else if (o.kind === "chat-course") {
         logEvent("info", "connector.chat", { ...base, courseId: o.courseId, ids: { chatId: o.chatId, linkId }, data: { how: o.courseId ? "course" : "off", client: agent } });

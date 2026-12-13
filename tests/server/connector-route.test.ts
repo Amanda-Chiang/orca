@@ -391,11 +391,17 @@ test("chatRecap reads the chat's rows, labels its changes, leaves deleted course
         assert.ok(!/(^|,)(before|after)(,|$)/.test(q.get("select") ?? ""), "connector_changes' before/after aren't read whole");
         return Response.json([{ table_name: "topics", row_id: topic, course_id: course, op: "update", columns: ["name"], before_name: "Caches", before_title: null, after_name: "Cache memory", after_title: null, after_date: null, after_cramming: null, after_review: null, after_merged_into: null, after_topic_id: null, at: "2026-12-13T10:20:00+00:00", tool: "edit_topics" }]);
       case "courses":
-        // A deleted course answers nothing to a live-course read (deleted_at=is.null).
-        if (q.get("deleted_at") === "is.null" && (q.get("id") === `eq.${gone}` || (courseDeleted && q.get("id") === `eq.${course}`))) return Response.json([]);
+        // The live-course read (deleted_at=is.null, ids in a list) leaves out the gone course, and the chat's once deleted.
+        if (q.get("deleted_at") === "is.null" && q.get("id")?.startsWith("in.")) {
+          const asked = (q.get("id") ?? "").replace(/^in\.\(|\)$/g, "").split(",");
+          return Response.json(asked.filter((id) => id !== gone && !(courseDeleted && id === course)).map((id) => ({ id })));
+        }
         return Response.json(byChat ? [] : [{ id: course, name: "Computer Systems" }]);
       case "topics":
         return Response.json(byChat ? [] : [{ id: topic, name: "Cache memory" }]);
+      case "study_timers":
+        // A 30-minute timer the chat ran in its course, shown once that course is deleted (it mustn't count then).
+        return Response.json(byChat && courseDeleted ? [{ id: "d0000000-0000-4000-8000-000000000006", course_id: course, exam_id: null, started_at: "2026-12-13T10:00:00+00:00", ended_at: "2026-12-13T10:30:00+00:00" }] : []);
       case "rpc/course_structure":
         if (courseDeleted) return Response.json(null);
         return Response.json({
@@ -442,6 +448,8 @@ test("chatRecap reads the chat's rows, labels its changes, leaves deleted course
     const deleted = await tools.chatRecap(chatId);
     assert.ok(!("error" in deleted));
     assert.deepEqual(deleted.courses, [], "the chat's course was deleted: left out");
+    assert.equal(deleted.chat.courseId, null, "and the chat is shown with no course");
+    assert.equal(deleted.timerMinutes, 0, "a timer in the deleted course doesn't count");
     assert.ok(paths.some((p) => p.startsWith("evidence_events?") && !p.includes("course_id=")), "with its course deleted, the recap reads the whole chat");
     courseDeleted = false;
 

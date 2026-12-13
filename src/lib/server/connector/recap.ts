@@ -59,13 +59,15 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
     await db.from("connector_chats").select("id, first_call_at, last_call_at, client, connector_token_id, course_id, off_at").eq("owner_id", ownerId).eq("id", chatId).maybeSingle(),
   );
   if (!chat) return { error: "No such chat.", code: "no-chat" };
-  // The asked course, else the chat's own; a deleted one is no course (asked: refused; the chat's: every course).
-  let scope = courseId ?? chat.course_id ?? null;
-  if (scope) {
-    const live = must("course", await db.from("courses").select("id").eq("owner_id", ownerId).eq("id", scope).is("deleted_at", null).maybeSingle());
-    if (!live && courseId) return { error: "No such course.", code: "no-course" };
-    if (!live) scope = null;
-  }
+  // The asked course, else the chat's own. A deleted course is no course: asked, it's refused; the chat's, the
+  // recap covers every course the chat touched and says the chat has none.
+  const wanted = [...new Set([courseId, chat.course_id].filter((c): c is string => !!c))];
+  const live = new Set(
+    wanted.length ? (must("courses", await db.from("courses").select("id").eq("owner_id", ownerId).in("id", wanted).is("deleted_at", null)) ?? []).map((r) => r.id) : [],
+  );
+  if (courseId && !live.has(courseId)) return { error: "No such course.", code: "no-course" };
+  const chatCourse = chat.course_id && live.has(chat.course_id) ? chat.course_id : null;
+  const scope = courseId ?? chatCourse;
   const more = { n: 0 };
 
   const link = async () => {
@@ -285,7 +287,8 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
   }
   const account = { changes: cut(changeRows.filter((c) => c.courseId === null).map((c) => changeLabel(c, names)), more) };
 
-  const timerMinutes = timerRows.reduce((sum, t) => sum + timerLine({ id: t.id, courseId: t.course_id, examId: t.exam_id, startedAt: t.started_at, endedAt: t.ended_at }, now).minutes, 0);
+  // Timers in a deleted course are left out, as its course entry is.
+  const timerMinutes = timerRows.filter((t) => per.get(t.course_id)?.view).reduce((sum, t) => sum + timerLine({ id: t.id, courseId: t.course_id, examId: t.exam_id, startedAt: t.started_at, endedAt: t.ended_at }, now).minutes, 0);
   const recap: ChatRecap = {
     chat: {
       id: chat.id,
@@ -293,7 +296,7 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
       lastCallAt: chat.last_call_at,
       client: chat.client === "claude" || chat.client === "chatgpt" ? chat.client : null,
       link: linkName,
-      courseId: chat.course_id,
+      courseId: chatCourse,
       off: chat.off_at !== null,
     },
     coursesCreated: cut(createdRows.map((r) => ({ id: r.id, name: r.name })), more),

@@ -6,7 +6,8 @@
 -- writes carry no header (and a student's session is ignored), so their chat_id is null.
 
 -- Rollout: everything here changes only the catalog (a nullable column with no default, foreign keys NOT VALID,
--- triggers), so the ten tables' locks are held for milliseconds and nothing is scanned under them. The foreign
+-- triggers), so the ten tables' locks are held for milliseconds and none of them is scanned (only connector_tokens, a few
+-- rows, gets an index for its new unique key). The foreign
 -- keys are validated by 20261214090200, under a lock that doesn't block reads or writes. Still, fail fast rather
 -- than queue every read behind a slow query while waiting for a lock.
 set lock_timeout = '5s';

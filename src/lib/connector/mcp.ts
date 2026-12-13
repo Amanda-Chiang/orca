@@ -2040,7 +2040,7 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         const recap = await tools.chatRecap(chat.id, courseId);
         if ("error" in recap) return refused(recap.code ?? "refused", recap.error);
         const sum = (f: (c: ChatRecap["courses"][number]) => number) => recap.courses.reduce((n, c) => n + f(c), 0);
-        observe({ kind: "recap", chatId: chat.id, courseId: courseId ?? chat.courseId, courses: recap.courses.length, moves: sum((c) => c.mastery.length), changes: sum((c) => c.changes.length) + recap.account.changes.length, more: recap.more });
+        observe({ kind: "recap", chatId: chat.id, courseId: courseId ?? recap.chat.courseId, courses: recap.courses.length, moves: sum((c) => c.mastery.length), changes: sum((c) => c.changes.length) + recap.account.changes.length, more: recap.more });
         return toolText(recap);
       }
       case "questions_for": {
