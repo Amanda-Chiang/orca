@@ -80,7 +80,7 @@ function ConnectorRequest() {
   const section = useSearchParams().get("section");
   if (section !== "connections") return null;
   return (
-    <div className="flex min-w-0 items-center gap-[12px] px-[4px]" data-part="connector-request">
+    <div className="flex min-w-0 self-end items-center gap-[12px] px-[4px]" data-part="connector-request">
       <p className="text-[14px] font-medium text-wisteria-deep">
         Missing a connector you&apos;d use?{" "}
         <FeedbackButton variant="text" label="Request a connector" question="Which connector would you use?" noteTemplate="Request connector for " />
