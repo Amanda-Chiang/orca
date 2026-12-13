@@ -41,7 +41,8 @@ import { type EvidenceRow, type SnapshotRow, eventFromRow } from "./rows.ts";
 type Tables = Database["public"]["Tables"];
 type Row<K extends keyof Tables> = Tables[K]["Row"];
 /** A save_structure row: the table's columns without the owner, course and creation time, which the function sets. */
-type StructureRow<K extends keyof Tables> = Omit<Row<K>, "owner_id" | "course_id" | "created_at">;
+// chat_id is stamped by the database (stamp_chat); app code never writes it, so the row types leave it out.
+type StructureRow<K extends keyof Tables> = Omit<Row<K>, "owner_id" | "course_id" | "created_at" | "chat_id">;
 
 const json = (v: unknown) => v as Json;
 /** For NOT NULL jsonb columns. */
@@ -76,7 +77,7 @@ export function defaultsToRow(config: ReviewConfig) {
 
 /* ── Courses ── */
 
-export function courseToRow(c: Course, config: ReviewConfig | null, schedule: CourseSchedule | null): Omit<Row<"courses">, "owner_id" | "created_at" | "orca_notes" | "deleted_at" | "structure_revision" | "upload_sequence"> {
+export function courseToRow(c: Course, config: ReviewConfig | null, schedule: CourseSchedule | null): Omit<Row<"courses">, "owner_id" | "created_at" | "chat_id" | "orca_notes" | "deleted_at" | "structure_revision" | "upload_sequence"> {
   return {
     id: c.id,
     slug: c.slug,
@@ -350,7 +351,7 @@ export function isEmpty(rows: StructureRows): boolean {
 
 /* ── Activity ── */
 
-export function materialToRow(m: Material): Omit<Row<"materials">, "owner_id" | "created_at"> {
+export function materialToRow(m: Material): Omit<Row<"materials">, "owner_id" | "created_at" | "chat_id"> {
   return {
     id: m.id,
     course_id: m.courseId,
@@ -425,7 +426,7 @@ export function calendarFromRow(r: Row<"calendar_events">): CalendarEvent {
   return { id: r.id, date: r.date, kind: r.kind as CalendarEvent["kind"], title: r.title, ...(r.course_id !== null ? { courseId: r.course_id } : {}) };
 }
 
-export function examToRow(e: Exam): Omit<Row<"exams">, "owner_id" | "created_at"> {
+export function examToRow(e: Exam): Omit<Row<"exams">, "owner_id" | "created_at" | "chat_id"> {
   return { id: e.id, course_id: e.courseId, title: e.title, date: e.date, topic_ids: e.topicIds, cramming: e.cramming, scope: json(e.scope) };
 }
 

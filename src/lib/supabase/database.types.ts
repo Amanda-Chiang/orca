@@ -95,6 +95,31 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"connector_chats": {
+                  Row: {
+                    "client": string | null,"connector_token_id": string | null,"course_id": string | null,"external_id": string | null,"first_call_at": string,"id": string,"last_call_at": string,"off_at": string | null,"owner_id": string
+                  }
+                  Insert: {
+                    "client"?: string | null,"connector_token_id"?: string | null,"course_id"?: string | null,"external_id"?: string | null,"first_call_at"?: string,"id"?: string,"last_call_at"?: string,"off_at"?: string | null,"owner_id": string
+                  }
+                  Update: {
+                    "client"?: string | null,"connector_token_id"?: string | null,"course_id"?: string | null,"external_id"?: string | null,"first_call_at"?: string,"id"?: string,"last_call_at"?: string,"off_at"?: string | null,"owner_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "connector_chats_connector_token_id_owner_id_fkey"
+      columns: ["connector_token_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_tokens"
+      referencedColumns: ["id","owner_id"]
+    },{
+      foreignKeyName: "connector_chats_course_id_owner_id_fkey"
+      columns: ["course_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "courses"
+      referencedColumns: ["id","owner_id"]
+    }
+                  ]
                 },"connector_tokens": {
                   Row: {
                     "created_at": string,"disconnected_at": string | null,"id": string,"last_used_at": string | null,"name": string,"owner_id": string,"token_hash": string
@@ -110,29 +135,41 @@ isOneToOne: false
                   ]
                 },"courses": {
                   Row: {
-                    "created_at": string,"deleted_at": string | null,"id": string,"name": string,"orca_notes": string | null,"owner_id": string,"pos_x": number,"pos_y": number,"review_config": Json | null,"schedule": Json | null,"short": string,"slug": string,"structure_revision": number,"trail": string | null,"upload_sequence": number,"variant": string
+                    "chat_id": string | null,"created_at": string,"deleted_at": string | null,"id": string,"name": string,"orca_notes": string | null,"owner_id": string,"pos_x": number,"pos_y": number,"review_config": Json | null,"schedule": Json | null,"short": string,"slug": string,"structure_revision": number,"trail": string | null,"upload_sequence": number,"variant": string
                   }
                   Insert: {
-                    "created_at"?: string,"deleted_at"?: string | null,"id": string,"name": string,"orca_notes"?: string | null,"owner_id"?: string,"pos_x": number,"pos_y": number,"review_config"?: Json | null,"schedule"?: Json | null,"short": string,"slug": string,"structure_revision"?: number,"trail"?: string | null,"upload_sequence"?: number,"variant": string
+                    "chat_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"id": string,"name": string,"orca_notes"?: string | null,"owner_id"?: string,"pos_x": number,"pos_y": number,"review_config"?: Json | null,"schedule"?: Json | null,"short": string,"slug": string,"structure_revision"?: number,"trail"?: string | null,"upload_sequence"?: number,"variant": string
                   }
                   Update: {
-                    "created_at"?: string,"deleted_at"?: string | null,"id"?: string,"name"?: string,"orca_notes"?: string | null,"owner_id"?: string,"pos_x"?: number,"pos_y"?: number,"review_config"?: Json | null,"schedule"?: Json | null,"short"?: string,"slug"?: string,"structure_revision"?: number,"trail"?: string | null,"upload_sequence"?: number,"variant"?: string
-                  }
-                  Relationships: [
-                    
-                  ]
-                },"evidence_events": {
-                  Row: {
-                    "at": string,"basis": string | null,"confidence": number | null,"course_id": string,"error_type": string | null,"flag_source": string | null,"grader": string | null,"grader_note": Json | null,"help": string | null,"id": string,"kind": string,"material_id": string | null,"note": string | null,"objective_id": string,"outcome": string | null,"owner_id": string,"page": number | null,"problem": string | null,"question_id": string | null,"session_id": string | null,"signal": string | null,"source": string | null,"tier": string | null,"topic_id": string
-                  }
-                  Insert: {
-                    "at": string,"basis"?: string | null,"confidence"?: number | null,"course_id": string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id": string,"kind": string,"material_id"?: string | null,"note"?: string | null,"objective_id": string,"outcome"?: string | null,"owner_id": string,"page"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id": string
-                  }
-                  Update: {
-                    "at"?: string,"basis"?: string | null,"confidence"?: number | null,"course_id"?: string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"note"?: string | null,"objective_id"?: string,"outcome"?: string | null,"owner_id"?: string,"page"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id"?: string
+                    "chat_id"?: string | null,"created_at"?: string,"deleted_at"?: string | null,"id"?: string,"name"?: string,"orca_notes"?: string | null,"owner_id"?: string,"pos_x"?: number,"pos_y"?: number,"review_config"?: Json | null,"schedule"?: Json | null,"short"?: string,"slug"?: string,"structure_revision"?: number,"trail"?: string | null,"upload_sequence"?: number,"variant"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "courses_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    }
+                  ]
+                },"evidence_events": {
+                  Row: {
+                    "at": string,"basis": string | null,"chat_id": string | null,"confidence": number | null,"course_id": string,"error_type": string | null,"flag_source": string | null,"grader": string | null,"grader_note": Json | null,"help": string | null,"id": string,"kind": string,"material_id": string | null,"note": string | null,"objective_id": string,"outcome": string | null,"owner_id": string,"page": number | null,"problem": string | null,"question_id": string | null,"session_id": string | null,"signal": string | null,"source": string | null,"tier": string | null,"topic_id": string
+                  }
+                  Insert: {
+                    "at": string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id": string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id": string,"kind": string,"material_id"?: string | null,"note"?: string | null,"objective_id": string,"outcome"?: string | null,"owner_id": string,"page"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id": string
+                  }
+                  Update: {
+                    "at"?: string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id"?: string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"note"?: string | null,"objective_id"?: string,"outcome"?: string | null,"owner_id"?: string,"page"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "evidence_events_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "evidence_events_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -166,16 +203,22 @@ isOneToOne: false
                   ]
                 },"exams": {
                   Row: {
-                    "course_id": string,"cramming": boolean,"created_at": string,"date": string,"id": string,"owner_id": string,"scope": Json | null,"title": string,"topic_ids": (string)[]
+                    "chat_id": string | null,"course_id": string,"cramming": boolean,"created_at": string,"date": string,"id": string,"owner_id": string,"scope": Json | null,"title": string,"topic_ids": (string)[]
                   }
                   Insert: {
-                    "course_id": string,"cramming"?: boolean,"created_at"?: string,"date": string,"id": string,"owner_id"?: string,"scope"?: Json | null,"title": string,"topic_ids"?: (string)[]
+                    "chat_id"?: string | null,"course_id": string,"cramming"?: boolean,"created_at"?: string,"date": string,"id": string,"owner_id"?: string,"scope"?: Json | null,"title": string,"topic_ids"?: (string)[]
                   }
                   Update: {
-                    "course_id"?: string,"cramming"?: boolean,"created_at"?: string,"date"?: string,"id"?: string,"owner_id"?: string,"scope"?: Json | null,"title"?: string,"topic_ids"?: (string)[]
+                    "chat_id"?: string | null,"course_id"?: string,"cramming"?: boolean,"created_at"?: string,"date"?: string,"id"?: string,"owner_id"?: string,"scope"?: Json | null,"title"?: string,"topic_ids"?: (string)[]
                   }
                   Relationships: [
                     {
+      foreignKeyName: "exams_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "exams_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -217,16 +260,22 @@ isOneToOne: false
                   ]
                 },"materials": {
                   Row: {
-                    "assigned": string | null,"content_hash": string | null,"course_id": string,"created_at": string,"due": string | null,"error": string | null,"filename": string,"handwritten": boolean,"held_back": boolean,"hidden_text": Json | null,"id": string,"mime": string | null,"owner_id": string,"reading_since": string | null,"reflect": boolean,"reflection": Json | null,"size_bytes": number | null,"status": string,"storage_path": string | null,"type": string
+                    "assigned": string | null,"chat_id": string | null,"content_hash": string | null,"course_id": string,"created_at": string,"due": string | null,"error": string | null,"filename": string,"handwritten": boolean,"held_back": boolean,"hidden_text": Json | null,"id": string,"mime": string | null,"owner_id": string,"reading_since": string | null,"reflect": boolean,"reflection": Json | null,"size_bytes": number | null,"status": string,"storage_path": string | null,"type": string
                   }
                   Insert: {
-                    "assigned"?: string | null,"content_hash"?: string | null,"course_id": string,"created_at"?: string,"due"?: string | null,"error"?: string | null,"filename": string,"handwritten"?: boolean,"held_back"?: boolean,"hidden_text"?: Json | null,"id": string,"mime"?: string | null,"owner_id"?: string,"reading_since"?: string | null,"reflect"?: boolean,"reflection"?: Json | null,"size_bytes"?: number | null,"status"?: string,"storage_path"?: string | null,"type": string
+                    "assigned"?: string | null,"chat_id"?: string | null,"content_hash"?: string | null,"course_id": string,"created_at"?: string,"due"?: string | null,"error"?: string | null,"filename": string,"handwritten"?: boolean,"held_back"?: boolean,"hidden_text"?: Json | null,"id": string,"mime"?: string | null,"owner_id"?: string,"reading_since"?: string | null,"reflect"?: boolean,"reflection"?: Json | null,"size_bytes"?: number | null,"status"?: string,"storage_path"?: string | null,"type": string
                   }
                   Update: {
-                    "assigned"?: string | null,"content_hash"?: string | null,"course_id"?: string,"created_at"?: string,"due"?: string | null,"error"?: string | null,"filename"?: string,"handwritten"?: boolean,"held_back"?: boolean,"hidden_text"?: Json | null,"id"?: string,"mime"?: string | null,"owner_id"?: string,"reading_since"?: string | null,"reflect"?: boolean,"reflection"?: Json | null,"size_bytes"?: number | null,"status"?: string,"storage_path"?: string | null,"type"?: string
+                    "assigned"?: string | null,"chat_id"?: string | null,"content_hash"?: string | null,"course_id"?: string,"created_at"?: string,"due"?: string | null,"error"?: string | null,"filename"?: string,"handwritten"?: boolean,"held_back"?: boolean,"hidden_text"?: Json | null,"id"?: string,"mime"?: string | null,"owner_id"?: string,"reading_since"?: string | null,"reflect"?: boolean,"reflection"?: Json | null,"size_bytes"?: number | null,"status"?: string,"storage_path"?: string | null,"type"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "materials_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "materials_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -300,16 +349,22 @@ isOneToOne: false
                   ]
                 },"objectives": {
                   Row: {
-                    "added_by": string | null,"archived_with_material": boolean,"archived_with_topic": boolean,"course_id": string,"created_at": string,"description": string,"id": string,"material_id": string | null,"merged_into": string | null,"name": string,"origin": string,"owner_id": string,"review": string,"run_id": string | null,"signals": NonNullable<Json>,"topic_id": string,"uncertain": Json | null
+                    "added_by": string | null,"archived_with_material": boolean,"archived_with_topic": boolean,"chat_id": string | null,"course_id": string,"created_at": string,"description": string,"id": string,"material_id": string | null,"merged_into": string | null,"name": string,"origin": string,"owner_id": string,"review": string,"run_id": string | null,"signals": NonNullable<Json>,"topic_id": string,"uncertain": Json | null
                   }
                   Insert: {
-                    "added_by"?: string | null,"archived_with_material"?: boolean,"archived_with_topic"?: boolean,"course_id": string,"created_at"?: string,"description": string,"id": string,"material_id"?: string | null,"merged_into"?: string | null,"name": string,"origin": string,"owner_id"?: string,"review": string,"run_id"?: string | null,"signals"?: NonNullable<Json>,"topic_id": string,"uncertain"?: Json | null
+                    "added_by"?: string | null,"archived_with_material"?: boolean,"archived_with_topic"?: boolean,"chat_id"?: string | null,"course_id": string,"created_at"?: string,"description": string,"id": string,"material_id"?: string | null,"merged_into"?: string | null,"name": string,"origin": string,"owner_id"?: string,"review": string,"run_id"?: string | null,"signals"?: NonNullable<Json>,"topic_id": string,"uncertain"?: Json | null
                   }
                   Update: {
-                    "added_by"?: string | null,"archived_with_material"?: boolean,"archived_with_topic"?: boolean,"course_id"?: string,"created_at"?: string,"description"?: string,"id"?: string,"material_id"?: string | null,"merged_into"?: string | null,"name"?: string,"origin"?: string,"owner_id"?: string,"review"?: string,"run_id"?: string | null,"signals"?: NonNullable<Json>,"topic_id"?: string,"uncertain"?: Json | null
+                    "added_by"?: string | null,"archived_with_material"?: boolean,"archived_with_topic"?: boolean,"chat_id"?: string | null,"course_id"?: string,"created_at"?: string,"description"?: string,"id"?: string,"material_id"?: string | null,"merged_into"?: string | null,"name"?: string,"origin"?: string,"owner_id"?: string,"review"?: string,"run_id"?: string | null,"signals"?: NonNullable<Json>,"topic_id"?: string,"uncertain"?: Json | null
                   }
                   Relationships: [
                     {
+      foreignKeyName: "objectives_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "objectives_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -638,16 +693,22 @@ isOneToOne: false
                   ]
                 },"problem_attempts": {
                   Row: {
-                    "at": string,"cold": boolean,"course_id": string,"error_note": string | null,"exam_id": string,"id": string,"minutes": number | null,"mock_material_id": string | null,"out_of": number | null,"outcome": string,"owner_id": string,"points": number | null,"type_id": string
+                    "at": string,"chat_id": string | null,"cold": boolean,"course_id": string,"error_note": string | null,"exam_id": string,"id": string,"minutes": number | null,"mock_material_id": string | null,"out_of": number | null,"outcome": string,"owner_id": string,"points": number | null,"type_id": string
                   }
                   Insert: {
-                    "at"?: string,"cold"?: boolean,"course_id": string,"error_note"?: string | null,"exam_id": string,"id"?: string,"minutes"?: number | null,"mock_material_id"?: string | null,"out_of"?: number | null,"outcome": string,"owner_id": string,"points"?: number | null,"type_id": string
+                    "at"?: string,"chat_id"?: string | null,"cold"?: boolean,"course_id": string,"error_note"?: string | null,"exam_id": string,"id"?: string,"minutes"?: number | null,"mock_material_id"?: string | null,"out_of"?: number | null,"outcome": string,"owner_id": string,"points"?: number | null,"type_id": string
                   }
                   Update: {
-                    "at"?: string,"cold"?: boolean,"course_id"?: string,"error_note"?: string | null,"exam_id"?: string,"id"?: string,"minutes"?: number | null,"mock_material_id"?: string | null,"out_of"?: number | null,"outcome"?: string,"owner_id"?: string,"points"?: number | null,"type_id"?: string
+                    "at"?: string,"chat_id"?: string | null,"cold"?: boolean,"course_id"?: string,"error_note"?: string | null,"exam_id"?: string,"id"?: string,"minutes"?: number | null,"mock_material_id"?: string | null,"out_of"?: number | null,"outcome"?: string,"owner_id"?: string,"points"?: number | null,"type_id"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "problem_attempts_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "problem_attempts_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -695,16 +756,22 @@ isOneToOne: false
                   ]
                 },"questions": {
                   Row: {
-                    "anchor": Json | null,"answer": number,"course_id": string,"created_at": string,"deep": boolean,"exact": (string)[] | null,"explanation": string,"figure": Json | null,"hints": (string)[] | null,"id": string,"kind": string,"material_id": string | null,"objective_id": string,"option_notes": (string)[] | null,"options": (string)[],"owner_id": string,"prompt": string,"rubric": Json | null,"sort_order": number,"source": string,"table": Json | null,"tier": string | null,"topic_id": string,"topic_name": string,"unanchored": boolean
+                    "anchor": Json | null,"answer": number,"chat_id": string | null,"course_id": string,"created_at": string,"deep": boolean,"exact": (string)[] | null,"explanation": string,"figure": Json | null,"hints": (string)[] | null,"id": string,"kind": string,"material_id": string | null,"objective_id": string,"option_notes": (string)[] | null,"options": (string)[],"owner_id": string,"prompt": string,"rubric": Json | null,"sort_order": number,"source": string,"table": Json | null,"tier": string | null,"topic_id": string,"topic_name": string,"unanchored": boolean
                   }
                   Insert: {
-                    "anchor"?: Json | null,"answer": number,"course_id": string,"created_at"?: string,"deep"?: boolean,"exact"?: (string)[] | null,"explanation": string,"figure"?: Json | null,"hints"?: (string)[] | null,"id": string,"kind": string,"material_id"?: string | null,"objective_id": string,"option_notes"?: (string)[] | null,"options"?: (string)[],"owner_id"?: string,"prompt": string,"rubric"?: Json | null,"sort_order": number,"source"?: string,"table"?: Json | null,"tier"?: string | null,"topic_id": string,"topic_name": string,"unanchored"?: boolean
+                    "anchor"?: Json | null,"answer": number,"chat_id"?: string | null,"course_id": string,"created_at"?: string,"deep"?: boolean,"exact"?: (string)[] | null,"explanation": string,"figure"?: Json | null,"hints"?: (string)[] | null,"id": string,"kind": string,"material_id"?: string | null,"objective_id": string,"option_notes"?: (string)[] | null,"options"?: (string)[],"owner_id"?: string,"prompt": string,"rubric"?: Json | null,"sort_order": number,"source"?: string,"table"?: Json | null,"tier"?: string | null,"topic_id": string,"topic_name": string,"unanchored"?: boolean
                   }
                   Update: {
-                    "anchor"?: Json | null,"answer"?: number,"course_id"?: string,"created_at"?: string,"deep"?: boolean,"exact"?: (string)[] | null,"explanation"?: string,"figure"?: Json | null,"hints"?: (string)[] | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"objective_id"?: string,"option_notes"?: (string)[] | null,"options"?: (string)[],"owner_id"?: string,"prompt"?: string,"rubric"?: Json | null,"sort_order"?: number,"source"?: string,"table"?: Json | null,"tier"?: string | null,"topic_id"?: string,"topic_name"?: string,"unanchored"?: boolean
+                    "anchor"?: Json | null,"answer"?: number,"chat_id"?: string | null,"course_id"?: string,"created_at"?: string,"deep"?: boolean,"exact"?: (string)[] | null,"explanation"?: string,"figure"?: Json | null,"hints"?: (string)[] | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"objective_id"?: string,"option_notes"?: (string)[] | null,"options"?: (string)[],"owner_id"?: string,"prompt"?: string,"rubric"?: Json | null,"sort_order"?: number,"source"?: string,"table"?: Json | null,"tier"?: string | null,"topic_id"?: string,"topic_name"?: string,"unanchored"?: boolean
                   }
                   Relationships: [
                     {
+      foreignKeyName: "questions_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "questions_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -839,16 +906,22 @@ isOneToOne: false
                   ]
                 },"study_sessions": {
                   Row: {
-                    "at": string,"bookmark": string | null,"course_id": string,"day": string,"exam_id": string | null,"id": string,"minutes": number,"next_steps": NonNullable<Json>,"owner_id": string,"summary": string,"worked": NonNullable<Json>
+                    "at": string,"bookmark": string | null,"chat_id": string | null,"course_id": string,"day": string,"exam_id": string | null,"id": string,"minutes": number,"next_steps": NonNullable<Json>,"owner_id": string,"summary": string,"worked": NonNullable<Json>
                   }
                   Insert: {
-                    "at"?: string,"bookmark"?: string | null,"course_id": string,"day": string,"exam_id"?: string | null,"id"?: string,"minutes": number,"next_steps"?: NonNullable<Json>,"owner_id": string,"summary": string,"worked"?: NonNullable<Json>
+                    "at"?: string,"bookmark"?: string | null,"chat_id"?: string | null,"course_id": string,"day": string,"exam_id"?: string | null,"id"?: string,"minutes": number,"next_steps"?: NonNullable<Json>,"owner_id": string,"summary": string,"worked"?: NonNullable<Json>
                   }
                   Update: {
-                    "at"?: string,"bookmark"?: string | null,"course_id"?: string,"day"?: string,"exam_id"?: string | null,"id"?: string,"minutes"?: number,"next_steps"?: NonNullable<Json>,"owner_id"?: string,"summary"?: string,"worked"?: NonNullable<Json>
+                    "at"?: string,"bookmark"?: string | null,"chat_id"?: string | null,"course_id"?: string,"day"?: string,"exam_id"?: string | null,"id"?: string,"minutes"?: number,"next_steps"?: NonNullable<Json>,"owner_id"?: string,"summary"?: string,"worked"?: NonNullable<Json>
                   }
                   Relationships: [
                     {
+      foreignKeyName: "study_sessions_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "study_sessions_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -858,16 +931,22 @@ isOneToOne: false
                   ]
                 },"study_timers": {
                   Row: {
-                    "course_id": string,"ended_at": string | null,"exam_id": string | null,"id": string,"owner_id": string,"started_at": string
+                    "chat_id": string | null,"course_id": string,"ended_at": string | null,"exam_id": string | null,"id": string,"owner_id": string,"started_at": string
                   }
                   Insert: {
-                    "course_id": string,"ended_at"?: string | null,"exam_id"?: string | null,"id"?: string,"owner_id": string,"started_at"?: string
+                    "chat_id"?: string | null,"course_id": string,"ended_at"?: string | null,"exam_id"?: string | null,"id"?: string,"owner_id": string,"started_at"?: string
                   }
                   Update: {
-                    "course_id"?: string,"ended_at"?: string | null,"exam_id"?: string | null,"id"?: string,"owner_id"?: string,"started_at"?: string
+                    "chat_id"?: string | null,"course_id"?: string,"ended_at"?: string | null,"exam_id"?: string | null,"id"?: string,"owner_id"?: string,"started_at"?: string
                   }
                   Relationships: [
                     {
+      foreignKeyName: "study_timers_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "study_timers_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -877,16 +956,22 @@ isOneToOne: false
                   ]
                 },"topics": {
                   Row: {
-                    "added_by": string | null,"archived_with_material": boolean,"course_id": string,"created_at": string,"id": string,"material_id": string | null,"merged_into": string | null,"name": string,"owner_id": string,"pos_x": number,"pos_y": number,"review": string,"sort_order": number,"source": NonNullable<Json>,"summary": string | null,"uncertain": Json | null
+                    "added_by": string | null,"archived_with_material": boolean,"chat_id": string | null,"course_id": string,"created_at": string,"id": string,"material_id": string | null,"merged_into": string | null,"name": string,"owner_id": string,"pos_x": number,"pos_y": number,"review": string,"sort_order": number,"source": NonNullable<Json>,"summary": string | null,"uncertain": Json | null
                   }
                   Insert: {
-                    "added_by"?: string | null,"archived_with_material"?: boolean,"course_id": string,"created_at"?: string,"id": string,"material_id"?: string | null,"merged_into"?: string | null,"name": string,"owner_id"?: string,"pos_x": number,"pos_y": number,"review": string,"sort_order": number,"source"?: NonNullable<Json>,"summary"?: string | null,"uncertain"?: Json | null
+                    "added_by"?: string | null,"archived_with_material"?: boolean,"chat_id"?: string | null,"course_id": string,"created_at"?: string,"id": string,"material_id"?: string | null,"merged_into"?: string | null,"name": string,"owner_id"?: string,"pos_x": number,"pos_y": number,"review": string,"sort_order": number,"source"?: NonNullable<Json>,"summary"?: string | null,"uncertain"?: Json | null
                   }
                   Update: {
-                    "added_by"?: string | null,"archived_with_material"?: boolean,"course_id"?: string,"created_at"?: string,"id"?: string,"material_id"?: string | null,"merged_into"?: string | null,"name"?: string,"owner_id"?: string,"pos_x"?: number,"pos_y"?: number,"review"?: string,"sort_order"?: number,"source"?: NonNullable<Json>,"summary"?: string | null,"uncertain"?: Json | null
+                    "added_by"?: string | null,"archived_with_material"?: boolean,"chat_id"?: string | null,"course_id"?: string,"created_at"?: string,"id"?: string,"material_id"?: string | null,"merged_into"?: string | null,"name"?: string,"owner_id"?: string,"pos_x"?: number,"pos_y"?: number,"review"?: string,"sort_order"?: number,"source"?: NonNullable<Json>,"summary"?: string | null,"uncertain"?: Json | null
                   }
                   Relationships: [
                     {
+      foreignKeyName: "topics_chat_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    },{
       foreignKeyName: "topics_course_id_owner_id_fkey"
       columns: ["course_id","owner_id"]
 isOneToOne: false
@@ -917,6 +1002,7 @@ isOneToOne: false
             "add_material_with_pages":
 { Args: { "material": Json,"pages": Json }; Returns: {
               "assigned": string | null,
+"chat_id": string | null,
 "content_hash": string | null,
 "course_id": string,
 "created_at": string,
