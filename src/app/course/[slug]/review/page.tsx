@@ -7,7 +7,7 @@ import type { Objective, PipelineRun, Topic } from "@/lib/data";
 import { runFromRow } from "@/lib/supabase/app-rows";
 import { browserSupabase } from "@/lib/supabase/browser";
 import { useCourse, useCramming, useMasteryByCourse, useOrca } from "@/lib/store";
-import { isWeakSpot } from "@/lib/mastery/flags";
+import { isFlaggedWeakSpot } from "@/lib/mastery/flags";
 import { FlagButton } from "@/components/course/FlagButton";
 import { courseUploads, pendingReview, uploadsInProgress } from "@/lib/course/review";
 import { isFinished, useRun } from "@/hooks/useRun";
@@ -106,11 +106,11 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
   const topicName = (id: string) => course.topics.find((t) => t.id === id)?.name ?? "a topic";
   const objectivesIn = (topicId: string) => Object.values(catalogue).filter((o) => o.topicId === topicId && o.review !== "archived");
   const edit = editStructure.bind(null, course.id);
-  // An objective is flagged when it's on the student's weak spots; a topic when all of its objectives are (half-filled when some are).
+  // A manual mastery override clears the objective flag; topics are half-filled when only some objectives remain flagged.
   const states = mastery[course.id]?.objectives;
   const flagged = (objectiveId: string) => {
     const st = states?.get(objectiveId);
-    return st !== undefined && isWeakSpot(st.status);
+    return st !== undefined && isFlaggedWeakSpot(st);
   };
   const flagFor = (kind: "topic" | "objective", name: string, ids: string[], size: "md" | "sm" = "sm") => {
     const weak = ids.filter(flagged);

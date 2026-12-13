@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { DiveModal } from "@/components/quiz/DiveModal";
 import { durationSeconds } from "@/lib/mastery/session";
 import { weakSpotStatus, type WeakSpotStatus } from "@/lib/mastery/progress";
-import { isWeakSpot } from "@/lib/mastery/flags";
+import { isFlaggedWeakSpot, isWeakSpot } from "@/lib/mastery/flags";
 import { rejectObjective } from "@/lib/course/ops";
 import { FlagButton } from "@/components/course/FlagButton";
 import { MASTERY_LABEL, TextAction } from "@/components/review/parts";
@@ -110,12 +110,13 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
       return s;
     });
     const weakSpots = states.filter((s) => isWeakSpot(s.status));
+    const flaggedSpots = states.filter(isFlaggedWeakSpot);
     // When the topic became mastered: the last of its weak spots to get there (from the evidence; null if the log doesn't show it).
     const days = weakSpots.map((s) => m.masteredAt.get(s.objectiveId) ?? null);
     const masteredOn = status === "mastered" && days.length && days.every((d) => d !== null) ? days.reduce((a, b) => (a! > b! ? a : b)) : null;
     // A confirmed change shows at once (the slider holds it), so the row changes tab with it.
     const shown = pending?.confirmed && pending.topicId === topic.id ? pending.to : status;
-    return { topic, status, shown, progress, states, weakSpots, masteredOn, offExam: !!cram && !cram.topics.has(topic.id) };
+    return { topic, status, shown, progress, states, weakSpots, flaggedSpots, masteredOn, offExam: !!cram && !cram.topics.has(topic.id) };
   });
   const allRows = everyTopic.filter((r) => r.status !== null);
   const visible = <T extends { offExam: boolean }>(xs: T[]) => (cram && !showOthers ? xs.filter((r) => !r.offExam) : xs);
@@ -194,7 +195,7 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
               </p>
             ) : (
               <motion.ul key={view} variants={stagger()} initial="hidden" animate="show" className="mt-[24px] flex flex-col gap-[12px]" data-part="weak-list">
-                {listed.map(({ topic, status, shown, progress, states, weakSpots, masteredOn, offExam }) => (
+                {listed.map(({ topic, status, shown, progress, states, weakSpots, flaggedSpots, masteredOn, offExam }) => (
                   <motion.li
                     key={topic.id}
                     variants={fadeUp}
@@ -255,11 +256,11 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                     <FlagButton
                       kind="topic"
                       name={topic.name}
-                      flagged={weakSpots.length === 0 ? false : weakSpots.length === states.length ? true : "partial"}
+                      flagged={flaggedSpots.length === 0 ? false : flaggedSpots.length === states.length ? true : "partial"}
                       disabled={states.length === 0}
-                      // Empty or half-filled: flag what isn't a weak spot yet.
-                      onFlag={() => flagObjectives(course.id, states.filter((s) => !isWeakSpot(s.status)).map((s) => s.objectiveId))}
-                      onUnflag={() => unflagObjectives(course.id, weakSpots.map((s) => s.objectiveId))}
+                      // Empty or half-filled: flag the objectives whose flags are clear.
+                      onFlag={() => flagObjectives(course.id, states.filter((s) => !isFlaggedWeakSpot(s)).map((s) => s.objectiveId))}
+                      onUnflag={() => unflagObjectives(course.id, flaggedSpots.map((s) => s.objectiveId))}
                     />
                     <button
                       type="button"
@@ -297,7 +298,7 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                                 kind="objective"
                                 size="sm"
                                 name={o.name}
-                                flagged={isWeakSpot(s.status)}
+                                flagged={isFlaggedWeakSpot(s)}
                                 onFlag={() => flagObjectives(course.id, [o.id])}
                                 onUnflag={() => unflagObjectives(course.id, [o.id])}
                               />

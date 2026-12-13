@@ -44,6 +44,9 @@ test("the status slider: Discard leaves it; Mark mastered records a mark that su
   await expect(done.locator("[data-part=status-pill]")).toHaveText("Mastered");
   await expect(done).toHaveAttribute("data-status", "mastered");
   await expect(done.locator("[data-part=marked-by-you]")).toBeVisible();
+  await expect(done.locator('[data-part=flag][data-kind="topic"]')).not.toHaveAttribute("data-flagged");
+  await done.locator("[data-part=weak-row-objectives]").click();
+  await expect(done.locator(`[data-part=row-objective][data-objective="${F.signExtend}"] [data-part=flag]`)).not.toHaveAttribute("data-flagged");
   const today = new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" });
   await expect(done.locator("[data-part=mastered-on]")).toHaveText(`Mastered ${today}`);
   expect((await stored(page, student)).evidence.filter((e) => e.kind === "mark").map((e) => e.objectiveId)).toEqual([F.signExtend]);
@@ -54,12 +57,15 @@ test("the status slider: Discard leaves it; Mark mastered records a mark that su
   await page.locator("[data-part=list-view]").selectOption("previous");
   await expect(page.locator("[data-part=weak-row]").first()).toHaveAttribute("data-status", "mastered");
 
+  await expect(page.locator('[data-part=weak-row] [data-part=flag][data-kind="topic"]')).not.toHaveAttribute("data-flagged");
+
   // Back to Needs review from Previous: it returns to Current.
   await page.locator('[data-part=weak-row] [data-part=status-stop][data-stop="needs-review"]').click();
   await expect(page.locator("[data-part=status-confirm]")).toContainText("Move Two's Complement back to Needs review?");
   await page.locator("[data-part=status-confirm-yes]").click();
   await page.locator("[data-part=list-view]").selectOption("current");
   await expect(page.locator("[data-part=weak-row]").first()).toHaveAttribute("data-status", "needs-review");
+  await expect(page.locator('[data-part=weak-row] [data-part=flag][data-kind="topic"]')).toHaveAttribute("data-flagged", "partial");
 });
 
 test("All topics lists every topic; a topic's flag flags its objectives, and un-flagging asks first; objectives open under the row with Flag and Reject", async ({ page, student }) => {
