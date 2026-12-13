@@ -2,75 +2,93 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status (2026-12-12): planned, not started.** Branch `chat-recap`, worktree `../orca-chat-recap`.
+**Status (2026-12-13): planned, not started.** Revised after a review against the schema and code. Branch `chat-recap`, worktree `../orca-chat-recap`.
 
-**Goal:** A student can ask their Claude (or ChatGPT) to recap the study session in this chat. The recap covers the weak spots found or added, how each objective's mastery moved, and everything the chat added or changed in Orca, and it covers only this chat.
+**Goal:** A student can ask their Claude (or ChatGPT) to recap the study session in this chat. The recap covers the weak spots found or added, how each objective's mastery moved, and what the chat added or changed in Orca, and it covers only this chat. Every chat says which course it's for, or that Orca is off for it, so nothing is guessed.
 
 **Architecture:**
-- **Chats.** A new `connector_chats` table holds one row per chat. Orca mints its id and hands it to the model through `course_state`. The model then passes it as `chatId` on every call.
-- **Writes without a chat id.** A write call without one is refused once, with instructions to resend. ChatGPT's own conversation id (`params._meta["openai/session"]`) maps to a chat without asking.
-- **Tagging rows.** The route gives the tools a Supabase client that sends an `x-orca-chat` header. A `before insert` trigger on every table the connector inserts into copies that header into a new `chat_id` column. An `after update or delete` trigger on the tables it edits writes `connector_changes` rows. No tool needs its own tagging code, and app writes (no header, or a student's session) are never tagged.
-- **The recap.** A read-only tool, `chat_recap`, gathers the chat's rows, replays mastery before the chat and now, and labels the changes. An MCP prompt, `study-session-recap`, asks for it.
+- **Chats.** A new `connector_chats` table holds one row per chat, with its course or an "Orca off" time. Orca mints the id and hands it out in `course_state`, and the model passes it as `chatId` on every call.
+- **Picking the course.** Claude proposes the course in one line, and the student confirms it, picks another, or says "not this chat". `set_chat_course` stores the answer.
+- **What Orca refuses:**
+  - a save without a chat id, once (`chatId: "none"` then goes through, untagged);
+  - a save for a course before the chat has one;
+  - a save for a course other than the chat's;
+  - anything in a chat the student turned off.
 
-**Tech Stack:** Supabase Postgres (migrations, triggers, pgTAP), PostgREST's `request.headers` setting, Next.js 16 route handler, the pure MCP protocol module, `node:test`, `scripts/check-connector.ts`.
+  ChatGPT's own conversation id (`params._meta["openai/session"]`) maps to a chat without asking.
+- **Tagging rows.** The route gives the tools a service-role Supabase client that sends an `x-orca-chat` header. A trigger on the ten tables the connector inserts into copies the header into `chat_id` on insert and keeps it unchanged on update. A second trigger records updates and deletes on the tables the connector edits in `connector_changes`. No tool needs its own tagging code, and app writes are never tagged.
+- **The recap.** `chat_recap` reads the chat's rows, replays mastery before the chat and now the way the stored snapshots do (`rebuild` over the course's log and view), and labels the changes. An MCP prompt, `study-session-recap`, asks for it.
+
+**Tech Stack:** Supabase Postgres 17 (migrations, triggers, pgTAP), PostgREST's `request.headers` setting, Next.js 16 route handler, the pure MCP protocol module, `node:test`, Playwright, `scripts/check-connector.ts`.
 
 ## Global Constraints
 
-- The decisions are the owner's, made in chat on 2026-12-12:
-  - The argument is called `chatId`. `session_id` on evidence keeps its meaning (`connector:<student's day>`), because the mastery rules' `sameSessionAsMiss` reads it. This plan doesn't change `RULES_VERSION`.
-  - `connector_chats` columns: `id`, `owner_id`, `connector_token_id`, `client`, `external_id`, `first_call_at`, `last_call_at`. There is no `day` and no `kind`.
-  - Children reference a chat with the owner in the key: `(chat_id, owner_id) references public.connector_chats (id, owner_id)`, the repo's convention (see `foreign key (course_id, owner_id) references public.courses (id, owner_id)`).
-  - Null `chat_id` is allowed: it means the row was written in the app, or by the connector with `chatId: "none"`. Indexes on `chat_id` are partial (`where chat_id is not null`). The foreign keys use the default `MATCH SIMPLE`, never `MATCH FULL`.
-  - Each `chatId: "none"` writes a `connector.chat-none` log line, so we can count how often it happens.
-  - Timestamps are UTC `timestamptz`. The student's timezone is used only where a day is shown.
-  - Orca's id is always its own UUID. ChatGPT's id lives in `external_id` and never becomes `id`.
+- The decisions are the owner's, made in chat on 2026-12-12 and 2026-12-13:
+  - The argument is `chatId`. `session_id` on evidence keeps `connector:<student's day>`, because the mastery rules' `sameSessionAsMiss` reads it. No `RULES_VERSION` change.
+  - `connector_chats` columns: `id`, `owner_id`, `connector_token_id`, `client`, `external_id`, `course_id`, `off_at`, `first_call_at`, `last_call_at`. There is no `day` and no `kind`.
+  - Children reference a chat with the owner in the key: `(chat_id, owner_id) references public.connector_chats (id, owner_id)`. Null is allowed (`MATCH SIMPLE`) and the indexes are partial.
+  - Each `chatId: "none"` writes a `connector.chat-none` log line.
+  - Timestamps are UTC `timestamptz`.
+  - Orca's id is always its own UUID. ChatGPT's id lives only in `external_id` and is never logged.
+  - **The chat's course:**
+    - Claude proposes, then the student confirms.
+    - A save for another course is refused until the student agrees to switch.
+    - `set_chat_course { courseId }` takes a course id, or `"none"` for "don't use Orca in this chat", which sets `off_at`.
+    - Setting a course again turns Orca back on.
 - The AI never reaches the database: every call goes through `POST /api/mcp/<token>` and server code scoped to the token's owner.
-- Migrations are numbered after `20261213090000`: this plan uses `20261214090000` and `20261214090100`. Run `npm run locked -- npm run test:db` after each, then `npm run locked -- npm run db:types`.
+- Migrations are numbered after `20261213090000`: this plan uses `20261214090000` and `20261214090100`. After each, run `npm run locked -- npm run test:db`, then `npm run locked -- npm run db:types`.
 - No new dependency.
-- Logs carry ids and codes only, never the student's words, tokens or the external id (CLAUDE.md "Errors and logs").
-- No silent placeholders. A recap for a call with no chat says so; it never returns an empty recap as if the chat did nothing.
-- Pure modules (`src/lib/connector/`) use relative `.ts` imports and `import type`.
-- Commit as the machine's git user. Fix-mode checks per commit: `npx tsc --noEmit` (run `npx next typegen` first in a fresh worktree), `npx eslint <changed files>`, and the task's test file. Run the merge gate once, at the end (Task 8).
+- Logs carry ids and codes only, never the student's words, tokens or the external id (CLAUDE.md "Errors and logs"). Every new event name is registered in `EventData` (`src/lib/logs/events.ts`).
+- No silent placeholders. A recap for a call with no chat is an error that says why, never an empty recap.
+- Pure modules (`src/lib/connector/`, `src/lib/mastery/`) use relative `.ts` imports and `import type`.
+- Unit test command (it resolves `@/`): `TZ=UTC node --experimental-strip-types --import ./tests/support/register.mjs --test <files>` (as `package.json` `test` does).
+- Commit as the machine's git user. Fix-mode checks per commit: `npx next typegen` once in a fresh worktree, then `npx tsc --noEmit`, `npx eslint <changed files>`, and the task's tests. Run the merge gate once, at the end (Task 8).
 - Node: `export PATH=$HOME/.nvm/versions/node/v24.20.0/bin:$PATH`.
 
 ## Assumptions to confirm with the owner (written to `docs/TO-DISCUSS.md` in Task 8)
 
-1. **"Before" in the recap** is the state replayed from evidence before the chat's first call, and "after" is now. App answers given during the chat count toward "after". The recap labels the comparison "since this chat started", not "because of this chat".
-2. **Questions written by a top-up** that a chat's flag started aren't the chat's rows: they run in a job, without the header. The recap lists them only as "questions being written" (`writing`), as `course_state` does.
+1. **"Before" in the recap** is the state replayed from the course's log before the chat's first call, and "after" is now. App answers given during the chat count toward "after". The recap says "since this chat started".
+2. **Some rows written for a chat aren't the chat's:** questions written by a top-up that a chat's flag started, files sent through `add_material`'s upload link, and topics the upload job extracts. These run in jobs without the header. The recap shows top-ups in flight as `writing`, as `course_state` does.
 3. **`connector_changes` keeps old and new values only for short fields** (`name`, `title`, `date`, `review`, `merged_into`, `cramming`, `topic_id`). For notes, scopes and settings it records which columns changed, not their text.
-4. **Chats are kept forever**, like every student row (no soft delete needed: nothing deletes them but account deletion).
-5. **The `study-session-recap` prompt** may not show in every client. The tool works without it. Claude.ai's support for prompts from remote connectors wasn't verified.
+4. **Chats are kept forever**, as every student row; only account deletion removes them.
+5. **Clients we couldn't verify:**
+   - the `study-session-recap` prompt may not show in every client; Claude.ai's support for prompts from remote connectors wasn't verified;
+   - the `openai/session` key wasn't checked against ChatGPT itself;
+   - `client` comes from the request's User-Agent, not from `clientInfo`, because the protocol has no session to carry `clientInfo` from `initialize`.
+6. **Account-wide saves don't need a chat course:** `set_preferences`, `set_course` creating a course, and `study_timer` stop or discard. A chat can set up a new course, then set it as the chat's course.
+7. **`chatId: "none"` skips the course rule.** It goes through untagged, so a model that ignores the instructions can still save without a course check. `connector.chat-none` counts how often.
 
 ## File structure
 
-- Create `supabase/migrations/20261214090000_connector_chats.sql`: the table, `private.request_chat()`, `private.stamp_chat()`, `chat_id` on ten tables with foreign keys, indexes and triggers, and `unique (id, owner_id)` on `connector_tokens`.
-- Create `supabase/migrations/20261214090100_connector_changes.sql`: the `connector_changes` table and `private.log_chat_change()` on `courses`, `topics`, `objectives`, `exams` and `profiles`.
+- Create `supabase/migrations/20261214090000_connector_chats.sql`:
+  - the table, including `course_id` and `off_at`;
+  - `private.request_chat()` and `private.stamp_chat()` (stamps on insert, keeps the stamp on update);
+  - `chat_id` on ten tables, with foreign keys, indexes and triggers;
+  - `unique (id, owner_id)` on `connector_tokens`.
+- Create `supabase/migrations/20261214090100_connector_changes.sql`: the table (with `course_id`) and `private.log_chat_change()` on `courses`, `topics`, `objectives`, `exams` and `profiles`.
 - Create `supabase/tests/33_connector_chats.test.sql` and `supabase/tests/34_connector_changes.test.sql`.
-- Modify `src/lib/supabase/server.ts`: `adminClient({ chatId })` sends the header.
-- Create `src/lib/server/connector/chats.ts`: `chatStore(db, ownerId, tokenId)`, the `ChatStore` backed by Supabase.
-- Create `src/lib/connector/chat.ts` (pure): `ChatStore`, `resolveChat`, `WRITE_TOOLS`, the refusal texts.
+- Modify `src/lib/supabase/rows.ts`: `chat_id: null` in `eventToRow`'s `empty`.
+- Modify `src/lib/supabase/server.ts`: `adminClient({ chatId })`.
+- Create `src/lib/connector/chat.ts` (pure): `ChatRow`, `ChatStore`, `resolveChat`, `chatGate`, `isWrite`, the refusal texts.
+- Create `src/lib/server/connector/chats.ts`: `chatStore(db, ownerId, tokenId)`.
 - Modify `src/lib/connector/mcp.ts`:
-  - a `chatId` property on every tool;
-  - `handleRpc` takes a tools factory and a `ChatStore`;
-  - `course_state` returns `chatId`;
-  - a `chat` observation;
-  - the `chat_recap` tool;
-  - the `prompts` capability;
+  - `chatId` on every tool;
+  - `handleRpc`'s options;
+  - `set_chat_course` and `chat_recap`;
+  - `course_state`'s `chat` field;
+  - the `chat` observation;
+  - prompts;
   - `INSTRUCTIONS`;
   - version `0.9`.
-- Modify `src/app/api/mcp/[token]/route.ts`: wire the chats, the header client and the log fields.
-- Modify `src/lib/server/connector/links.ts` only if `studentForToken` doesn't already return the link id (it does: `student.linkId`).
-- Create `src/lib/connector/recap.ts` (pure): the `ChatRecap` type, `changeLabel`, `masteryMove`, `buildRecap`.
-- Create `src/lib/server/connector/recap.ts`: `chatRecap(db, ownerId, chatId, courseId?)`.
-- Modify `src/lib/server/connector.ts`: `connectorTools` gains `chatRecap`.
-- Modify `src/lib/logs/events.ts`: add `chat_recap` to `CONNECTOR_TOOLS`.
+- Modify `src/app/api/mcp/[token]/route.ts` and `src/lib/logs/events.ts` (`CONNECTOR_TOOLS`, `connector.chat-none`).
+- Create `src/lib/connector/recap.ts` (pure) and `src/lib/server/connector/recap.ts`. Modify `src/lib/server/connector.ts` (`chatRecap`).
 - Tests:
-  - `tests/connector/chat.test.ts` (new);
-  - `tests/connector/recap.test.ts` (new);
-  - `tests/connector/mcp.test.ts` (chat cases, prompts);
-  - `tests/server/mcp-route.test.ts` (new, or extend the existing route test if one exists: `ls tests/server | grep -i mcp`);
-  - `scripts/check-connector.ts` (a `chats` flow, and `chatId` passed in the existing flows).
-- Docs: `CLAUDE.md` (a "Since 2026-12-12" bullet and the connector map line), `docs/TO-DISCUSS.md`, `docs/BACKEND-ROADMAP.md` (why `connector_chats` and `connector_changes` exist), and `docs/SETUP-HOSTED.md` §8 if it lists the tools.
+  - `tests/connector/chat.test.ts`, `tests/connector/recap.test.ts`, `tests/server/connector-chats.test.ts` and `tests/server/mcp-route.test.ts` (all new);
+  - `tests/connector/mcp.test.ts` (chat cases, the tool-name list at about line 228, the version at about line 234);
+  - `tests/supabase/rows.test.ts` (if it builds a full row);
+  - `e2e/connector.spec.ts` (`call`, line 20) and `e2e/cram-immersive.spec.ts` (`tool`, line 145);
+  - `scripts/check-connector.ts` (`tool`, line 47, and a new flow).
+- Docs: `CLAUDE.md`, `docs/TO-DISCUSS.md`, `docs/BACKEND-ROADMAP.md`, and `docs/SETUP-HOSTED.md` §8 if it lists the tools or the version.
 
 ---
 
@@ -79,21 +97,22 @@
 **Files:**
 - Create: `supabase/migrations/20261214090000_connector_chats.sql`
 - Create: `supabase/tests/33_connector_chats.test.sql`
-- Modify: `src/lib/supabase/database.types.ts` (regenerated)
+- Modify: `src/lib/supabase/rows.ts`, `src/lib/supabase/database.types.ts` (regenerated)
 
 **Interfaces:**
 - Produces:
   - table `public.connector_chats`;
-  - a `chat_id uuid` column on `evidence_events`, `questions`, `materials`, `topics`, `objectives`, `exams`, `study_sessions`, `problem_attempts`, `study_timers`, `courses`;
-  - SQL `private.request_chat() returns uuid`: the `x-orca-chat` header when the request's role is `service_role` and the value is a UUID, else null.
+  - a `chat_id uuid` column on `evidence_events`, `questions`, `materials`, `topics`, `objectives`, `exams`, `study_sessions`, `problem_attempts`, `study_timers`, `courses`. The database sets it; app code never writes a real value.
+  - `private.request_chat() returns uuid`.
 
 - [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/33_connector_chats.test.sql`:
 
 ```sql
--- Chats from the connector (2026-12-12): rows the server inserts during a chat carry its id; nothing else does.
+-- Chats from the connector (2026-12-12): rows the server inserts during a chat carry its id, and keep it;
+-- nothing else is tagged. A chat has a course or is off, never both.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(11);
+select plan(15);
 
 \set A aaaaaaaa-0000-4000-8000-000000000331
 \set B bbbbbbbb-0000-4000-8000-000000000331
@@ -109,70 +128,71 @@ select plan(11);
 insert into auth.users (id, email) values (:'A', 'a33@example.com'), (:'B', 'b33@example.com');
 insert into public.courses (id, owner_id, slug, name, short, variant, pos_x, pos_y, review_config)
   values (:'course', :'A', 'arch', 'Computer Architecture', 'ARCH', 'ald', 0, 0, null);
-insert into public.connector_chats (id, owner_id, client) values (:'chatA', :'A', 'claude'), (:'chatB', :'B', null);
+insert into public.connector_chats (id, owner_id, client, course_id) values (:'chatA', :'A', 'claude', :'course'), (:'chatB', :'B', null, null);
 
--- The server (service role) with the header: the row carries the chat.
 set local role service_role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select set_config('request.headers', json_build_object('x-orca-chat', :'chatA')::text, true);
 insert into public.exams (id, owner_id, course_id, title, date) values (:'x1', :'A', :'course', 'Midterm', '2026-12-20');
 select is((select chat_id from public.exams where id = :'x1'), :'chatA'::uuid, 'a server insert during a chat carries its id');
 
--- A chat_id sent in the row is ignored: only the header decides.
 insert into public.exams (id, owner_id, course_id, title, date, chat_id) values (:'x2', :'A', :'course', 'Quiz', '2026-12-21', null);
 select is((select chat_id from public.exams where id = :'x2'), :'chatA'::uuid, 'the row''s own chat_id is replaced by the header''s');
 
--- Another student's chat in the header: the owner-scoped key refuses it.
 select set_config('request.headers', json_build_object('x-orca-chat', :'chatB')::text, true);
 select throws_ok(format($$insert into public.exams (id, owner_id, course_id, title, date) values (%L, %L, %L, 'X', '2026-12-22')$$, :'x3', :'A', :'course'),
   '23503', null, 'a row can''t carry another student''s chat');
 
--- No header, or not a UUID: null.
 select set_config('request.headers', '{}', true);
 insert into public.exams (id, owner_id, course_id, title, date) values (:'x3', :'A', :'course', 'Final', '2026-12-23');
 select is((select chat_id from public.exams where id = :'x3'), null, 'no header, no chat');
 select set_config('request.headers', '{"x-orca-chat":"not-a-uuid"}', true);
 insert into public.exams (id, owner_id, course_id, title, date) values (:'x4', :'A', :'course', 'Lab', '2026-12-24');
 select is((select chat_id from public.exams where id = :'x4'), null, 'a header that isn''t a UUID is ignored');
+
+-- The stamp can't be changed later (save_structure copies any column an item names).
+update public.exams set chat_id = :'chatA' where id = :'x3';
+select is((select chat_id from public.exams where id = :'x3'), null, 'an update can''t set chat_id');
 reset role;
 
--- A student's own session sending the header: ignored (only the server tags chats).
 set local role authenticated;
 select set_config('request.jwt.claims', json_build_object('sub', :'A', 'role', 'authenticated')::text, true);
 select set_config('request.headers', json_build_object('x-orca-chat', :'chatA')::text, true);
 insert into public.exams (id, owner_id, course_id, title, date) values (:'x5', :'A', :'course', 'Mine', '2026-12-25');
 select is((select chat_id from public.exams where id = :'x5'), null, 'a student session''s header is ignored');
-
--- Students can't read or write chats.
-select is((select count(*)::int from public.connector_chats), 0, 'a student reads no chats');
+select throws_ok('select count(*) from public.connector_chats', '42501', null, 'a student can''t read chats');
 select throws_ok(format($$insert into public.connector_chats (owner_id) values (%L)$$, :'A'), '42501', null, 'a student can''t make a chat');
 reset role;
 
--- ChatGPT's id is unique per student and client; rows without one never clash.
 select throws_ok(format($$insert into public.connector_chats (owner_id, client, external_id) values (%L, 'chatgpt', 'conv-1'), (%L, 'chatgpt', 'conv-1')$$, :'A', :'A'),
   '23505', null, 'one chat per ChatGPT conversation');
 select lives_ok(format($$insert into public.connector_chats (owner_id, client, external_id) values (%L, 'chatgpt', 'conv-1'), (%L, 'chatgpt', 'conv-1')$$, :'A', :'B'),
   'two students can have the same external id');
 select lives_ok(format($$insert into public.connector_chats (owner_id, client) values (%L, 'claude'), (%L, 'claude')$$, :'A', :'A'),
   'chats without an external id don''t clash');
+select throws_ok(format($$insert into public.connector_chats (owner_id, course_id) values (%L, %L)$$, :'B', :'course'),
+  '23503', null, 'a chat can''t be set to another student''s course');
+select throws_ok(format($$insert into public.connector_chats (owner_id, course_id, off_at) values (%L, %L, now())$$, :'A', :'course'),
+  '23514', null, 'a chat has a course or is off, not both');
+
+-- Deleting an account takes its chats and its tagged rows with it.
+select lives_ok(format($$delete from auth.users where id = %L$$, :'A'), 'an account with chats and tagged rows can be deleted');
 
 select * from finish();
 rollback;
 ```
 
-- [ ] **Step 2: Run it and see it fail**
-
-Run: `npm run locked -- npm run test:db`
-Expected: FAIL in `33_connector_chats` (relation `public.connector_chats` does not exist).
+- [ ] **Step 2: Run it and see it fail.** Run `npm run locked -- npm run test:db`. Expected: FAIL in `33_connector_chats`.
 
 - [ ] **Step 3: Write the migration** `supabase/migrations/20261214090000_connector_chats.sql`:
 
 ```sql
--- Chats from the connector (owner, 2026-12-12): one row per chat. Orca mints the id and hands it to the
--- model (course_state), which passes it as chatId on every call; ChatGPT's own conversation id maps to
--- one in external_id. The route sends it as the x-orca-chat header on the service-role client, and a
--- trigger copies it into chat_id on every row the server inserts during that call, so the chat's recap
--- can find them. App writes carry no header (and a student's session is ignored), so their chat_id is null.
+-- Chats from the connector (owner, 2026-12-12): one row per chat. Orca mints the id and hands it out in
+-- course_state; the model passes it as chatId on every call; ChatGPT's own conversation id maps to one in
+-- external_id. The student says which course the chat is for (course_id), or that Orca is off for it
+-- (off_at). The route sends the id as the x-orca-chat header on the service-role client, and a trigger
+-- copies it into chat_id on every row the server inserts during that call, for the chat's recap. App
+-- writes carry no header (and a student's session is ignored), so their chat_id is null.
 
 alter table public.connector_tokens add constraint connector_tokens_id_owner unique (id, owner_id);
 
@@ -182,35 +202,42 @@ create table public.connector_chats (
   connector_token_id uuid,
   client text check (client in ('claude', 'chatgpt')),
   external_id text check (char_length(external_id) between 1 and 200),
+  course_id uuid,
+  off_at timestamptz,
   first_call_at timestamptz not null default now(),
   last_call_at timestamptz not null default now(),
   unique (id, owner_id),
   -- Nulls are distinct: chats without an external id never clash.
   unique (owner_id, client, external_id),
-  foreign key (connector_token_id, owner_id) references public.connector_tokens (id, owner_id)
+  check (course_id is null or off_at is null),
+  foreign key (connector_token_id, owner_id) references public.connector_tokens (id, owner_id),
+  foreign key (course_id, owner_id) references public.courses (id, owner_id) on delete set null (course_id)
 );
 create index on public.connector_chats (owner_id, last_call_at desc);
--- Service role only, as connector_tokens: RLS on, no policies (a student reads none and can't insert).
+-- Server only, as app_logs: no policies and no grants to students.
 alter table public.connector_chats enable row level security;
+revoke all on public.connector_chats from anon, authenticated;
 
--- The chat of the current request: the x-orca-chat header, only on the server's own (service-role)
--- requests and only when it is a UUID. Null otherwise.
+-- The chat of the current request: the x-orca-chat header, on the server's own (service-role) requests
+-- only, and only when it is a UUID. Null otherwise.
 create function private.request_chat() returns uuid
 language plpgsql stable security definer set search_path = '' as $$
 declare h text;
 begin
-  if coalesce(auth.role(), '') <> 'service_role' then return null; end if;
-  h := nullif(current_setting('request.headers', true), '')::jsonb ->> 'x-orca-chat';
+  if coalesce(auth.role(), '') <> 'service_role' and current_setting('role', true) is distinct from 'service_role' then return null; end if;
+  h := lower(nullif(current_setting('request.headers', true), '')::jsonb ->> 'x-orca-chat');
   if h is null or h !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then return null; end if;
   return h::uuid;
 end $$;
 revoke all on function private.request_chat() from public, anon, authenticated;
 
--- Only the header decides: a chat_id sent in the row is replaced.
+-- Only the header decides, once: on insert the row's own chat_id is replaced; on update it can't change.
 create function private.stamp_chat() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  new.chat_id := private.request_chat();
+  if tg_op = 'INSERT' then new.chat_id := private.request_chat();
+  else new.chat_id := old.chat_id;
+  end if;
   return new;
 end $$;
 revoke all on function private.stamp_chat() from public, anon, authenticated;
@@ -222,30 +249,24 @@ begin
                            'study_sessions', 'problem_attempts', 'study_timers', 'courses'] loop
     execute format('alter table public.%I add column chat_id uuid', t);
     -- MATCH SIMPLE (the default): a null chat_id is never checked; a set one must be this owner's chat.
-    execute format('alter table public.%I add constraint %I foreign key (chat_id, owner_id) references public.connector_chats (id, owner_id) on delete set null (chat_id)', t, t || '_chat_fkey');
+    -- No ON DELETE action: chats go only with the account, and its rows cascade in the same statement.
+    execute format('alter table public.%I add constraint %I foreign key (chat_id, owner_id) references public.connector_chats (id, owner_id)', t, t || '_chat_fkey');
     execute format('create index %I on public.%I (owner_id, chat_id) where chat_id is not null', t || '_chat_idx', t);
-    execute format('create trigger stamp_chat before insert on public.%I for each row execute function private.stamp_chat()', t);
+    execute format('create trigger stamp_chat before insert or update on public.%I for each row execute function private.stamp_chat()', t);
   end loop;
 end $$;
 ```
 
-Before running, check that each of the ten tables has an `owner_id` column (`grep -n "owner_id" supabase/migrations/*<table>*.sql`, or the table's `create table`). If one doesn't, stop and report; don't invent a key.
+- [ ] **Step 4: Run the tests.** Run `npm run locked -- npm run test:db`. Expected: PASS, every file.
+  - If the account deletion step fails with 23503, the cascade order hit the chat foreign key before the rows. Make the ten child foreign keys `deferrable initially deferred` (the repo already does this for `topics.merged_into`) and rerun.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [ ] **Step 5: Regenerate the types and fix `eventToRow`.** Run `npm run locked -- npm run db:types`. In `src/lib/supabase/rows.ts`'s `eventToRow`, add `chat_id: null` to `empty`, with the comment `// Set by the database from the request's chat (stamp_chat); never by app code.`. Run `npx next typegen && npx tsc --noEmit`, fix any other full-`Row` literal the same way, then run the unit tests in `tests/supabase/rows.test.ts`.
 
-Run: `npm run locked -- npm run test:db`
-Expected: PASS, every file, `33_connector_chats` included. If `auth.role()` is null under `set local role service_role` in pgTAP, the `request.jwt.claims` line sets it. `20261124090000_staged_upload_pipeline.sql:283` already trusts `auth.role() = 'service_role'` the same way.
-
-- [ ] **Step 5: Regenerate the types and typecheck**
-
-Run: `npm run locked -- npm run db:types && npx next typegen && npx tsc --noEmit`
-Expected: clean.
-
-- [ ] **Step 6: Commit**
+- [ ] **Step 6: Commit.**
 
 ```bash
-git add supabase/migrations/20261214090000_connector_chats.sql supabase/tests/33_connector_chats.test.sql src/lib/supabase/database.types.ts
-git commit -m "Connector chats: a chats table, and chat_id stamped from the server's x-orca-chat header on rows inserted during a chat"
+git add supabase/migrations/20261214090000_connector_chats.sql supabase/tests/33_connector_chats.test.sql src/lib/supabase/database.types.ts src/lib/supabase/rows.ts
+git commit -m "Connector chats: a chats table with a course or off, and chat_id stamped once from the server's x-orca-chat header"
 ```
 
 ---
@@ -259,7 +280,7 @@ git commit -m "Connector chats: a chats table, and chat_id stamped from the serv
 
 **Interfaces:**
 - Consumes: `private.request_chat()` (Task 1).
-- Produces: table `public.connector_changes (id bigint, owner_id uuid, chat_id uuid, at timestamptz, table_name text, row_id uuid, op 'update'|'delete', columns text[], before jsonb, after jsonb)`.
+- Produces: `public.connector_changes (id bigint, owner_id uuid, chat_id uuid, course_id uuid null, at timestamptz, table_name text, row_id uuid, op 'update'|'delete', columns text[], before jsonb, after jsonb)`.
 
 - [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/34_connector_changes.test.sql`:
 
@@ -267,7 +288,7 @@ git commit -m "Connector chats: a chats table, and chat_id stamped from the serv
 -- What a chat changed (2026-12-12): updates and deletes the server makes during a chat, and nothing else.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(8);
+select plan(9);
 
 \set A aaaaaaaa-0000-4000-8000-000000000341
 \set course c0000000-0000-4000-8000-000000000341
@@ -278,9 +299,8 @@ insert into auth.users (id, email) values (:'A', 'a34@example.com');
 insert into public.courses (id, owner_id, slug, name, short, variant, pos_x, pos_y, review_config)
   values (:'course', :'A', 'arch', 'Computer Architecture', 'ARCH', 'ald', 0, 0, null);
 insert into public.exams (id, owner_id, course_id, title, date) values (:'exam', :'A', :'course', 'Midterm', '2026-12-20');
-insert into public.connector_chats (id, owner_id) values (:'chat', :'A');
+insert into public.connector_chats (id, owner_id, course_id) values (:'chat', :'A', :'course');
 
--- An app edit (no header) records nothing.
 update public.exams set title = 'Midterm 1' where id = :'exam';
 select is((select count(*)::int from public.connector_changes), 0, 'an edit outside a chat records nothing');
 
@@ -292,12 +312,11 @@ update public.exams set title = 'Midterm 2', date = '2026-12-21' where id = :'ex
 select is((select columns from public.connector_changes where row_id = :'exam' and op = 'update'), array['date', 'title'], 'the changed columns, sorted');
 select is((select before ->> 'title' from public.connector_changes where row_id = :'exam' and op = 'update'), 'Midterm 1', 'the old title');
 select is((select after ->> 'title' from public.connector_changes where row_id = :'exam' and op = 'update'), 'Midterm 2', 'the new title');
+select is((select course_id from public.connector_changes where row_id = :'exam' and op = 'update'), :'course'::uuid, 'the change is filed under its course');
 
--- Writing the same values changes nothing and records nothing.
 update public.exams set title = 'Midterm 2' where id = :'exam';
 select is((select count(*)::int from public.connector_changes where op = 'update'), 1, 'an update that changes nothing records nothing');
 
--- Notes: which column changed, never the text.
 update public.courses set orca_notes = 'my private note' where id = :'course';
 select is((select before::text || after::text from public.connector_changes where table_name = 'courses'), '{}{}', 'notes are recorded as changed, without their text');
 
@@ -307,30 +326,28 @@ reset role;
 
 set local role authenticated;
 select set_config('request.jwt.claims', json_build_object('sub', :'A', 'role', 'authenticated')::text, true);
-select is((select count(*)::int from public.connector_changes), 0, 'a student reads no changes');
+select throws_ok('select count(*) from public.connector_changes', '42501', null, 'a student can''t read changes');
 reset role;
 
 select * from finish();
 rollback;
 ```
 
-- [ ] **Step 2: Run it and see it fail**
-
-Run: `npm run locked -- npm run test:db`
-Expected: FAIL in `34_connector_changes` (relation does not exist).
+- [ ] **Step 2: Run it and see it fail.** Run `npm run locked -- npm run test:db`.
 
 - [ ] **Step 3: Write the migration** `supabase/migrations/20261214090100_connector_changes.sql`:
 
 ```sql
 -- What a chat changed (owner, 2026-12-12): every update or delete the server makes during a chat on the
--- tables the connector edits (courses, topics, objectives, exams, profiles), for the chat's recap. Only
--- short fields keep their old and new values; for the rest (notes, scopes, settings) the column name is
--- enough, and the student's text isn't copied. The general audit log (plan 2026-10-27) can absorb this later.
+-- tables the connector edits (courses, topics, objectives, exams, profiles), for the chat's recap. Short
+-- fields keep their old and new values; for the rest (notes, scopes, settings) the column name is enough,
+-- and the student's text isn't copied. A connector-only subset of the planned audit log (plan 2026-10-27).
 
 create table public.connector_changes (
   id bigint generated always as identity primary key,
   owner_id uuid not null references auth.users on delete cascade,
   chat_id uuid not null,
+  course_id uuid,
   at timestamptz not null default now(),
   table_name text not null,
   row_id uuid not null,
@@ -342,6 +359,7 @@ create table public.connector_changes (
 );
 create index on public.connector_changes (owner_id, chat_id, at);
 alter table public.connector_changes enable row level security;
+revoke all on public.connector_changes from anon, authenticated;
 
 create function private.log_chat_change() returns trigger
 language plpgsql security definer set search_path = '' as $$
@@ -349,9 +367,7 @@ declare
   chat uuid := private.request_chat();
   o jsonb := to_jsonb(old);
   n jsonb := case when tg_op = 'DELETE' then '{}'::jsonb else to_jsonb(new) end;
-  -- Values worth showing in a recap; everything else is named, not copied.
   kept text[] := array['name', 'title', 'date', 'review', 'merged_into', 'cramming', 'topic_id'];
-  -- Bookkeeping the server moves on its own.
   noise text[] := array['created_at', 'structure_revision', 'upload_sequence', 'last_active_at', 'chat_id'];
   changed text[];
 begin
@@ -363,9 +379,11 @@ begin
   else
     changed := '{}';
   end if;
-  insert into public.connector_changes (owner_id, chat_id, table_name, row_id, op, columns, before, after)
+  insert into public.connector_changes (owner_id, chat_id, course_id, table_name, row_id, op, columns, before, after)
   values (
-    (o ->> 'owner_id')::uuid, chat, tg_table_name, coalesce(o ->> 'id', o ->> 'owner_id')::uuid, lower(tg_op), changed,
+    (o ->> 'owner_id')::uuid, chat,
+    case tg_table_name when 'courses' then (o ->> 'id')::uuid when 'profiles' then null else (o ->> 'course_id')::uuid end,
+    tg_table_name, coalesce(o ->> 'id', o ->> 'owner_id')::uuid, lower(tg_op), changed,
     (select coalesce(jsonb_object_agg(k, o -> k), '{}') from unnest(kept) k where o ? k and (tg_op = 'DELETE' or k = any(changed))),
     (select coalesce(jsonb_object_agg(k, n -> k), '{}') from unnest(kept) k where n ? k and k = any(changed)));
   return null;
@@ -381,91 +399,113 @@ begin
 end $$;
 ```
 
-Check `profiles`' key before running: if its primary key is `owner_id` (no `id` column), `coalesce(o ->> 'id', o ->> 'owner_id')` covers it. If it has an `id` that isn't a UUID, stop and report.
+- [ ] **Step 4: Run the tests and regenerate.** Run `npm run locked -- npm run test:db`, expecting PASS. Then `npm run locked -- npm run db:types && npx tsc --noEmit`.
 
-- [ ] **Step 4: Run the tests and see them pass**
-
-Run: `npm run locked -- npm run test:db`
-Expected: PASS, every file.
-
-- [ ] **Step 5: Regenerate the types and typecheck**
-
-Run: `npm run locked -- npm run db:types && npx tsc --noEmit`
-
-- [ ] **Step 6: Commit**
+- [ ] **Step 5: Commit.**
 
 ```bash
 git add supabase/migrations/20261214090100_connector_changes.sql supabase/tests/34_connector_changes.test.sql src/lib/supabase/database.types.ts
-git commit -m "connector_changes: updates and deletes the server makes during a chat, short values kept, notes named only"
+git commit -m "connector_changes: updates and deletes the server makes during a chat, by course, short values kept, notes named only"
 ```
 
 ---
 
-### Task 3: The chat store and the header client (server)
+### Task 3: The chat store and the header client
 
 **Files:**
-- Modify: `src/lib/supabase/server.ts` (`adminClient`)
+- Modify: `src/lib/supabase/server.ts`
+- Create: `src/lib/connector/chat.ts` (types only in this task)
 - Create: `src/lib/server/connector/chats.ts`
-- Create: `src/lib/connector/chat.ts` (only the `ChatStore` interface in this task; Task 4 adds the rest)
 - Test: `tests/server/connector-chats.test.ts`
 
 **Interfaces:**
-- Produces:
-  - `adminClient(options?: { chatId?: string }): OrcaSupabase`. With `chatId`, every request sends `x-orca-chat: <chatId>`.
-  - `export interface ChatStore` in `src/lib/connector/chat.ts`:
-    ```ts
-    export type ChatClient = "claude" | "chatgpt";
-    export interface ChatStore {
-      /** A new chat for this student and link. Returns its id. */
-      start(client: ChatClient | null): Promise<string>;
-      /** The id when it's one of this student's chats, else null; moves last_call_at on (at most once a minute). */
-      find(chatId: string): Promise<string | null>;
-      /** The chat for a client's own conversation id, made the first time it's seen. */
-      forExternal(client: ChatClient, externalId: string): Promise<string>;
-    }
-    ```
-  - `chatStore(db: OrcaSupabase, ownerId: string, tokenId: string): ChatStore` in `src/lib/server/connector/chats.ts`.
+- Produces in `src/lib/connector/chat.ts`:
 
-- [ ] **Step 1: Write the failing test** `tests/server/connector-chats.test.ts`. It uses a fake Supabase client that records calls; copy the fake-builder pattern from the nearest existing server test (`grep -ln "from(\"" tests/server/*.test.ts | head -3`). If none fits, test against the local stack in Task 7's check instead and keep this file to `adminClient`:
+  ```ts
+  export type ChatClient = "claude" | "chatgpt";
+  /** A chat as the protocol needs it: its course, or off (the student said not to use Orca here). */
+  export interface ChatRow { id: string; courseId: string | null; off: boolean }
+  export interface ChatStore {
+    /** A new chat for this student and link. */
+    start(client: ChatClient | null): Promise<ChatRow>;
+    /** The chat when it's this student's, else null; moves last_call_at on (at most once a minute). */
+    find(chatId: string): Promise<ChatRow | null>;
+    /** The chat for a client's own conversation id, made the first time it's seen. */
+    forExternal(client: ChatClient, externalId: string): Promise<ChatRow>;
+    /** Set the chat's course (and turn Orca back on), or turn Orca off for it (null). */
+    setCourse(chatId: string, courseId: string | null): Promise<ChatRow | { error: string }>;
+  }
+  ```
+
+- Produces:
+  - `adminClient(options?: { chatId?: string }): OrcaSupabase`;
+  - `chatStore(db: OrcaSupabase, ownerId: string, tokenId: string): ChatStore`.
+
+- [ ] **Step 1: Write the failing test** `tests/server/connector-chats.test.ts`. It uses a stubbed `fetch`, like `tests/server/connector-route.test.ts`; anything unexpected fails the test:
 
 ```ts
-import { test } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { adminClient } from "@/lib/supabase/server";
 
-test("adminClient sends the chat header only when given a chat", async () => {
-  process.env.NEXT_PUBLIC_SUPABASE_URL ??= "http://127.0.0.1:1";
-  process.env.SUPABASE_SECRET_KEY ??= "sb_secret_test";
+const URL_ = "http://supabase.test";
+const env = { NEXT_PUBLIC_SUPABASE_URL: URL_, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SECRET_KEY: "sb_secret_test" };
+
+test("adminClient names the chat in x-orca-chat only when given one", async () => {
+  const saved = { ...process.env };
+  const fetchWas = globalThis.fetch;
+  Object.assign(process.env, env);
   const seen: Array<string | null> = [];
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
     seen.push(new Headers(init?.headers).get("x-orca-chat"));
-    return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    return Response.json([]);
   }) as typeof fetch;
   try {
+    const { adminClient } = await import("../../src/lib/supabase/server.ts");
     await adminClient({ chatId: "e0000000-0000-4000-8000-000000000001" }).from("exams").select("id");
     await adminClient().from("exams").select("id");
   } finally {
-    globalThis.fetch = realFetch;
+    globalThis.fetch = fetchWas;
+    process.env = saved;
   }
   assert.deepEqual(seen, ["e0000000-0000-4000-8000-000000000001", null]);
 });
+
+test("setCourse refuses a course that isn't one of the student's live courses", async () => {
+  const saved = { ...process.env };
+  const fetchWas = globalThis.fetch;
+  Object.assign(process.env, env);
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    calls.push(`${init?.method ?? "GET"} ${new URL(url).pathname}`);
+    if (url.includes("/rest/v1/courses")) return Response.json(null, { status: 200 }); // maybeSingle: no row
+    throw new Error(`unexpected ${url}`);
+  }) as typeof fetch;
+  try {
+    const { adminClient } = await import("../../src/lib/supabase/server.ts");
+    const { chatStore } = await import("../../src/lib/server/connector/chats.ts");
+    const out = await chatStore(adminClient(), "10000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000001")
+      .setCourse("e0000000-0000-4000-8000-000000000001", "c0000000-0000-4000-8000-000000000001");
+    assert.deepEqual(out, { error: "No such course." });
+    assert.ok(!calls.some((c) => c.includes("connector_chats")), "nothing written when the course isn't the student's");
+  } finally {
+    globalThis.fetch = fetchWas;
+    process.env = saved;
+  }
+});
 ```
 
-Check `serverSupabaseEnv()` for the exact env var names it reads (`src/lib/supabase/env.ts`) and set those.
+  Check how supabase-js answers `maybeSingle()` with no row from a stub (an empty array `[]` with status 200 may be what it expects). Adjust the stub, not the assertion.
 
-- [ ] **Step 2: Run it and see it fail**
+- [ ] **Step 2: Run it and see it fail.** Run `TZ=UTC node --experimental-strip-types --import ./tests/support/register.mjs --test tests/server/connector-chats.test.ts`.
 
-Run: `node --test tests/server/connector-chats.test.ts` (or `npm test -- tests/server/connector-chats.test.ts` if that's how the repo filters; see `package.json`).
-Expected: FAIL. The first request has no header.
+- [ ] **Step 3: Implement.**
 
-- [ ] **Step 3: Implement**
-
-In `src/lib/supabase/server.ts`:
+`src/lib/supabase/server.ts`:
 
 ```ts
 /** The service-role client. With `chatId`, every request names the connector chat it's made for
- * (`x-orca-chat`), which the database stamps on inserted rows and records changes under (migration 20261214090000). */
+ * (`x-orca-chat`): the database stamps it on inserted rows and files changes under it (migrations 20261214…). */
 export function adminClient(options: { chatId?: string } = {}): OrcaSupabase {
   const { url, secretKey } = serverSupabaseEnv();
   return createClient<Database>(url, secretKey, {
@@ -475,130 +515,157 @@ export function adminClient(options: { chatId?: string } = {}): OrcaSupabase {
 }
 ```
 
-Create `src/lib/connector/chat.ts` with the `ChatClient` and `ChatStore` declarations above.
+`src/lib/connector/chat.ts`: the declarations from Interfaces.
 
-Create `src/lib/server/connector/chats.ts`:
+`src/lib/server/connector/chats.ts`:
 
 ```ts
-import type { ChatClient, ChatStore } from "@/lib/connector/chat";
+import type { ChatClient, ChatRow, ChatStore } from "@/lib/connector/chat";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 const TOUCH_MS = 60_000;
+const COLUMNS = "id, course_id, off_at, last_call_at";
+type Row = { id: string; course_id: string | null; off_at: string | null; last_call_at: string };
+const toChat = (r: Row): ChatRow => ({ id: r.id, courseId: r.course_id, off: r.off_at !== null });
 
-/** The student's connector chats (service role, plain client: these writes are never a chat's own rows). */
+/** The student's connector chats. A plain service-role client: these writes are never a chat's own rows. */
 export function chatStore(db: OrcaSupabase, ownerId: string, tokenId: string): ChatStore {
+  const chats = () => db.from("connector_chats");
+  async function touch(r: Row): Promise<ChatRow> {
+    if (Date.now() - Date.parse(r.last_call_at) > TOUCH_MS) {
+      const { error } = await chats().update({ last_call_at: new Date().toISOString() }).eq("owner_id", ownerId).eq("id", r.id);
+      if (error) throw new Error(`Couldn't mark the chat's last call: ${error.message}`);
+    }
+    return toChat(r);
+  }
+  async function insert(fields: { client: ChatClient | null; external_id?: string }) {
+    return chats().insert({ owner_id: ownerId, connector_token_id: tokenId, ...fields }).select(COLUMNS).single();
+  }
+  async function byExternal(client: ChatClient, externalId: string): Promise<Row | null> {
+    const { data, error } = await chats().select(COLUMNS).eq("owner_id", ownerId).eq("client", client).eq("external_id", externalId).maybeSingle();
+    if (error) throw new Error(`Couldn't read the chat: ${error.message}`);
+    return data;
+  }
   return {
     async start(client) {
-      const { data, error } = await db.from("connector_chats").insert({ owner_id: ownerId, connector_token_id: tokenId, client }).select("id").single();
+      const { data, error } = await insert({ client });
       if (error) throw new Error(`Couldn't start a chat: ${error.message}`);
-      return data.id;
+      return toChat(data);
     },
     async find(chatId) {
-      const { data, error } = await db.from("connector_chats").select("id, last_call_at").eq("owner_id", ownerId).eq("id", chatId).maybeSingle();
+      const { data, error } = await chats().select(COLUMNS).eq("owner_id", ownerId).eq("id", chatId).maybeSingle();
       if (error) throw new Error(`Couldn't read the chat: ${error.message}`);
-      if (!data) return null;
-      if (Date.now() - Date.parse(data.last_call_at) > TOUCH_MS) {
-        const { error: touchError } = await db.from("connector_chats").update({ last_call_at: new Date().toISOString() }).eq("owner_id", ownerId).eq("id", chatId);
-        if (touchError) throw new Error(`Couldn't mark the chat's last call: ${touchError.message}`);
-      }
-      return data.id;
+      return data ? touch(data) : null;
     },
-    async forExternal(client: ChatClient, externalId: string) {
-      const read = async () => {
-        const { data, error } = await db.from("connector_chats").select("id").eq("owner_id", ownerId).eq("client", client).eq("external_id", externalId).maybeSingle();
-        if (error) throw new Error(`Couldn't read the chat: ${error.message}`);
-        return data?.id ?? null;
-      };
-      const found = await read();
-      if (found) return (await this.find(found)) ?? found;
-      const { data, error } = await db.from("connector_chats").insert({ owner_id: ownerId, connector_token_id: tokenId, client, external_id: externalId }).select("id").single();
-      if (!error) return data.id;
+    async forExternal(client, externalId) {
+      const found = await byExternal(client, externalId);
+      if (found) return touch(found);
+      const { data, error } = await insert({ client, external_id: externalId });
+      if (!error) return toChat(data);
       // Two calls of one conversation at once: the other made it.
       if (error.code === "23505") {
-        const again = await read();
-        if (again) return again;
+        const again = await byExternal(client, externalId);
+        if (again) return toChat(again);
       }
       throw new Error(`Couldn't start a chat: ${error.message}`);
+    },
+    async setCourse(chatId, courseId) {
+      if (courseId !== null) {
+        const { data, error } = await db.from("courses").select("id").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
+        if (error) throw new Error(`Couldn't read the course: ${error.message}`);
+        if (!data) return { error: "No such course." };
+      }
+      const change = courseId === null ? { course_id: null, off_at: new Date().toISOString() } : { course_id: courseId, off_at: null };
+      const { data, error } = await chats().update(change).eq("owner_id", ownerId).eq("id", chatId).select(COLUMNS).maybeSingle();
+      if (error) throw new Error(`Couldn't set the chat's course: ${error.message}`);
+      return data ? toChat(data) : { error: "No such chat." };
     },
   };
 }
 ```
 
-- [ ] **Step 4: Run the test and see it pass**, then `npx tsc --noEmit` and `npx eslint src/lib/supabase/server.ts src/lib/server/connector/chats.ts src/lib/connector/chat.ts tests/server/connector-chats.test.ts`.
+- [ ] **Step 4: Run the test and see it pass**, then `npx tsc --noEmit` and `npx eslint src/lib/supabase/server.ts src/lib/connector/chat.ts src/lib/server/connector/chats.ts tests/server/connector-chats.test.ts`.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Commit.**
 
 ```bash
-git add src/lib/supabase/server.ts src/lib/server/connector/chats.ts src/lib/connector/chat.ts tests/server/connector-chats.test.ts
-git commit -m "Chat store for the connector, and a service-role client that names the chat in x-orca-chat"
+git add src/lib/supabase/server.ts src/lib/connector/chat.ts src/lib/server/connector/chats.ts tests/server/connector-chats.test.ts
+git commit -m "Chat store for the connector (course or off), and a service-role client that names the chat in x-orca-chat"
 ```
 
 ---
 
-### Task 4: `chatId` in the protocol (resolve, refuse once, hand out)
+### Task 4: `chatId` and the chat's course in the protocol
 
 **Files:**
-- Modify: `src/lib/connector/chat.ts`
-- Modify: `src/lib/connector/mcp.ts`
-- Test: `tests/connector/chat.test.ts` (new) and `tests/connector/mcp.test.ts`
+- Modify: `src/lib/connector/chat.ts`, `src/lib/connector/mcp.ts`
+- Test: `tests/connector/chat.test.ts` (new), `tests/connector/mcp.test.ts`
 
 **Interfaces:**
-- Consumes: `ChatStore`, `ChatClient` (Task 3).
-- Produces (in `src/lib/connector/chat.ts`):
+- Consumes: `ChatRow`, `ChatStore`, `ChatClient` (Task 3).
+- Produces in `src/lib/connector/chat.ts`:
+
   ```ts
   export const WRITE_TOOLS: ReadonlySet<string>;
-  export const CHAT_ID_PROPERTY: { type: "string"; description: string };
-  export type ChatResolution =
-    | { chatId: string; how: "given" | "external" | "started" }
-    | { chatId: null; how: "none" | "absent" }
-    | { refuse: "chat-id-missing" | "chat-id-unknown"; message: string };
+  export const CHAT_ID_PROPERTY: { readonly type: "string"; readonly description: string };
+  export type ChatHow = "given" | "external" | "started" | "none" | "absent";
+  export type RefusalCode = "chat-id-missing" | "chat-id-unknown" | "chat-off" | "chat-course-unset" | "chat-course-other";
+  export type ChatResolution = { chat: ChatRow; how: "given" | "external" | "started" } | { chat: null; how: "none" | "absent" } | { refuse: RefusalCode; message: string };
   export function isWrite(tool: string, args: Record<string, unknown>): boolean;
   export async function resolveChat(tool: string, args: Record<string, unknown>, meta: unknown, chats: ChatStore, client: ChatClient | null): Promise<ChatResolution>;
+  /** Null when the call may go ahead in this chat; else the refusal. */
+  export function chatGate(tool: string, args: Record<string, unknown>, chat: ChatRow): { refuse: RefusalCode; message: string } | null;
   ```
-- Produces (in `mcp.ts`):
-  - `handleRpc(raw, tools: ConnectorTools | ((chatId: string | null) => ConnectorTools), session, observe?, chats?: ChatStore, client?: ChatClient | null)`. With no `chats`, behaviour is unchanged (the existing tests keep passing).
-  - `RpcObservation` gains `{ kind: "chat"; tool: unknown; how: ChatResolution extends infer R ? ... }`. Write it out as `{ kind: "chat"; tool: unknown; how: "given" | "external" | "started" | "none" | "absent" | "chat-id-missing" | "chat-id-unknown"; chatId: string | null }`.
-  - `course_state`'s result gains `chatId: string` whenever the call has a chat.
+
+- Produces in `mcp.ts`:
+  - `handleRpc(raw, tools: ConnectorTools | ((chatId: string | null) => ConnectorTools), session: string, observe?: Observe, options?: { chats: ChatStore; client: ChatClient | null })`. Without `options`, `chatId` is stripped and ignored, so existing callers behave as before.
+  - `RpcObservation` gains `{ kind: "chat"; tool: unknown; how: ChatHow | RefusalCode; chatId: string | null }`.
+  - The `set_chat_course` tool.
+  - `course_state` results gain `chat: { id: string; courseId: string | null; off: boolean }` when the call has a chat.
 
 - [ ] **Step 1: Write the failing tests** `tests/connector/chat.test.ts`:
 
 ```ts
-import { test } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
-import { isWrite, resolveChat } from "../../src/lib/connector/chat.ts";
-import type { ChatStore } from "../../src/lib/connector/chat.ts";
+import { chatGate, isWrite, resolveChat, type ChatRow, type ChatStore } from "../../src/lib/connector/chat.ts";
 
 const MINE = "e0000000-0000-4000-8000-000000000001";
 const OTHER = "e0000000-0000-4000-8000-000000000002";
+const COURSE = "c0000000-0000-4000-8000-000000000001";
+const COURSE2 = "c0000000-0000-4000-8000-000000000002";
+const row = (over: Partial<ChatRow> = {}): ChatRow => ({ id: MINE, courseId: COURSE, off: false, ...over });
 
-function fakeChats() {
+function fakeChats(mine: ChatRow = row()) {
   const calls: string[] = [];
-  const external = new Map<string, string>();
+  const external = new Map<string, ChatRow>();
   const store: ChatStore = {
-    async start(client) { calls.push(`start:${client}`); return "e0000000-0000-4000-8000-0000000000aa"; },
-    async find(id) { calls.push(`find:${id}`); return id === MINE ? MINE : null; },
+    async start(client) { calls.push(`start:${client}`); return { id: "e0000000-0000-4000-8000-0000000000aa", courseId: null, off: false }; },
+    async find(id) { calls.push(`find:${id}`); return id === MINE ? mine : null; },
     async forExternal(client, id) {
       calls.push(`external:${client}:${id}`);
-      if (!external.has(id)) external.set(id, "e0000000-0000-4000-8000-0000000000bb");
+      if (!external.has(id)) external.set(id, { id: "e0000000-0000-4000-8000-0000000000bb", courseId: null, off: false });
       return external.get(id)!;
     },
+    async setCourse() { throw new Error("not used"); },
   };
   return { store, calls };
 }
 
-test("a valid chatId is used", async () => {
+test("a valid chatId is used, in any letter case", async () => {
   const { store } = fakeChats();
-  assert.deepEqual(await resolveChat("log_evidence", { chatId: MINE }, undefined, store, null), { chatId: MINE, how: "given" });
+  assert.deepEqual(await resolveChat("log_evidence", { chatId: MINE.toUpperCase() }, undefined, store, null), { chat: row(), how: "given" });
 });
 
-test("course_state with no chatId starts a chat; a write with none is refused once; 'none' goes through", async () => {
+test("course_state with no chatId starts a chat; a write with none is refused; 'none' goes through", async () => {
   const { store, calls } = fakeChats();
-  assert.deepEqual(await resolveChat("course_state", {}, undefined, store, "claude"), { chatId: "e0000000-0000-4000-8000-0000000000aa", how: "started" });
+  const started = await resolveChat("course_state", {}, undefined, store, "claude");
+  assert.ok("how" in started && started.how === "started");
   assert.deepEqual(calls, ["start:claude"]);
   const refused = await resolveChat("log_evidence", {}, undefined, store, null);
   assert.ok("refuse" in refused && refused.refuse === "chat-id-missing");
   assert.match(refused.message, /course_state/);
-  assert.deepEqual(await resolveChat("log_evidence", { chatId: "none" }, undefined, store, null), { chatId: null, how: "none" });
+  assert.deepEqual(await resolveChat("log_evidence", { chatId: "none" }, undefined, store, null), { chat: null, how: "none" });
 });
 
 test("another student's or a made-up chatId is refused on a write and ignored on a read", async () => {
@@ -607,21 +674,38 @@ test("another student's or a made-up chatId is refused on a write and ignored on
   assert.ok("refuse" in refused && refused.refuse === "chat-id-unknown");
   const junk = await resolveChat("set_exam", { chatId: "abc" }, undefined, store, null);
   assert.ok("refuse" in junk && junk.refuse === "chat-id-unknown");
-  assert.deepEqual(await resolveChat("calendar", { chatId: OTHER }, undefined, store, null), { chatId: null, how: "absent" });
+  assert.deepEqual(await resolveChat("calendar", { chatId: OTHER }, undefined, store, null), { chat: null, how: "absent" });
 });
 
-test("ChatGPT's conversation id maps to a chat; an explicit valid chatId wins", async () => {
+test("ChatGPT's conversation id maps to a chat; an explicit valid chatId wins; an over-long one is ignored", async () => {
   const { store } = fakeChats();
   const meta = { "openai/session": "conv-123" };
-  assert.deepEqual(await resolveChat("log_evidence", {}, meta, store, "chatgpt"), { chatId: "e0000000-0000-4000-8000-0000000000bb", how: "external" });
-  assert.deepEqual(await resolveChat("log_evidence", { chatId: MINE }, meta, store, "chatgpt"), { chatId: MINE, how: "given" });
-  // An over-long or empty external id is ignored, not stored.
-  const refused = await resolveChat("log_evidence", {}, { "openai/session": "x".repeat(201) }, store, "chatgpt");
-  assert.ok("refuse" in refused);
+  const ext = await resolveChat("log_evidence", {}, meta, store, "chatgpt");
+  assert.ok("how" in ext && ext.how === "external");
+  assert.deepEqual(await resolveChat("log_evidence", { chatId: MINE }, meta, store, "chatgpt"), { chat: row(), how: "given" });
+  const long = await resolveChat("log_evidence", {}, { "openai/session": "x".repeat(201) }, store, "chatgpt");
+  assert.ok("refuse" in long);
+});
+
+test("the chat's course decides which saves go ahead", () => {
+  assert.equal(chatGate("log_evidence", { courseId: COURSE }, row()), null);
+  assert.equal(chatGate("log_evidence", { courseId: COURSE.toUpperCase() }, row()), null);
+  assert.equal(chatGate("log_evidence", { courseId: COURSE2 }, row())?.refuse, "chat-course-other");
+  assert.equal(chatGate("log_evidence", { courseId: COURSE }, row({ courseId: null }))?.refuse, "chat-course-unset");
+  // Account-wide saves and reads don't need the chat's course.
+  assert.equal(chatGate("set_preferences", { notes: "x" }, row({ courseId: null })), null);
+  assert.equal(chatGate("set_course", { name: "New" }, row({ courseId: null })), null);
+  assert.equal(chatGate("course_state", { courseId: COURSE2 }, row()), null);
+  // Off: only the course list and set_chat_course.
+  assert.equal(chatGate("log_evidence", { courseId: COURSE }, row({ courseId: null, off: true }))?.refuse, "chat-off");
+  assert.equal(chatGate("course_state", { courseId: COURSE }, row({ courseId: null, off: true }))?.refuse, "chat-off");
+  assert.equal(chatGate("course_state", {}, row({ courseId: null, off: true })), null);
+  assert.equal(chatGate("set_chat_course", { courseId: COURSE }, row({ courseId: null, off: true })), null);
 });
 
 test("which calls count as writes", () => {
   assert.equal(isWrite("log_evidence", {}), true);
+  assert.equal(isWrite("set_chat_course", {}), true);
   assert.equal(isWrite("course_state", {}), false);
   assert.equal(isWrite("study_timer", { action: "status" }), false);
   assert.equal(isWrite("study_timer", { action: "start" }), true);
@@ -629,46 +713,41 @@ test("which calls count as writes", () => {
 });
 ```
 
-In `tests/connector/mcp.test.ts`, add a test with a `chats` store passed to `handleRpc`:
-- `course_state` with no `chatId` answers with `chatId`;
-- `log_evidence` without one is `isError` with the refusal text, and the fake tools' `logEvidence` was never called;
-- the same call with `chatId: "none"` reaches `logEvidence`;
-- the tools factory receives the resolved chat id;
-- `tools/list` shows `chatId` in every tool's `inputSchema.properties`;
-- `observe` receives `{ kind: "chat", how: "none" }` for the `"none"` call.
+  In `tests/connector/mcp.test.ts`, add cases that pass `{ chats, client: null }` (a fake store like the one above) to `handleRpc`:
+  - `course_state` with no `chatId` answers with `chat.id`;
+  - `log_evidence` without one is `isError` with the refusal, and the fake `logEvidence` was never called;
+  - with `chatId: "none"` it reaches `logEvidence`;
+  - the tools factory receives the chat's id;
+  - `tools/list` shows `chatId` in every tool's `inputSchema.properties`;
+  - `set_chat_course` with `"none"` calls `setCourse(chatId, null)` and returns `{ chatId, courseId: null, off: true }`;
+  - a `chats.find` that throws gives `isError` with "Orca couldn't read this chat; try again." and a `tool-fail` observation with `outcome: "threw"` and `code: "chat-store"`, not an HTTP 500;
+  - `observe` gets `{ kind: "chat", how: "none" }` for the `"none"` call.
 
-Use the file's existing `rpc(...)` helper and fake tools.
+  Use the file's `rpc(...)` helper and fake tools.
 
-- [ ] **Step 2: Run them and see them fail**
+- [ ] **Step 2: Run them and see them fail.** Run `TZ=UTC node --experimental-strip-types --import ./tests/support/register.mjs --test tests/connector/chat.test.ts tests/connector/mcp.test.ts`.
 
-Run: `node --test tests/connector/chat.test.ts tests/connector/mcp.test.ts`
-Expected: FAIL. `resolveChat` isn't exported yet.
-
-- [ ] **Step 3: Implement `src/lib/connector/chat.ts`**, completing the file from Task 3:
+- [ ] **Step 3: Complete `src/lib/connector/chat.ts`** (keep Task 3's declarations at the top):
 
 ```ts
 /**
- * Which chat a connector call belongs to (owner, 2026-12-12). MCP sessions aren't chats (Claude.ai shares
- * one across a user's chats; the 2026-07-28 spec drops them), so Orca mints a chat id, hands it out in
- * course_state, and asks for it as chatId on every call. ChatGPT's own conversation id
- * (params._meta["openai/session"]) maps to a chat without asking. A write without one is refused once;
- * chatId "none" then goes through untagged. Pure.
+ * Which chat a connector call belongs to, and whether it may go ahead there (owner, 2026-12-12/13).
+ * MCP sessions aren't chats (Claude.ai shares one across a user's chats; the 2026-07-28 spec drops them),
+ * so Orca mints a chat id, hands it out in course_state and asks for it as chatId on every call. ChatGPT's
+ * own conversation id (params._meta["openai/session"]) maps to a chat without asking. A write without one
+ * is refused once; chatId "none" then goes through untagged. A chat has a course the student confirmed
+ * (set_chat_course), or Orca is off for it. Pure.
  */
-
-export type ChatClient = "claude" | "chatgpt";
-export interface ChatStore {
-  start(client: ChatClient | null): Promise<string>;
-  find(chatId: string): Promise<string | null>;
-  forExternal(client: ChatClient, externalId: string): Promise<string>;
-}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EXTERNAL_MAX = 200;
+const lower = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : v);
 
 /** Calls that save something; every other tool only reads. */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set([
   "set_exam", "set_course", "set_preferences", "check_answer", "record_answer", "flag_check", "add_weak_spots",
-  "edit_topics", "edit_objectives", "study_timer", "add_questions", "add_material", "log_problem", "log_session", "log_evidence",
+  "edit_topics", "edit_objectives", "study_timer", "add_questions", "add_material", "log_problem", "log_session",
+  "log_evidence", "set_chat_course",
 ]);
 
 export function isWrite(tool: string, args: Record<string, unknown>): boolean {
@@ -678,20 +757,24 @@ export function isWrite(tool: string, args: Record<string, unknown>): boolean {
 
 export const CHAT_ID_PROPERTY = {
   type: "string",
-  description: "This chat's id, as course_state returned it. Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one.",
+  description: "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one.",
 } as const;
 
-export const MISSING_CHAT =
-  "Every Orca call that saves something needs this chat's chatId. Resend this call with the chatId course_state gave you in this chat. " +
-  "If this chat has none yet, call course_state first and use the chatId it returns. Send chatId \"none\" only if neither works.";
-export const UNKNOWN_CHAT =
-  "That chatId isn't one Orca gave in this account. Resend with the chatId course_state gave you in this chat, or call course_state for a new one. " +
-  "Send chatId \"none\" only if neither works.";
-
-export type ChatResolution =
-  | { chatId: string; how: "given" | "external" | "started" }
-  | { chatId: null; how: "none" | "absent" }
-  | { refuse: "chat-id-missing" | "chat-id-unknown"; message: string };
+const TEXT: Record<RefusalCode, string> = {
+  "chat-id-missing":
+    "Every Orca call that saves something needs this chat's chatId. Resend this call with the chatId course_state gave you in this chat (chat.id). " +
+    "If this chat has none yet, call course_state first and use the one it returns. Send chatId \"none\" only if neither works.",
+  "chat-id-unknown":
+    "That chatId isn't one Orca gave in this account. Resend with the chatId course_state gave you in this chat, or call course_state for a new one. " +
+    "Send chatId \"none\" only if neither works.",
+  "chat-off":
+    "The student turned Orca off for this chat. Don't call Orca again in this chat unless they ask; if they do, call set_chat_course with the course.",
+  "chat-course-unset":
+    "This chat has no course yet. Propose the course in one line (\"This looks like <course>. Track it in Orca?\"); on a yes call set_chat_course with it, " +
+    "or with \"none\" if they don't want Orca in this chat. Then resend.",
+  "chat-course-other":
+    "This chat is set to another course. Ask the student whether this chat should switch to this course; on a yes call set_chat_course with it, then resend.",
+};
 
 function externalId(meta: unknown): string | null {
   if (!meta || typeof meta !== "object") return null;
@@ -700,111 +783,136 @@ function externalId(meta: unknown): string | null {
 }
 
 export async function resolveChat(tool: string, args: Record<string, unknown>, meta: unknown, chats: ChatStore, client: ChatClient | null): Promise<ChatResolution> {
-  const asked = args.chatId;
+  const asked = lower(args.chatId);
   let unknown = false;
   if (typeof asked === "string" && UUID.test(asked)) {
     const found = await chats.find(asked);
-    if (found) return { chatId: found, how: "given" };
+    if (found) return { chat: found, how: "given" };
     unknown = true;
   } else if (asked !== undefined && asked !== "none") {
     unknown = true;
   }
   const external = externalId(meta);
-  if (external) return { chatId: await chats.forExternal("chatgpt", external), how: "external" };
-  if (asked === "none") return { chatId: null, how: "none" };
-  if (tool === "course_state") return { chatId: await chats.start(client), how: "started" };
-  if (!isWrite(tool, args)) return { chatId: null, how: "absent" };
-  return unknown ? { refuse: "chat-id-unknown", message: UNKNOWN_CHAT } : { refuse: "chat-id-missing", message: MISSING_CHAT };
+  if (external) return { chat: await chats.forExternal("chatgpt", external), how: "external" };
+  if (asked === "none") return { chat: null, how: "none" };
+  if (tool === "course_state") return { chat: await chats.start(client), how: "started" };
+  if (!isWrite(tool, args)) return { chat: null, how: "absent" };
+  const code = unknown ? "chat-id-unknown" : "chat-id-missing";
+  return { refuse: code, message: TEXT[code] };
+}
+
+export function chatGate(tool: string, args: Record<string, unknown>, chat: ChatRow): { refuse: RefusalCode; message: string } | null {
+  const refuse = (code: RefusalCode) => ({ refuse: code, message: TEXT[code] });
+  if (tool === "set_chat_course") return null;
+  if (chat.off) return tool === "course_state" && args.courseId === undefined ? null : refuse("chat-off");
+  if (!isWrite(tool, args) || typeof args.courseId !== "string") return null;
+  if (chat.courseId === null) return refuse("chat-course-unset");
+  return lower(args.courseId) === chat.courseId ? null : refuse("chat-course-other");
 }
 ```
 
-- [ ] **Step 4: Wire it into `src/lib/connector/mcp.ts`**
-  - Import `CHAT_ID_PROPERTY`, `resolveChat` and the types from `./chat.ts`.
-  - Every tool's `inputSchema.properties` gains `chatId: CHAT_ID_PROPERTY`. Do this once, where the exported tool list is built, and don't edit each tool. Wrap `TOOLS` as `TOOLS.map((t) => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, chatId: CHAT_ID_PROPERTY } } }))`, and use that list in `toolsFor`. A tool whose schema has `additionalProperties: false` still accepts `chatId`, since it's now listed.
-  - Change the `handleRpc` signature as in Interfaces. Inside it, call `const toolsAt = typeof tools === "function" ? tools : () => tools;`. `initialize` and `tools/list` use `toolsAt(null)`.
-  - For `tools/call` when `chats` is given:
+  With the types from Interfaces (`ChatHow`, `RefusalCode`, `ChatResolution`) declared above them.
+
+- [ ] **Step 4: Wire it into `src/lib/connector/mcp.ts`.**
+  - **Tool list:** add `chatId: CHAT_ID_PROPERTY` to every tool's `inputSchema.properties` once, where the exported list is built: `TOOLS.map((t) => ({ ...t, inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, chatId: CHAT_ID_PROPERTY } } }))`. `toolsFor` uses that list.
+  - **New tool `set_chat_course`:**
+    - schema `{ courseId: { type: "string", description: "A course id from course_state, or \"none\" when the student doesn't want Orca in this chat." } }`, `required: ["courseId"]`;
+    - description: "Which course this chat is for, as the student confirmed it; \"none\" turns Orca off for this chat. Setting a course turns it back on.";
+    - dispatch: with no chat, return `{ error: "set_chat_course needs this chat's chatId from course_state." }`. A `courseId` that is neither a UUID nor `"none"` is an error. Otherwise call `chats.setCourse(chat.id, courseId === "none" ? null : courseId.toLowerCase())` and answer `{ chatId, courseId, off }`.
+    - It runs in `handleRpc`, which holds `options.chats`; it isn't a `ConnectorTools` method.
+  - **`handleRpc` for `tools/call` when `options` is given:**
 
     ```ts
     const name = typeof params.name === "string" ? params.name : "";
     const args = isObject(params.arguments) ? { ...params.arguments } : {};
-    const chat = await resolveChat(name, args, params._meta, chats, client ?? null);
-    if ("refuse" in chat) {
-      observe({ kind: "chat", tool: params.name, how: chat.refuse, chatId: null });
-      observe({ kind: "tool-fail", tool: params.name, outcome: "refused", code: chat.refuse });
-      return result(req.id, { content: [{ type: "text", text: JSON.stringify({ error: chat.message }) }], isError: true });
+    let chat: ChatRow | null;
+    try {
+      const resolved = await resolveChat(name, args, params._meta, options.chats, options.client);
+      if ("refuse" in resolved) return refuseCall(req.id, params.name, resolved, observe);
+      const gate = resolved.chat ? chatGate(name, args, resolved.chat) : null;
+      if (gate) return refuseCall(req.id, params.name, gate, observe);
+      observe({ kind: "chat", tool: params.name, how: resolved.how, chatId: resolved.chat?.id ?? null });
+      chat = resolved.chat;
+      if (name === "set_chat_course") return result(req.id, await setChatCourse(args, chat, options.chats));
+    } catch (error) {
+      observe({ kind: "tool-fail", tool: params.name, outcome: "threw", error, code: "chat-store" });
+      return result(req.id, { content: [{ type: "text", text: JSON.stringify({ error: "Orca couldn't read this chat; try again." }) }], isError: true });
     }
-    observe({ kind: "chat", tool: params.name, how: chat.how, chatId: chat.chatId });
     delete args.chatId;
-    const out = await callTool({ ...params, arguments: args }, toolsAt(chat.chatId), session, observe, chat.chatId);
+    const out = await callTool({ ...params, arguments: args }, toolsAt(chat?.id ?? null), session, observe, chat);
     ```
 
-    Without `chats`, strip `chatId` the same way and call `callTool(params, toolsAt(null), session, observe, null)`. Keep the existing `tool-fail` observation after `callTool`.
-  - `callTool` gains a `chatId: string | null` parameter. In `course_state`, both branches (list and one course) add `chatId` to the result when it isn't null: `toolText({ ...(chatId ? { chatId } : {}), courses, preferences })` and `toolText({ ...(chatId ? { chatId } : {}), ...state })`.
-  - Add the `chat` member to `RpcObservation` as in Interfaces.
-  - Use the file's existing `result`/`toolText` helpers, whatever their exact names, not new ones.
+    `refuseCall` observes `{ kind: "chat", how: <code>, chatId: null }` and `{ kind: "tool-fail", outcome: "refused", code }`, then returns `{ content: [{ type: "text", text: JSON.stringify({ error: message }) }], isError: true }`. Without `options`, delete `chatId` from the arguments and call `callTool(…, toolsAt(null), …, null)`. Keep the existing `tool-fail` observation after `callTool`. `initialize` and `tools/list` use `toolsAt(null)`. Use the file's own `result`/`toolText`/`isObject` helpers.
+  - **`callTool`** gains `chat: ChatRow | null`. Both `course_state` branches add `...(chat ? { chat: { id: chat.id, courseId: chat.courseId, off: chat.off } } : {})` to the result.
 
-- [ ] **Step 5: Run the tests and see them pass**
+- [ ] **Step 5: Run the tests and see them pass.** Run `TZ=UTC node --experimental-strip-types --import ./tests/support/register.mjs --test tests/connector/chat.test.ts tests/connector/mcp.test.ts tests/connector/observe.test.ts`. Old cases must pass too.
 
-Run: `node --test tests/connector/chat.test.ts tests/connector/mcp.test.ts tests/connector/observe.test.ts`
-Expected: PASS, old cases included.
-
-- [ ] **Step 6: Typecheck, lint, commit**
+- [ ] **Step 6: Typecheck, lint, commit.**
 
 ```bash
 npx tsc --noEmit && npx eslint src/lib/connector/chat.ts src/lib/connector/mcp.ts tests/connector/chat.test.ts tests/connector/mcp.test.ts
 git add src/lib/connector/chat.ts src/lib/connector/mcp.ts tests/connector/chat.test.ts tests/connector/mcp.test.ts
-git commit -m "Connector: chatId on every tool; course_state hands one out, a write without one is refused once, \"none\" goes through untagged"
+git commit -m "Connector: chatId on every tool, the chat's course (set_chat_course), refusals for a missing id, an unset or other course, or Orca off"
 ```
 
 ---
 
-### Task 5: The route: chats, the header client, log fields
+### Task 5: The route: chats, the header client, log lines
 
 **Files:**
-- Modify: `src/app/api/mcp/[token]/route.ts`
-- Test: the connector route's test. Find it with `ls tests/server | grep -i -E "mcp|connector"`; create `tests/server/mcp-route.test.ts` modelled on `tests/server/evidence-route.test.ts` if none exists.
+- Modify: `src/app/api/mcp/[token]/route.ts`, `src/lib/logs/events.ts`
+- Test: `tests/server/mcp-route.test.ts` (new; there is no MCP route test today, since `tests/server/connector-route.test.ts` covers `/api/connector`)
 
 **Interfaces:**
-- Consumes: `chatStore` (Task 3), `handleRpc`'s new parameters and the `chat` observation (Task 4), `adminClient({ chatId })`, and `connectorClient` from `src/lib/logs/events.ts`.
+- Consumes: `chatStore` (Task 3), `handleRpc` options and the `chat` observation (Task 4), `adminClient({ chatId })`, `connectorClient`.
+- Produces:
+  - `EventData["connector.chat-none"]: { tool: string }`;
+  - `CONNECTOR_TOOLS` gains `"set_chat_course"` and `"chat_recap"`.
 
-- [ ] **Step 1: Write the failing route test.** Call `POST` with a valid test token and a `log_evidence` call carrying `chatId: "none"` (set up the token the way the existing route test does). Assert that:
-  - the captured log lines include a `connector.chat-none` line at level `warn`, with `reason: "chat-none"`, `data.tool: "log_evidence"` and the student's id;
-  - no captured line contains the call's `note` or `response` text.
+- [ ] **Step 1: Write the failing route test** `tests/server/mcp-route.test.ts`, modelled on `tests/server/connector-route.test.ts` (dummy Supabase env, a stubbed `fetch`, `console.warn`/`console.error` captured). The stub answers:
+  - `GET /rest/v1/connector_tokens` with `[{ id: LINK, owner_id: STUDENT }]` (look up `studentForToken`'s select for the exact columns and `maybeSingle` shape);
+  - `PATCH /rest/v1/connector_tokens` (the `last_used_at` stamp) with `[]`;
+  - `POST /rest/v1/rpc/hit_rate_limit` with what `rateLimit` reads as allowed (see `src/lib/server/rate-limit.ts`);
+  - `GET /rest/v1/profiles` with `{ timezone: "UTC" }`;
+  - anything else with a 500, which the tool reports as an error; the assertions don't depend on the tool succeeding.
 
-  A second case sends `log_evidence` with no `chatId`. Assert the reply is `isError` and the `connector.tool-fail` line has `reason: "chat-id-missing"`. Use the log-capture helper the evidence route test uses (`grep -n "capture\|logLines" tests/server/evidence-route.test.ts`).
+  Cases:
+  1. `tools/call` `log_evidence` with `chatId: "none"` and a `note` holding a known secret string. A `connector.chat-none` line is logged at `warn`, with `reason: "chat-none"`, `data.tool: "log_evidence"`, the student's id and the link id. No captured line contains the secret.
+  2. The same call without `chatId` answers `isError` with the refusal. The `connector.tool-fail` line has `reason: "chat-id-missing"`, and no `rest/v1/evidence_events` or `rpc/record_evidence` request was made.
+  3. A made-up tool name with `chatId: "none"` logs `data.tool: "unknown"`, never the made-up name.
 
 - [ ] **Step 2: Run it and see it fail.**
 
-- [ ] **Step 3: Implement in the route**, replacing the `handleRpc` call:
+- [ ] **Step 3: Implement.**
+  - In `src/lib/logs/events.ts`:
+    - add `"connector.chat-none": { tool: string };` to `EventData`, next to the other `connector.*` events;
+    - add `"set_chat_course"` and `"chat_recap"` to `CONNECTOR_TOOLS`.
+  - In the route, replace the `handleRpc` call:
 
-```ts
-const client = (() => {
-  const c = connectorClient(request.headers.get("user-agent"));
-  return c === "other" ? null : c;
-})();
-const chats = chatStore(db, studentId, linkId);
-const reply = await log.step("rpc", () => handleRpc(raw, (chatId) => connectorTools(chatId ? adminClient({ chatId }) : db, studentId), session, (o) => {
-  if (o.kind === "chat") {
-    log.set({ chatHow: o.how, ...(o.chatId ? { chatId: o.chatId } : {}) });
-    if (o.how === "none") {
-      logEvent("warn", "connector.chat-none", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: "chat-none", data: { tool: typeof o.tool === "string" ? o.tool.slice(0, 64) : "unknown" } });
-    }
-    return;
-  }
-  // ...the existing branches, unchanged
-}, chats, client));
-```
+    ```ts
+    const knownTool = (t: unknown) => ((CONNECTOR_TOOLS as readonly unknown[]).includes(t) ? String(t) : "unknown");
+    const agent = connectorClient(request.headers.get("user-agent"));
+    const chats = chatStore(db, studentId, linkId);
+    const reply = await log.step("rpc", () => handleRpc(raw, (chatId) => connectorTools(chatId ? adminClient({ chatId }) : db, studentId), session, (o) => {
+      if (o.kind === "chat") {
+        log.set({ chatHow: o.how, ...(o.chatId ? { chatId: o.chatId } : {}) });
+        if (o.how === "none") logEvent("warn", "connector.chat-none", { source: "connector", userId: studentId, provider: "connector", route: "/api/mcp/[token]", ids: { linkId }, reason: "chat-none", data: { tool: knownTool(o.tool) } });
+        return;
+      }
+      // ...the existing branches, with the tool-fail branch using knownTool(o.tool)
+    }, { chats, client: agent === "other" ? null : agent }));
+    ```
 
-  - Check `connectorClient`'s return type (`"claude" | "chatgpt" | "other"`) and `log.set`'s accepted keys. If `requestLog` only takes known fields, add `chatId` and `chatHow` the way other fields are declared in `src/lib/server/log.ts`.
-  - Update the route's header comment: the route still never uses MCP sessions, and a chat is Orca's own id (`src/lib/connector/chat.ts`).
+  - Check `requestLog`'s `set` against its declared fields in `src/lib/server/log.ts`. If unknown keys are refused, declare `chatId` and `chatHow` there the way `linkId` is.
+  - Update the route's header comment: the route never uses MCP sessions; a chat is Orca's own id (`src/lib/connector/chat.ts`).
 
 - [ ] **Step 4: Run the test and see it pass**, then `npx tsc --noEmit` and `npx eslint` on the changed files.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 5: Commit.**
 
 ```bash
-git add "src/app/api/mcp/[token]/route.ts" tests/server/mcp-route.test.ts
-git commit -m "MCP route: resolve the call's chat, give the tools a client that names it, log chat-none and refusals"
+git add "src/app/api/mcp/[token]/route.ts" src/lib/logs/events.ts tests/server/mcp-route.test.ts
+git commit -m "MCP route: resolve the call's chat, give the tools a client that names it, log chat-none and the chat refusals"
 ```
 
 ---
@@ -812,33 +920,34 @@ git commit -m "MCP route: resolve the call's chat, give the tools a client that 
 ### Task 6: `chat_recap`
 
 **Files:**
-- Create: `src/lib/connector/recap.ts` (pure)
-- Create: `src/lib/server/connector/recap.ts`
-- Modify: `src/lib/connector/mcp.ts` (the tool, the `ConnectorTools.chatRecap` method, dispatch)
-- Modify: `src/lib/server/connector.ts` (`chatRecap` in `connectorTools`)
-- Modify: `src/lib/logs/events.ts` (`CONNECTOR_TOOLS` gains `"chat_recap"`)
+- Create: `src/lib/connector/recap.ts` (pure), `src/lib/server/connector/recap.ts`
+- Modify: `src/lib/connector/mcp.ts` (tool, `ConnectorTools.chatRecap`, dispatch), `src/lib/server/connector.ts`
 - Test: `tests/connector/recap.test.ts`, plus a dispatch case in `tests/connector/mcp.test.ts`
 
 **Interfaces:**
 - Consumes:
-  - `replayObjective(objectiveId, events, options)` and `stateAt(objectiveId, acc, now)` from `src/lib/mastery/objective-state.ts`;
-  - `ObjectiveStateOptions` (`hasMechanismQuestions`, `dayKey`);
-  - `eventFromRow` from `src/lib/supabase/rows.ts`.
+  - `rebuild(objectiveId, events, view)` and `CourseView` from `src/lib/mastery/snapshots.ts`. `rebuild` re-attributes events filed under merged-away objectives, as the stored snapshots do. It throws for an id not in `view.attribution.objectives`, so skip those.
+  - `stateAt(objectiveId, acc, now)` from `src/lib/mastery/objective-state.ts`.
+  - `view.attribution.countsFor(event)`, the objective an event counts for now.
+  - `flagStrength(e)` from `src/lib/mastery/flags.ts`.
+  - `timerLine(t, now)` from `src/lib/study-timer.ts`.
+  - `supabaseSnapshotStore(db, ownerId, courseId)` (`.view()`, `.log()`) from `src/lib/server/snapshot-store.ts`.
 - Produces (pure, `src/lib/connector/recap.ts`):
 
   ```ts
   import type { EvidenceEvent, ObjectiveStatus } from "../mastery/types.ts";
-  import type { ObjectiveStateOptions } from "../mastery/objective-state.ts";
+  import type { CourseView } from "../mastery/snapshots.ts";
 
-  export interface ChangeRow { table: string; rowId: string; op: "update" | "delete"; columns: string[]; before: Record<string, unknown>; after: Record<string, unknown>; at: string }
+  export interface ChangeRow { table: string; rowId: string; courseId: string | null; op: "update" | "delete"; columns: string[]; before: Record<string, unknown>; after: Record<string, unknown>; at: string }
   export interface Point { status: ObjectiveStatus; recall: number | null }
-  export interface MasteryMove { objectiveId: string; name: string; before: Point; after: Point; answers: { right: number; partial: number; missed: number } }
+  export interface MasteryMove { objectiveId: string; name: string; before: Point; after: Point; results: { correct: number; partial: number; incorrect: number } }
   export interface ChatRecap {
-    chat: { id: string; startedAt: string; lastCallAt: string; client: "claude" | "chatgpt" | null; link: string | null };
+    chat: { id: string; startedAt: string; lastCallAt: string; client: "claude" | "chatgpt" | null; link: string | null; courseId: string | null; off: boolean };
+    coursesCreated: Array<{ id: string; name: string }>;
     courses: Array<{
       courseId: string;
       name: string;
-      weakSpots: { added: Array<{ objectiveId: string; name: string; topic: string }>; flagged: Array<{ objectiveId: string; name: string; strength: "check" | "struggled" }> };
+      weakSpots: { added: Array<{ objectiveId: string; name: string; topic: string }>; flagged: Array<{ objectiveId: string; name: string; strength: string }> };
       mastery: MasteryMove[];
       added: { questions: number; materials: Array<{ id: string; name: string }>; topics: Array<{ id: string; name: string }>; exams: Array<{ id: string; title: string; date: string }>; sittings: number; problems: number; work: number; signals: number };
       changes: string[];
@@ -848,72 +957,70 @@ git commit -m "MCP route: resolve the call's chat, give the tools a client that 
     more: number;
   }
   export function changeLabel(c: ChangeRow, names: ReadonlyMap<string, string>): string;
-  export function masteryMove(objectiveId: string, name: string, events: readonly EvidenceEvent[], chatStart: string, chatEventIds: ReadonlySet<string>, now: Date, options: ObjectiveStateOptions): MasteryMove;
+  export function masteryMove(objectiveId: string, name: string, log: readonly EvidenceEvent[], chatStart: string, chatEvents: readonly EvidenceEvent[], now: Date, view: CourseView): MasteryMove;
   ```
 
 - Produces (`ConnectorTools`): `chatRecap(chatId: string, courseId?: string): Promise<ChatRecap | { error: string }>`.
 
 - [ ] **Step 1: Write the failing pure tests** `tests/connector/recap.test.ts`:
-  - `changeLabel`:
-    - an exams update of `title` gives `Exam renamed "Midterm 1" → "Midterm 2"`;
-    - of `date` gives `Exam "Midterm 2" moved to 2026-12-21`;
-    - of `cramming` true gives `Started cramming for "Midterm 2"`;
-    - of `scope` gives `Changed what "Midterm 2" covers`;
-    - an exams delete gives `Removed exam "Midterm 2"`;
-    - a topics update of `review` to `confirmed` gives `Confirmed topic "Caches"`; to `archived` gives `Rejected topic "Caches"`;
-    - `merged_into` set gives `Merged topic "Caches" into "Memory"`, with the names looked up in `names`;
-    - the same three for objectives;
-    - a courses update of `name` gives `Renamed course "A" → "B"`;
-    - `schedule` gives `Changed "B"'s class times or review days`;
-    - `orca_notes` gives `Changed "B"'s Notes for Orca`;
-    - `review_config` gives `Changed "B"'s review settings`;
-    - profiles `orca_notes`, `marker_notes` and `default_review_config` give `Changed your Notes for Orca`, `Changed how you mark confusion in your notes` and `Changed your default review settings`;
+  - **`changeLabel`:**
+    - exams:
+      - `title` gives `Exam renamed "Midterm 1" → "Midterm 2"`;
+      - `date` gives `Exam "Midterm 2" moved to 2026-12-21`;
+      - `cramming` true gives `Started cramming for "Midterm 2"`; false gives `Stopped cramming for "Midterm 2"`;
+      - `scope` gives `Changed what "Midterm 2" covers`;
+      - a delete gives `Removed exam "Midterm 2"`;
+    - topics:
+      - `review` `confirmed` gives `Confirmed topic "Caches"`, `archived` gives `Rejected topic "Caches"`, `proposed` gives `Restored topic "Caches"`;
+      - `name` gives `Renamed topic "Caches" → "Cache memory"`;
+      - `merged_into` gives `Merged topic "Caches" into "Memory"` (the target's name from `names`);
+    - objectives: the same as topics, plus `topic_id` gives `Moved "…" to topic "…"`;
+    - courses:
+      - `name` gives `Renamed course "A" → "B"`;
+      - `schedule` gives `Changed "B"'s class times or review days`;
+      - `orca_notes` gives `Changed "B"'s Notes for Orca`;
+      - `review_config` gives `Changed "B"'s review settings`;
+    - profiles: `orca_notes`, `marker_notes` and `default_review_config` give `Changed your Notes for Orca`, `Changed how you mark confusion in your notes` and `Changed your default review settings`;
     - an unknown column gives `Changed <table> (<column>)`.
 
-    Use the row's name from `before.name`/`before.title`, or `names.get(rowId)` when the column wasn't kept.
-  - `masteryMove`:
-    - with one `flag` (struggled) event before the chat and a wrong then a right answer in the chat (both ids in `chatEventIds`), `before.status` is the replay of the events before `chatStart`, `after` is the replay of all events, and `answers` is `{ right: 1, partial: 0, missed: 1 }`;
-    - an objective with no events before the chat starts at `unseen`.
-
-    Build events with the factories the mastery tests use (`grep -ln "kind: \"answer\"" tests/mastery/*.ts | head -2`).
+    A row's name comes from `before.name` or `before.title`, else `names.get(rowId)`, else `"(removed)"`.
+  - **`masteryMove`:** build a `CourseView` the way `tests/mastery/snapshot*.test.ts` does (`grep -ln "attribution" tests/mastery/*.ts`), and events with the factories those tests use.
+    - A struggled flag before the chat, then an `incorrect` and a `correct` answer in the chat: `before` is the state before the chat, `after` is after both, and `results` is `{ correct: 1, partial: 0, incorrect: 1 }`.
+    - An objective with nothing before the chat starts at `unseen`.
+    - An event filed under an objective merged into another counts for the target, as in `course_state`.
 
 - [ ] **Step 2: Run them and see them fail.**
 
 - [ ] **Step 3: Implement `src/lib/connector/recap.ts`.**
   - `masteryMove`:
-    - `before = stateAt(id, replayObjective(id, events.filter(e => Date.parse(e.at) < Date.parse(chatStart)), options), new Date(chatStart))`;
-    - `after = stateAt(id, replayObjective(id, events, options), now)`;
-    - `answers` counts the chat's own answer events by `e.score` (1 right, 0 missed, anything else partial). Check `AnswerEvent`'s field name in `src/lib/mastery/types.ts` and use it.
-    - `recall` comes from the state's own field (`ObjectiveState.recall`, as `src/lib/server/connector.ts:211` reads it), else `null`.
-  - `changeLabel` is a `switch` on `table` with the labels above.
+    - `before = stateAt(id, rebuild(id, log.filter((e) => Date.parse(e.at) < Date.parse(chatStart)), view), new Date(chatStart))`;
+    - `after = stateAt(id, rebuild(id, log, view), now)`;
+    - `results` counts `chatEvents` of kind `answer` and `work` by `outcome`;
+    - `recall` is the state's own field (as `src/lib/server/connector.ts:211` reads it), else `null`.
+  - `changeLabel` is a `switch` on `table`, then `column`, with the labels above.
 
-- [ ] **Step 4: Implement `src/lib/server/connector/recap.ts`**: `chatRecap(db, ownerId, chatId, courseId?)`. Every query is `.eq("owner_id", ownerId)`. Reads:
-  1. `connector_chats` row (`id, first_call_at, last_call_at, client, connector_token_id`). Missing gives `{ error: "No such chat." }`. Look up `connector_tokens.name` for `link`.
-  2. In parallel, each `.eq("chat_id", chatId)`, with `.eq("course_id", courseId)` when given:
-     - `evidence_events` (all columns `eventFromRow` needs);
+- [ ] **Step 4: Implement `src/lib/server/connector/recap.ts`**, `chatRecap(db, ownerId, chatId, courseId?)`. Every query has `.eq("owner_id", ownerId)`. If `courseId` isn't given, use the chat's `course_id` when set (all courses otherwise).
+  1. Read the chat row (`id, first_call_at, last_call_at, client, connector_token_id, course_id, off_at`). If it's missing, return `{ error: "No such chat." }`. Read `connector_tokens.name` for `link`.
+  2. In parallel, each with `.eq("chat_id", chatId)` and, when a course is chosen, `.eq("course_id", courseId)` (for `courses`, `.eq("id", courseId)`):
+     - `evidence_events` (the columns `eventFromRow` reads), paged with `.range` in 1,000-row steps up to 5,000; past that, add the rest to `more`;
      - `objectives` (`id, name, topic_id, course_id, added_by`);
      - `topics` (`id, name, course_id`);
-     - `questions` (count per course: `select course_id`);
+     - `questions` (`course_id` only, counted per course);
      - `materials` (`id, filename, course_id`);
      - `exams` (`id, title, date, course_id`);
-     - `study_sessions` and `problem_attempts` (count per course);
-     - `study_timers` (`started_at, ended_at`, minutes summed with the timer's 4-hour cap from `src/lib/study-timer.ts`);
+     - `study_sessions` and `problem_attempts` (`course_id`, counted);
+     - `study_timers` (map rows as `runningTimer` in `src/lib/server/study-timer.ts` does; sum `timerLine(t, now).minutes`);
+     - `courses` (`id, name`) for `coursesCreated`;
      - `connector_changes` (ordered by `at`).
+  3. Per course touched (a course of any row above or of a change), one `supabaseSnapshotStore(db, ownerId, course)` with `view()` and `log()`:
+     - **added weak spots:** the chat's objectives whose `added_by` marks them as added from a chat (check the values in `20261211090000_weak_spots_from_chat.sql`);
+     - **flagged weak spots:** the chat's `confusion` events with `flagStrength(e)`, and `signal` events with `signal: "lost"` (struggled);
+     - **mastery:** the objectives the chat's `answer`, `work` and `signal` events count for now (`view.attribution.countsFor(e)`, nulls dropped, ids not in `view.attribution.objectives` dropped, at most 100 per course), then `masteryMove(id, name, log, chat.first_call_at, chatEventsFor(id), now, view)`;
+     - **names** for labels come from `view` where it has them, else one `topics`, `objectives` and `courses` query each for the ids the changes name.
+  4. Changes with `course_id` null go to `account.changes`; the rest go to their course.
+  5. Each list is cut at 50 entries, and the cut count is added to `more`.
 
-     Page with `.range` in 1,000-row steps up to 5,000 evidence rows. Past that, set `more` and stop.
-  3. Weak spots:
-     - `added` = chat objectives with `added_by` set by the chat. Check the column's values in `20261211090000_weak_spots_from_chat.sql`.
-     - `flagged` = the chat's `confusion` events (`flag_source` `connector` gives `check`, `connector-struggled` gives `struggled`, as `src/lib/mastery/flags.ts` names them).
-  4. Mastery: for the distinct objective ids in the chat's `answer`, `work` and `signal` events, at most 100:
-     - read all their evidence (`.in("objective_id", ids)`, paged);
-     - read whether each has a mechanism-tier question (`questions` `.in("objective_id", ids).eq("tier", "mechanism")`);
-     - read the student's timezone (`profiles.timezone`, for `dayKey: dayKeyIn(tz)`);
-     - call `masteryMove` per objective.
-  5. Names: the courses, topics and objectives that the changes and moves refer to, in one query each.
-  6. Changes on `profiles` go to `account.changes`; the rest go to their course by reading the row's `course_id`. For a `courses` row, the course is its own id. For topics, objectives and exams, read `course_id` with the names query.
-  7. Lists past 50 entries are cut, and the cut count is added to `more`.
-
-  A thrown Supabase error becomes `throw new Error(\`Couldn't read the chat's <what>: ${error.message}\`)`. The route already logs a thrown tool error as `connector.tool-fail` `threw`.
+  A Supabase error throws `new Error(\`Couldn't read the chat's <what>: ${error.message}\`)`. The route logs a thrown tool error as `connector.tool-fail` `threw`.
 
 - [ ] **Step 5: Add the tool in `mcp.ts`.**
   - Add the tool:
@@ -921,47 +1028,44 @@ git commit -m "MCP route: resolve the call's chat, give the tools a client that 
     ```ts
     {
       name: "chat_recap",
-      description: "Recap of this chat's study session from Orca: weak spots found or added, how each objective's mastery moved since the chat started (and the answers behind it), and what the chat added or changed in Orca. Pass this chat's chatId. Read only.",
+      description: "Recap of this chat's study session from Orca: weak spots found or added, how each objective's mastery moved since the chat started (and the results behind it), and what the chat added or changed in Orca. This chat's course unless courseId says another. Read only.",
       inputSchema: { type: "object", properties: { courseId: { ...UUID, description: "Only this course (optional)." } }, additionalProperties: false },
     }
     ```
 
-  - Dispatch: validate `courseId` (`isUuid` when given). If `chatId` is null, return `toolText({ error: "Orca can only recap a chat it gave a chatId to; this call had none. Call course_state for this chat's chatId." }, true)`. Otherwise call `tools.chatRecap(chatId, courseId)`.
-  - Add `chatRecap` to `ConnectorTools`, and to every fake `ConnectorTools` in the tests (`grep -rln "ConnectorTools" tests scripts`).
-  - Wire it in `src/lib/server/connector.ts` with `chatRecap: (chatId, courseId) => chatRecap(db, ownerId, chatId, courseId)`.
-  - Add `"chat_recap"` to `CONNECTOR_TOOLS`.
+  - Dispatch: check `courseId` with `isUuid` when given. With no chat, return `toolText({ error: "Orca can only recap a chat it gave a chatId to; this call had none. Call course_state for this chat's chatId." }, true)`. Otherwise call `tools.chatRecap(chat.id, courseId?.toLowerCase())`.
+  - Add `chatRecap` to `ConnectorTools`, and to every fake implementation (`grep -rln "ConnectorTools" tests scripts e2e`).
+  - In `src/lib/server/connector.ts`, wire `chatRecap: (chatId, courseId) => chatRecap(db, ownerId, chatId, courseId)`.
 
-- [ ] **Step 6: Run the tests and see them pass**: `node --test tests/connector/recap.test.ts tests/connector/mcp.test.ts`, then `npx tsc --noEmit` and `npx eslint` on the changed files.
+- [ ] **Step 6: Run the tests and see them pass**: `TZ=UTC node --experimental-strip-types --import ./tests/support/register.mjs --test tests/connector/recap.test.ts tests/connector/mcp.test.ts`, then `npx tsc --noEmit` and `npx eslint` on the changed files.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 7: Commit.**
 
 ```bash
-git add src/lib/connector/recap.ts src/lib/server/connector/recap.ts src/lib/connector/mcp.ts src/lib/server/connector.ts src/lib/logs/events.ts tests/connector/recap.test.ts tests/connector/mcp.test.ts
-git commit -m "chat_recap: a chat's weak spots, mastery moves since it started, and what it added or changed"
+git add src/lib/connector/recap.ts src/lib/server/connector/recap.ts src/lib/connector/mcp.ts src/lib/server/connector.ts tests/connector/recap.test.ts tests/connector/mcp.test.ts
+git commit -m "chat_recap: a chat's weak spots, mastery moves since it started (replayed as the snapshots are), and what it added or changed"
 ```
 
 ---
 
-### Task 7: Instructions, the recap prompt, version 0.9, and the connector check
+### Task 7: Instructions, the recap prompt, version 0.9, and every test client
 
 **Files:**
-- Modify: `src/lib/connector/mcp.ts` (`INSTRUCTIONS`, `SERVER_INFO.version`, the `prompts` capability, `prompts/list`, `prompts/get`)
-- Modify: `tests/connector/mcp.test.ts`
-- Modify: `scripts/check-connector.ts`
+- Modify: `src/lib/connector/mcp.ts`, `tests/connector/mcp.test.ts`, `e2e/connector.spec.ts`, `e2e/cram-immersive.spec.ts`, `scripts/check-connector.ts`
 
 - [ ] **Step 1: Write the failing tests** in `tests/connector/mcp.test.ts`:
-  - `initialize`'s capabilities include `prompts: { listChanged: false }`, and `serverInfo.version` is `"0.9"`;
-  - `prompts/list` returns one prompt named `study-session-recap`;
-  - `prompts/get` with that name returns one user message whose text names `chat_recap`;
-  - `prompts/get` with another name is a JSON-RPC error `-32602`;
-  - `INSTRUCTIONS` mentions `chatId` and `chat_recap`.
+  - The exact tool-name list (about line 228) gains `"set_chat_course"` and `"chat_recap"`.
+  - The version (about line 234) is `"0.9"`.
+  - `initialize` capabilities include `prompts: { listChanged: false }`.
+  - `prompts/list` returns one prompt, `study-session-recap`.
+  - `prompts/get` with that name returns one user message naming `chat_recap`; another name is a JSON-RPC error `-32602`.
+  - `INSTRUCTIONS` mentions `chatId`, `set_chat_course` and `chat_recap`.
 
 - [ ] **Step 2: Run them and see them fail.**
 
-- [ ] **Step 3: Implement.**
-  - `SERVER_INFO.version` becomes `"0.9"`.
-  - The `initialize` capabilities are `{ tools: { listChanged: false }, prompts: { listChanged: false } }`.
-  - In `handleRpc`:
+- [ ] **Step 3: Implement in `mcp.ts`.**
+  - `SERVER_INFO.version` becomes `"0.9"`, and the capabilities are `{ tools: { listChanged: false }, prompts: { listChanged: false } }`.
+  - Add to `handleRpc`:
 
     ```ts
     case "prompts/list":
@@ -975,63 +1079,84 @@ git commit -m "chat_recap: a chat's weak spots, mastery moves since it started, 
 
     ```ts
     const RECAP_PROMPT = { name: "study-session-recap", description: "Recap this chat's study session from Orca: weak spots, mastery changes and what changed." } as const;
-    const RECAP_TEXT = "Recap this study session: call Orca's chat_recap with this chat's chatId, then tell me in a few short lines the weak spots found or added, how each objective's mastery moved (and from which answers), and what was added or changed in Orca. Say plainly when nothing moved.";
+    const RECAP_TEXT = "Recap this study session: call Orca's chat_recap with this chat's chatId, then tell me in a few short lines the weak spots found or added, how each objective's mastery moved (and from which results), and what was added or changed in Orca. Say plainly when nothing moved.";
     ```
 
-  - `INSTRUCTIONS`: after the sentence that says to call `course_state` once per chat, add: "course_state returns chatId: pass it as chatId on every later Orca call in this chat, course_state included. If Orca refuses a call for a missing chatId, follow what the refusal says. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines." Keep the rest unchanged.
+  - `INSTRUCTIONS`: replace the step-0 sentence that ends "with no matching course, answer without Orca and don't ask" with:
 
-- [ ] **Step 4: Add a `chats` flow to `scripts/check-connector.ts`**, and pass `chatId` in the existing flows. The `tool()` helper sends `arguments` as given, so get a chat id once per flow from `course_state` and spread it into each write call's arguments. The new flow, `chatsAndRecap(A, B, link, courseId, objectiveIds)`, runs:
-  1. `course_state` with no `chatId` gives a `chatId` (UUID). A second `course_state` with no `chatId` gives a different one (a second chat on the same link).
-  2. `log_evidence` with no `chatId` is refused, and the text names `course_state`. Nothing new is in `evidence_events` for the objective (read with the secret key).
-  3. `log_evidence` with chat 1, a work event, is recorded. The row's `chat_id` is chat 1 (secret-key read).
-  4. `set_exam` (create) with chat 2 stores the exam with `chat_id` chat 2. `set_exam` (rename) with chat 1 writes a `connector_changes` row under chat 1 with `columns` `{title}`.
-  5. `log_evidence` with `chatId: "none"` is recorded with `chat_id` null.
-  6. B's link with A's chat id is refused (`chat-id-unknown`) on a write.
-  7. `chat_recap` with chat 1:
-     - `mastery` lists the objective with `answers` or work counted;
-     - `changes` includes the exam rename label;
-     - `added.exams` doesn't include chat 2's exam.
-  8. `chat_recap` with chat 2 lists the exam under `added.exams` and no mastery moves.
-  9. `chat_recap` with `chatId: "none"` is an error that names `course_state`.
-  10. A ChatGPT-style call (the existing `chatgptStyleClient` flow's client) with `_meta: { "openai/session": "conv-1" }` and no `chatId` is recorded. Two calls with the same `conv-1` share one chat (`connector_chats` count for C with `external_id = 'conv-1'` is 1).
+    > "…call course_state (summary) once per chat, before you reply. It returns chat: pass chat.id as chatId on every later Orca call in this chat, course_state included. When chat.courseId is null, propose the course in one line ('This looks like <course>. Track it in Orca?') and call set_chat_course with what the student says: the course, another course, or "none" when they don't want Orca in this chat (then don't call Orca again in this chat unless they ask). With no matching course, answer without Orca and don't ask. When Orca refuses a call about the chat (chatId, the chat's course, Orca off), do what the refusal says."
 
-  Call it from `main()` after `reviewAndTimer`.
+    After the study-timer sentence, add: "When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines."
+
+- [ ] **Step 4: Update every test client that calls write tools.** Without this, `test:e2e` and `check:connector` fail.
+  - **`e2e/connector.spec.ts` `call` (line 20)** and **`e2e/cram-immersive.spec.ts` `tool` (line 145):**
+    - cache one chat per link URL (`course_state` with `{}` once; read `chat.id`);
+    - before a call that has a `courseId`, if the cached chat's course differs, call `set_chat_course` with it;
+    - add `chatId` to every call.
+    - Give `call` an `{ raw: true }` option that sends the arguments as given, for tests of the refusals themselves.
+  - **`scripts/check-connector.ts` `tool` (line 47):** the same caching per path, the same `{ raw: true }` option, and an optional `meta` that sends `params._meta`.
+  - **New flow `chatsAndRecap(A, B, link, courseId, otherCourseId, objectiveIds)`.** `otherCourseId` is a second course of A's; make one with `set_course` if the flows don't already have one. Steps, with `raw: true` where the refusal is the point:
+    1. `course_state {}` gives `chat.id` with `courseId: null`. A second `course_state {}` gives a different id.
+    2. `log_evidence` without `chatId` is refused (`course_state` named), and nothing new is in `evidence_events` (secret-key read).
+    3. `log_evidence` with chat 1, before any course is set, is refused (`set_chat_course` named).
+    4. `set_chat_course` chat 1 → `courseId`. `log_evidence` (work) is recorded, and its row's `chat_id` is chat 1.
+    5. `log_evidence` with chat 1 for `otherCourseId` is refused ("switch").
+    6. `set_chat_course` chat 2 → `courseId`. `set_exam` (create) with chat 2 stores the exam with `chat_id` chat 2. `set_exam` (rename) with chat 1 writes a `connector_changes` row under chat 1 with `columns` `{title}` and `course_id` `courseId`.
+    7. `set_chat_course` chat 2 → `"none"`. Any write with chat 2 is refused (`chat-off`); `course_state {}` with chat 2 still answers.
+    8. `log_evidence` with `chatId: "none"` is recorded with `chat_id` null.
+    9. B's link using A's chat 1 is refused (`chat-id-unknown`).
+    10. `chat_recap` with chat 1:
+        - `chat.courseId` is `courseId`;
+        - `mastery` lists the objective with its results;
+        - the course's `changes` include the exam rename;
+        - `added.exams` doesn't include chat 2's exam.
+    11. `chat_recap` with chat 2 lists that exam under `added.exams`.
+    12. `chat_recap` with `"none"` is an error naming `course_state`.
+
+    Call it from `main()` after `reviewAndTimer`.
+  - **ChatGPT ids in `chatgptStyleClient`:** **before** its 125-ping loop (the pings leave the student rate-limited for 60 s), send a write with `meta: { "openai/session": "conv-1" }` and no `chatId`. It is refused for the unset course, which shows the chat was made. Then `set_chat_course` with the same meta, which reuses the chat. Then the write is recorded. `connector_chats` for C has exactly one row with `external_id = 'conv-1'`.
 
 - [ ] **Step 5: Run.**
-  - `node --test tests/connector/mcp.test.ts`: PASS.
-  - `npm run locked -- npm run check:connector`: PASS, every flow.
-  - `npm run locked -- npm run check:routes`: PASS (the route didn't change shape for other routes).
-
-- [ ] **Step 6: Commit**
 
 ```bash
-git add src/lib/connector/mcp.ts tests/connector/mcp.test.ts scripts/check-connector.ts
-git commit -m "Connector 0.9: chatId in the instructions, a study-session-recap prompt, and a chats-and-recap flow in check:connector"
+TZ=UTC node --experimental-strip-types --import ./tests/support/register.mjs --test tests/connector/mcp.test.ts
+npm run locked -- npm run check:connector
+npm run locked -- npx playwright test e2e/connector.spec.ts e2e/cram-immersive.spec.ts
+```
+
+Expected: all PASS.
+
+- [ ] **Step 6: Commit.**
+
+```bash
+git add src/lib/connector/mcp.ts tests/connector/mcp.test.ts e2e/connector.spec.ts e2e/cram-immersive.spec.ts scripts/check-connector.ts
+git commit -m "Connector 0.9: chat and course in the instructions, a study-session-recap prompt, test clients pass chatId, a chats-and-recap flow"
 ```
 
 ---
 
-### Task 8: Docs and the merge gate
+### Task 8: Docs, the merge gate, and the live check
 
 **Files:**
-- Modify: `CLAUDE.md`, `docs/TO-DISCUSS.md`, `docs/BACKEND-ROADMAP.md`, `docs/SETUP-HOSTED.md` (§8, only if it lists tools or the version)
+- Modify: `CLAUDE.md`, `docs/TO-DISCUSS.md`, `docs/BACKEND-ROADMAP.md`, `docs/SETUP-HOSTED.md` (§8, only if it lists the tools or the version)
 
 - [ ] **Step 1: `CLAUDE.md`.**
-  - Add a bullet under "Where things stand": **Chats and the recap (2026-12-12, owner; connector v0.9).** It names:
-    - `connector_chats` (migration `20261214090000`);
-    - the `x-orca-chat` header and `private.stamp_chat` (`chat_id` on ten tables);
+  - Add a bullet under "Where things stand": **Chats, their course, and the recap (2026-12-12/13, owner; connector v0.9).** It names:
+    - `connector_chats` (migration `20261214090000`: course or `off_at`);
+    - the `x-orca-chat` header and `private.stamp_chat` (`chat_id` on ten tables, set once);
     - `connector_changes` (`20261214090100`);
-    - the `chatId` argument, its one refusal, `"none"` and `connector.chat-none`;
+    - `chatId`, its refusals (`chat-id-missing`, `chat-id-unknown`, `chat-course-unset`, `chat-course-other`, `chat-off`), `"none"` and `connector.chat-none`;
+    - `set_chat_course`;
     - ChatGPT's `openai/session`;
     - `chat_recap` and the `study-session-recap` prompt;
-    - that `session_id` keeps `connector:<day>` (the mastery rules read it).
-  - In "What exists", the connector line gains `chat_recap` and the file names `src/lib/connector/chat.ts`, `src/lib/connector/recap.ts`, `src/lib/server/connector/chats.ts`, `src/lib/server/connector/recap.ts`.
+    - that `session_id` keeps `connector:<day>` because the mastery rules read it.
+  - In "What exists", the connector line gains the two tools and the new files.
 
-- [ ] **Step 2: `docs/TO-DISCUSS.md`.** Add the five assumptions from this plan under a 2026-12-12 heading.
+- [ ] **Step 2: `docs/TO-DISCUSS.md`.** Add the seven assumptions above under a 2026-12-13 heading.
 
-- [ ] **Step 3: `docs/BACKEND-ROADMAP.md`.** Record why the two new tables exist (the CLAUDE.md invariant for new persistence): a chat is the unit of a recap, and MCP sessions don't identify one. Add that `connector_changes` is a connector-only subset of the planned audit log.
+- [ ] **Step 3: `docs/BACKEND-ROADMAP.md`.** Record why the two tables exist: a chat is the unit of a recap, and MCP sessions don't identify one. Add that `connector_changes` is a connector-only subset of the planned audit log.
 
-- [ ] **Step 4: Run the merge gate**, once, each through the stack lock where CLAUDE.md says so:
+- [ ] **Step 4: The merge gate**, once:
 
 ```bash
 npm test
@@ -1045,13 +1170,20 @@ npm run locked -- npm run check:connector
 
 Expected: all PASS. Read a failing e2e run's trace before changing a test.
 
-- [ ] **Step 5: Commit, push and open the PR** (after the subagent review agrees, per the owner's standing rule):
+- [ ] **Step 5: Live check (CLAUDE.md invariant: the local stack passing doesn't prove hosted behaviour).** The tagging depends on hosted Supabase passing `request.headers` and the service role to the trigger. **Ask the owner first**, since this pushes the two migrations to the development project `mtztzsxgcopohlokragm`, never production:
+  1. `npx supabase link --project-ref mtztzsxgcopohlokragm`;
+  2. `npx supabase db push` (it also needs `20261211090000` and `20261213090000`, which aren't there yet);
+  3. run `check:connector`'s `chatsAndRecap` steps 1–4 against it, with `SUPABASE_URL` and the keys of that project set and a throwaway student, deleted after.
+
+  Production gets the migrations from the Deploy workflow on merge.
+
+- [ ] **Step 6: Commit, review, push, PR.** Push and open the PR only after the subagent review agrees (the owner's standing rule):
 
 ```bash
 git add CLAUDE.md docs/TO-DISCUSS.md docs/BACKEND-ROADMAP.md docs/SETUP-HOSTED.md
-git commit -m "Docs: connector chats and the recap"
+git commit -m "Docs: connector chats, their course, and the recap"
 git push -u origin chat-recap
-gh pr create --base main --title "Connector 0.9: chats and chat_recap" --body "<summary, the decisions, the assumptions, the checks run>
+gh pr create --base main --title "Connector 0.9: chats, their course, and chat_recap" --body "<summary, the decisions, the assumptions, the checks run>
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 ```
@@ -1061,13 +1193,29 @@ gh pr create --base main --title "Connector 0.9: chats and chat_recap" --body "<
 ## Self-review notes
 
 - **Coverage of what the owner asked for:**
-  - the chat id handed out by Orca and remembered by the model (Task 4);
-  - one refusal, then `"none"` stored as null (Task 4), counted with `connector.chat-none` (Task 5);
-  - ChatGPT's id without collisions: separate `external_id`, unique per owner and client (Tasks 1 and 3);
-  - first and last call times (Task 1, touched in Task 3);
-  - owner-scoped keys and partial indexes, with nulls tolerated (Task 1);
+  - a chat id handed out by Orca and remembered by the model (Task 4);
+  - one refusal, then `"none"` as null (Task 4), counted (Task 5);
+  - ChatGPT's id kept apart (Tasks 1 and 3);
+  - first and last call times (Tasks 1 and 3);
+  - owner-scoped keys, partial indexes, nulls tolerated (Task 1);
   - `connector_token_id` (Task 1);
-  - the recap of weak spots, mastery changes and changes made in the chat (Tasks 2 and 6);
-  - everything through the backend (the route and the service-role client; the AI never gets keys).
-- **Names used across tasks:** `ChatStore`, `ChatClient`, `resolveChat`, `isWrite`, `CHAT_ID_PROPERTY`, `chatStore`, `adminClient({ chatId })`, `chatRecap`, `ChatRecap`, `changeLabel`, `masteryMove`, `connector_chats`, `connector_changes`, `private.request_chat`, `private.stamp_chat`, `private.log_chat_change`.
-- **Risk to verify in Task 1:** `auth.role()` must read `service_role` on the server's requests with the secret key. `20261124090000_staged_upload_pipeline.sql` already relies on this, so `check:connector` (Task 7, step 4.3) confirms the header reaches the trigger end to end.
+  - the chat's course proposed and confirmed, a save for another course refused, Orca off per chat, all through `set_chat_course` (Tasks 1, 3, 4 and 7);
+  - the recap (Tasks 2 and 6);
+  - everything through the backend.
+- **Review findings folded in (2026-12-13):**
+  - the e2e and check clients pass `chatId`;
+  - mastery replays with `rebuild` over the course's log and view;
+  - `outcome` instead of `score`;
+  - `course_id` on `connector_changes`;
+  - `connector.chat-none` registered in `EventData`, with tool names mapped through `CONNECTOR_TOOLS`;
+  - `eventToRow`'s `chat_id: null`;
+  - the `_meta` calls placed before the ping loop;
+  - the unit test command and a new MCP route test with its stub;
+  - chat-store errors returned as tool errors, not HTTP 500;
+  - the role fallback in `request_chat`;
+  - the grants revoked;
+  - `chat_id` immutable after insert;
+  - courses created in the chat, `lost` signals, `flagStrength`, `timerLine` and lower-cased ids in the recap;
+  - `handleRpc` options as one object;
+  - no `this` in the store.
+- **Names used across tasks:** `ChatRow`, `ChatStore`, `ChatClient`, `ChatHow`, `RefusalCode`, `resolveChat`, `chatGate`, `isWrite`, `CHAT_ID_PROPERTY`, `chatStore`, `adminClient({ chatId })`, `set_chat_course`, `chat_recap`, `chatRecap`, `ChatRecap`, `changeLabel`, `masteryMove`, `connector_chats`, `connector_changes`, `private.request_chat`, `private.stamp_chat`, `private.log_chat_change`.
