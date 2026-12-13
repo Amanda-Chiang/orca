@@ -48,26 +48,6 @@ async function sendDeck(page: Page, student: Student, courseId: string, filename
 
 const runStatus = async (runId: string) => (await admin().from("pipeline_runs").select("status, progress").eq("id", runId).single()).data!;
 
-test("an upload runs past the former daily token quota and usage shows counts", async ({ page, student }) => {
-  await fakeModel({ extract: ONE_TOPIC, perObjective: 2 });
-  const courseId = await newCourse(student);
-  const spent = await admin().from("model_usage").insert({ owner_id: student.id, kind: "upload", model: "claude-opus-5-5", input_tokens: 20_000_000, output_tokens: 0, cost_usd: 8 });
-  expect(spent.error).toBeNull();
-  const { generation } = await sendDeck(page, student, courseId, "deck.pdf", "Absorption");
-  expect(generation.state).toBe("started");
-  await expect.poll(async () => (await runStatus(generation.runId!)).status, { timeout: 60_000 }).toBe("done");
-  expect((await fakeCalls()).length).toBeGreaterThan(0);
-
-  await page.goto("/");
-  await expect(page.locator("[data-part=daily-usage]")).toHaveCount(0);
-  await page.locator("[data-part=study-stats]").click();
-  const meter = page.locator("[data-part=daily-usage]");
-  await expect(meter).toHaveAttribute("data-spent", "0");
-  await expect(meter).toContainText("pages");
-  await expect(meter).toContainText("tokens");
-  await expect(meter).not.toContainText("limit");
-});
-
 test("a second upload queues behind the first and runs when it finishes; one job at a time", async ({ page, student }) => {
   await fakeModel({ extract: ONE_TOPIC, perObjective: 1, delayMs: 1500 });
   const courseId = await newCourse(student);

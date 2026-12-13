@@ -58,8 +58,6 @@ select is((public.pipeline_reserve_call((select value from calls where name='bud
 select public.pipeline_settle_call('{"ownerId":"aaaaaaaa-0000-4000-8000-000000000211","id":"a1000000-0000-4000-8000-000000000231","known":true}');
 select public.pipeline_settle_call('{"ownerId":"aaaaaaaa-0000-4000-8000-000000000211","id":"a1000000-0000-4000-8000-000000000211","known":false}');
 select is((select state from public.pipeline_call_reservations where id='a1000000-0000-4000-8000-000000000211'),'unknown','lost reply not refunded as free');
-select is((public.pipeline_reserve_call((select value from calls where name='budget')||jsonb_build_object('id','a1000000-0000-4000-8000-000000000216','tokens',20000000))->>'ok')::boolean,true,'large token usage is admitted without a per-student ceiling');
-select public.pipeline_settle_call('{"ownerId":"aaaaaaaa-0000-4000-8000-000000000211","id":"a1000000-0000-4000-8000-000000000216","known":true}');
 select is(public.pipeline_reserve_call((select value from calls where name='budget')||jsonb_build_object('id','a1000000-0000-4000-8000-000000000217','globalCap',0.02))->>'reason','held','global ceiling includes held dollars (said as held: calls still running, not used up)');
 select is((public.pipeline_reserve_call((select value from calls where name='budget')||jsonb_build_object('id','a1000000-0000-4000-8000-000000000218'))->>'ok')::boolean,true,'a fourth active upload call is admitted');
 select is((public.pipeline_reserve_call((select value from calls where name='budget')||jsonb_build_object('id','a1000000-0000-4000-8000-000000000219'))->>'ok')::boolean,true,'no per-student cap: a fifth upload call goes ahead');

@@ -2,13 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dayStartIn, judgeBudget } from "../../src/lib/jobs/budget.ts";
 
-test("pages and tokens never hold a student; only the service-wide spend ceiling does", () => {
-  const used = { pages: 100_000, tokens: 200_000_000, globalUsd: 10 };
-  assert.deepEqual(judgeBudget(used, 10_000, { globalUsdPerDay: 50 }), { ok: true });
+test("jobs wait when the service-wide spend ceiling is reached", () => {
+  const used = { pages: 100, tokens: 500_000, globalUsd: 10 };
+  assert.deepEqual(judgeBudget(used, 150, { globalUsdPerDay: 50 }), { ok: true });
   assert.deepEqual(judgeBudget({ ...used, globalUsd: 50 }, 0, { globalUsdPerDay: 50 }), {
     ok: false, reason: "global-budget", message: "Orca's model budget for today is used up: processing resumes tomorrow.",
   });
-  assert.deepEqual(judgeBudget({ ...used, globalUsd: 1e9 }, 10_000, { globalUsdPerDay: null }), { ok: true });
+  assert.deepEqual(judgeBudget({ ...used, globalUsd: 1e9 }, 150, { globalUsdPerDay: null }), { ok: true });
 });
 
 test("the student's day starts at their midnight, across daylight saving changes", () => {

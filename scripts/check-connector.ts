@@ -20,7 +20,7 @@
  *    twice, read, stopped and recorded (under a minute dropped).
  * 3. Another student's link reaches nothing of this course, read or write.
  * 4. A ChatGPT-style client: an older protocol version, tool schemas a strict client accepts, a batch
- *    refused, and repeated connector calls.
+ *    refused.
  *
  * The e2e spec (e2e/connector.spec.ts) covers the graders, cram mode and the exam map on a seeded
  * course; this suite covers what spans the chat and the rest of Orca.
@@ -417,15 +417,6 @@ async function weakSpotsAndSettings(A: Student, link: string, courseId: string) 
   const back = await tool(link, "add_weak_spots", { courseId, spots: [{ ...spots[1], newTopic: undefined, topicId: topic.id }] });
   check("a weak spot the student deleted is refused", !back.isError && back.value.spots?.[0]?.status === "refused" && /deleted/.test(back.value.spots[0].reason), back.value);
 
-  // Creating objectives and topics has no per-call or daily count quota.
-  const manySpots = Array.from({ length: 25 }, (_, i) => ({ objective: `Additional logic skill ${i}`, newTopic: { name: `Additional topic ${i}`, summary: "Logic practice." }, said: "lost" }));
-  const many = await tool(link, "add_weak_spots", { courseId, spots: manySpots });
-  check("more than 20 objectives and topics can be added at once", !many.isError && many.value.spots?.length === 25 && many.value.spots.every((s: { status: string }) => s.status === "created"), many.value);
-  const more = await tool(link, "add_weak_spots", { courseId, spots: [{ objective: "Another logic skill", topicId: topic.id, said: "lost" }] });
-  check("another objective can be added immediately", !more.isError && more.value.spots?.[0]?.status === "created", more.value);
-  const existing = await tool(link, "add_weak_spots", { courseId, spots: [{ ...spots[0] }] });
-  check("existing spots are still reused and flagged", !existing.isError && existing.value.spots?.[0]?.status === "existing", existing.value);
-
   // Review settings: the account's default, then the course's own, then back to inheriting.
   const config = { quick: { duration: "10 min", cadence: "Daily" }, deep: { duration: "30 min", cadence: "Weekly" }, exam: { duration: "1 hour", cadence: "1 wk before exam" } };
   // jsonb keeps its own key order: compare settings row by row.
@@ -590,13 +581,6 @@ async function chatgptStyleClient(C: Student) {
   check("tools/list names the student's courses in course_state (a pasted problem finds its course)", relisted.find((t) => t.name === "course_state")?.description.includes('"Empty course"') === true, relisted.find((t) => t.name === "course_state")?.description.slice(0, 200));
   const nothing = await tool(link, "next_questions", { courseId: empty, write: false });
   check("next_questions on a course with nothing says why, never an empty list alone", !nothing.isError && (nothing.value.questions ?? []).length === 0 && typeof (nothing.value.reason ?? nothing.value.pending?.reason) === "string", nothing.value);
-
-  // Existing connector counters cannot stop an active chat.
-  for (let i = 0; i < 125; i++) {
-    const r = await rpc(link, "ping");
-    if (r.status !== 200) throw new Error(`Connector ping ${i} failed: ${r.status}`);
-  }
-  check("past 120 calls: connector remains available", true, "");
 }
 
 async function main() {

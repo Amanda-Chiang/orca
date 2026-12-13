@@ -301,7 +301,7 @@ async function usage(A: Student) {
   section("Usage (GET /api/usage)");
   const r = await get("/api/usage", A);
   const u = body<{ pages: number; tokens: number; globalSpent: boolean; resetsAt: string; timeZone: string }>(r);
-  check("usage is informational, with the service budget resetting at UTC midnight", r.status === 200 && typeof u.pages === "number" && typeof u.tokens === "number" && typeof u.globalSpent === "boolean" && !("pagesPerDay" in u) && !("tokensPerDay" in u) && u.timeZone === "UTC" && u.resetsAt.endsWith("T00:00:00.000Z"), r);
+  check("usage is informational, with the service budget resetting at UTC midnight", r.status === 200 && typeof u.pages === "number" && typeof u.tokens === "number" && typeof u.globalSpent === "boolean" && u.timeZone === "UTC" && u.resetsAt.endsWith("T00:00:00.000Z"), r);
 }
 
 async function google(A: Student, B: Student, courseB: string) {

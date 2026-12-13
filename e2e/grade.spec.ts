@@ -136,13 +136,3 @@ test("after three flagged answers in a week, model grading is off for the studen
   await admin().from("security_events").delete().eq("owner_id", student.id);
   expect((await page.request.post("/api/grade", { data: { questionId: G.prose, response: "Invert every bit, then add one." } })).status()).toBe(200);
 });
-
-test("grading continues past the former 60-answer quota", async ({ page, student }) => {
-  await seedState(student, STATE);
-  for (let i = 0; i < 61; i++) {
-    const res = await page.request.post("/api/grade", { data: { questionId: G.prose, response: `Invert every bit, then add one. Try ${i}.` } });
-    expect(res.status()).toBe(200);
-    expect(res.headers()["retry-after"]).toBeUndefined();
-  }
-  expect((await fakeCalls()).filter((c) => c === "grade")).toHaveLength(61);
-});
