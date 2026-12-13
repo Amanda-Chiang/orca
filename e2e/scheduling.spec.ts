@@ -237,7 +237,9 @@ test.describe("scheduling", () => {
     await seedPages(student, { [F.material]: [{ n: 2, text: "x + xy = x (absorption)" }] });
 
     await page.goto(`/quiz/${COURSE}/${F.booleanAlgebra}`);
-    await answerAll(page, true);
+    // Missed, so still being learned (two different questions right would confirm it, rules v8, and a
+    // confirmed objective needs no more questions).
+    await answerAll(page, false);
     // The end card says only that questions are being written; the run's result is read back below.
     await expect.poll(async () => (await stored(page, student)).runs.map((r) => r.status), { timeout: 30_000 }).toEqual(["done"]);
     // A job on the server wrote them, from the stored page, through the fake API.
