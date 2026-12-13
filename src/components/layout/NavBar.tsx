@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { IconCalendar, IconSettings, IconUpload } from "@/components/icons";
+import { IconCalendar, IconSettings, IconTimer, IconUpload } from "@/components/icons";
 import { useOrca } from "@/lib/store";
 import { cn } from "@/lib/cn";
+import { FeedbackButton } from "@/components/feedback/FeedbackButton";
 
 const ITEMS = [
+  { href: "/progress", label: "Your progress", Icon: IconTimer },
   { href: "/calendar", label: "Calendar", Icon: IconCalendar },
   { href: "/add-material", label: "Add material", Icon: IconUpload },
   { href: "/settings", label: "Settings", Icon: IconSettings },
@@ -16,7 +18,7 @@ const BUTTON = "pressable inline-flex h-[48px] w-[48px] items-center justify-cen
 const IDLE = "border-alice-deep bg-parchment text-prussian lip-alice";
 
 /**
- * Three-icon nav pinned to the bottom of the sidebar. A course's settings button goes to that
+ * Feedback and navigation pinned to the bottom of the sidebar. A course's settings button goes to that
  * course's separate override page; elsewhere it goes to master Settings.
  */
 export function NavBar({ className }: { className?: string }) {
@@ -27,6 +29,7 @@ export function NavBar({ className }: { className?: string }) {
   const course = pathname.startsWith("/course/") ? courses.find((c) => c.slug === slug) : undefined;
   return (
     <nav aria-label="Primary" className={cn("flex items-center justify-end gap-[12px]", className)}>
+      <FeedbackButton />
       {ITEMS.map(({ href, label, Icon }) => {
         // Home keeps its island canvas focused; Settings remains available from the avatar in the top bar.
         if (href === "/settings" && pathname === "/") return null;

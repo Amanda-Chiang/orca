@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { startDeepReviewJob } from "@/lib/server/jobs/start";
+import { deepQuestionCount } from "@/lib/deep-review";
 import { forStudent, reply } from "@/lib/server/student";
 
 /**
@@ -13,13 +14,26 @@ export const maxDuration = 300;
 const Body = z.object({ courseId: z.uuid(), minutes: z.number().int().min(1), objectiveIds: z.array(z.uuid()).min(1) });
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "dive.start", route: "/api/deep-review" }, async (student, db, log) => {
     const parsed = Body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Send the course, the length and the objectives to cover." });
+    if (!parsed.success) {
+      log.set({ reason: "invalid", fields: [...new Set(parsed.error.issues.map((i) => String(i.path[0] ?? "body")))] });
+      return reply(400, { error: "Send the course, the length and the objectives to cover." });
+    }
+    log.set({ courseId: parsed.data.courseId });
     // No per-hour limit on dives (owner, 2026-10-06); the daily budgets still hold each job.
-    const out = await startDeepReviewJob(db, student.id, parsed.data);
-    if (out.state === "no-model") return reply(503, { error: "No AI is connected, so Orca can't prepare your dive in." });
-    if (out.state === "no-course") return reply(404, { error: "No such course." });
+    const out = await log.step("start", () => startDeepReviewJob(db, student.id, parsed.data));
+    if (out.state === "no-model") {
+      log.set({ reason: "no-model" });
+      return reply(503, { error: "No AI is connected, so Orca can't prepare your dive in." });
+    }
+    if (out.state === "no-course") {
+      log.set({ reason: "no-course" });
+      return reply(404, { error: "No such course." });
+    }
+    log.set({ state: out.state, runId: out.runId });
+    // The request carries no topic id, so the scope isn't known here: null.
+    if (out.state !== "running") log.milestone("dive.start", { scope: null, questionsAsked: deepQuestionCount(parsed.data.minutes) });
     return reply(out.state === "started" ? 202 : 200, out);
   });
 }

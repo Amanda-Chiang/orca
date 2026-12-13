@@ -74,3 +74,45 @@ test("the heartbeat records when a signed-in tab was last open", async ({ page, 
   const faked = await student.db.from("profiles").update({ last_active_at: new Date(0).toISOString() }).eq("owner_id", student.id);
   expect(faked.error?.code).toBe("42501");
 });
+
+test("the Logs tab lists seeded rows and filters by user", async ({ page, student }) => {
+  const { error } = await admin().from("profiles").update({ is_admin: true }).eq("owner_id", student.id);
+  expect(error).toBeNull();
+  const other = crypto.randomUUID();
+  const envelope = (message: string | null) => ({
+    request: null,
+    error: message ? { name: "Error", message, stack: null, code: null, details: null, hint: null, cause: null } : null,
+    ids: {},
+    data: {},
+    meta: { release: null, suppressed: 0 },
+  });
+  const seeded = await admin()
+    .from("app_logs")
+    .insert([
+      { at: new Date().toISOString(), level: "error", event: "upload.fail", source: "job", user_id: student.id, reason: "model-timeout", metadata: envelope("timed out\nat line 2") },
+      { at: new Date().toISOString(), level: "warn", event: "evidence.record", source: "api", user_id: other, status: 404, reason: "no-course", metadata: envelope(null) },
+    ]);
+  expect(seeded.error).toBeNull();
+  await page.goto("/admin/logs");
+  await expect(page.locator('[data-part="log-row"][data-event="upload.fail"]')).toBeVisible();
+  await expect(page.locator('[data-part="log-row"][data-event="evidence.record"]')).toBeVisible();
+  await page.locator('[data-part="log-filter-level"]').selectOption("errors");
+  await expect(page).toHaveURL(/level=errors/);
+  await expect(page.locator('[data-part="log-row"][data-event="evidence.record"]')).toHaveCount(0);
+  await page.locator('[data-part="log-row"][data-event="upload.fail"] button').click();
+  await expect(page.locator('[data-part="log-detail"]')).toContainText("timed out");
+  await page.goto(`/admin/logs?user=${student.id}`);
+  await expect(page.locator('[data-part="log-row"]')).toHaveCount(1);
+  await page.goto("/admin/logs?user=nope");
+  await expect(page.locator('[data-part="log-no-user"]')).toBeVisible();
+  await page.goto(`/admin/users/${student.id}`);
+  await expect(page.locator('[data-part="log-row"][data-event="upload.fail"]')).toBeVisible();
+  const found = await page.request.get(`/api/admin/users?q=${encodeURIComponent(student.email.slice(0, 6))}`);
+  expect(((await found.json()) as { users: Array<{ id: string }> }).users.map((u) => u.id)).toContain(student.id);
+});
+
+test("a plain student gets 404 on /admin/logs", async ({ page }) => {
+  const denied = await page.goto("/admin/logs");
+  expect(denied?.status()).toBe(404);
+  await expect(page.locator('[data-part="log-table"]')).toHaveCount(0);
+});

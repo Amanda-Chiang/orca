@@ -32,3 +32,17 @@ test("an option like \"none of the above\" keeps the order it was written in", (
   const q: QuizQuestion = { ...mc(0), options: ["right", "w1", "w2", "None of the above"] };
   assert.equal(shuffleChoices(q), q);
 });
+
+test("each wrong option's note moves with its option; a list that doesn't line up with the options is dropped, never shown against the wrong one", () => {
+  let seed = 0.61;
+  const random = () => (seed = (seed * 9301 + 0.4927) % 1);
+  const noted: QuizQuestion = { ...mc(0), optionNotes: ["", "note w1", "note w2", "note w3"] };
+  for (let i = 0; i < 50; i++) {
+    const q = shuffleChoices(noted, random);
+    q.options.forEach((o, j) => assert.equal(q.optionNotes![j], o === "right" ? "" : `note ${o}`));
+  }
+  assert.equal("optionNotes" in shuffleChoices({ ...noted, optionNotes: ["", "note w1"] }, random), false);
+  // Not shuffled (true/false, "all of the above"): the notes stay as written.
+  const tf: QuizQuestion = { ...mc(0), kind: "True or false", options: ["True", "False"], answer: 1, optionNotes: ["It's false: …", ""] };
+  assert.deepEqual(shuffleChoices(tf).optionNotes, tf.optionNotes);
+});

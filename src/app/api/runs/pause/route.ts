@@ -15,11 +15,17 @@ export const maxDuration = 300;
 const Body = z.union([z.object({ runId: z.uuid(), paused: z.boolean() }), z.object({ courseId: z.uuid(), paused: z.boolean() })]);
 
 export async function POST(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "upload.pause", route: "/api/runs/pause" }, async (student, db, log) => {
     const parsed = Body.safeParse(await request.json().catch(() => null));
-    if (!parsed.success) return reply(400, { error: "Say which upload (runId) or course (courseId) to pause or resume." });
+    if (!parsed.success) {
+      log.set({ reason: "invalid" });
+      return reply(400, { error: "Say which upload (runId) or course (courseId) to pause or resume." });
+    }
     const { paused, ...target } = parsed.data;
-    const changed = await pauseRuns(db, student.id, target, paused);
+    log.set({ ...("runId" in target ? { runId: target.runId } : { courseId: target.courseId }), paused });
+    const changed = await log.step("pause", () => pauseRuns(db, student.id, target, paused));
+    log.set({ changed });
+    if (changed > 0) log.milestone(paused ? "upload.pause" : "upload.resume", { scope: "runId" in target ? "run" : "course" });
     return reply(200, { changed });
   });
 }

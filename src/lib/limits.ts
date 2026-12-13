@@ -10,6 +10,12 @@ export const LIMITS = {
   uploadBytes: 50 * 1024 * 1024,
   /** Most pages (or slides) read from one file. */
   pagesPerFile: 150,
+  /**
+   * Longest page of material sent page by page (the connector's add_material pages): pasted text is cut
+   * into pages this size (`CHAT_PAGE_CHARS`), so material either way is bounded alike; a printed page
+   * holds about 3,000 to 5,000 characters.
+   */
+  pageChars: 12_000,
   /** Longest the server spends reading one file (the process route may run 60 s). */
   readMs: 40_000,
   /** A read that started longer ago than this died (its function was stopped): another request may take it over. */
@@ -24,47 +30,39 @@ export const LIMITS = {
   /** Weekly class meetings a course's schedule may list. */
   classMeetings: 14,
 
-  /**
-   * Pages of material one student may put through the model in one of their days (uploads). 1,000
-   * since 2026-11-07 (owner): a Canvas import brings a whole course's decks in one day, and 300 left
-   * most of ALD waiting; the token cap below is the backstop.
-   */
-  pagesPerDay: 1000,
-  /** Tokens (input, output and cache) one student's calls may use in one of their days; a cap on pages can't be dodged with dense pages. */
-  tokensPerDay: 2_000_000,
-
-  /** Requests per student: a fixed window counted in Postgres (`hit_rate_limit`). */
+  /** User actions have no count quota. Only background polling and telemetry are throttled. */
   rate: {
-    /** Starting an upload (POST /api/materials). */
-    upload: { max: 20, windowSeconds: 24 * 3600 },
-    /** Matching a reflection note (POST /api/reflect). */
-    reflect: { max: 10, windowSeconds: 3600 },
-    /** Grading a prose answer (POST /api/grade). */
-    grade: { max: 60, windowSeconds: 60 },
-    /** Asking for a top-up after a session (POST /api/top-up); each one is a run row and a job. */
-    topUp: { max: 30, windowSeconds: 3600 },
-    /** "Find connections" on the Atlas (POST /api/relink): one model call over the course's topics. */
-    relink: { max: 10, windowSeconds: 3600 },
-    /** Importing a Canvas course (POST /api/canvas/import): each run can pull many files. */
-    /**
-     * Importing a Canvas course (POST /api/canvas/import). The import page calls it up to 10 times in
-     * a row for a big course (200 s of pulling each), so the hour must hold a few whole loops; each
-     * call only works on the student's own courses, so this bounds cost, not access (2026-11-08).
-     */
-    canvasImport: { max: 30, windowSeconds: 3600 },
-    /** Pasting text or a chat link (POST /api/materials/text): each call stores pages and starts a job (2026-11-08). */
-    text: { max: 30, windowSeconds: 3600 },
-    /** Adding a website (POST /api/materials/web): an outbound fetch of up to 10 MB and a job per call. */
-    web: { max: 20, windowSeconds: 3600 },
-    /** Connecting Canvas (POST /api/canvas): a DNS lookup and an outbound request to the site named. */
-    canvasConnect: { max: 10, windowSeconds: 3600 },
-    /** Listing a Canvas course's files for the picker (GET /api/canvas/courses/:id/files): two outbound calls each. */
-    canvasFiles: { max: 60, windowSeconds: 3600 },
-    /** A Claude connector call (POST /api/mcp/<token>): the link is the only credential, so a leaked one is bounded (2026-11-08). */
-    connector: { max: 120, windowSeconds: 60 },
-    /** The browser's "still here" (POST /api/heartbeat): once per 5 minutes per tab; a few tabs fit, a loop doesn't (2026-11-10). */
+    reflect: null,
+    grade: null,
+    topUp: null,
+    relink: null,
+    canvasImport: null,
+    text: null,
+    web: null,
+    canvasConnect: null,
+    canvasFiles: null,
+    connector: null,
+    timer: null,
+    feedback: null,
+    calendarFeed: null,
+    google: null,
+    notionConnect: null,
+    notionPages: null,
+    notionImport: null,
+    googleConnect: null,
+    googleEvents: null,
+    googleToken: null,
     heartbeat: { max: 6, windowSeconds: 300 },
+    runsCheck: { max: 20, windowSeconds: 300 },
+    clientError: { max: 60, windowSeconds: 3600 },
+    clientMilestone: { max: 300, windowSeconds: 3600 },
   },
+
+  /** The longest feedback note, from the app's prompts or the chat (send_feedback). */
+  feedbackNoteChars: 1000,
+
+  /** A feedback prompt stops asking at a spot after this many dismissals (2026-11-25). */
+  feedbackDismissals: 2,
 
   /** One model call: the longest it may take, and how often a transient failure is retried. */
   modelTimeoutMs: 10 * 60_000,

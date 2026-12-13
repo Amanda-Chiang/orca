@@ -22,15 +22,27 @@ async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data
   }
 }
 
+export type StructureRows = Parameters<typeof courseView>[0];
+
+/**
+ * The course's structure rows and the view built from them, or null when the course isn't this
+ * student's (or is deleted). One SQL statement, so one consistent snapshot: a structure save landing
+ * mid-read can't mix old and new rows (parallel reads could, and objectivesForTopic would then throw).
+ */
+export async function readCourseStructure(db: OrcaSupabase, ownerId: string, courseId: string): Promise<{ rows: StructureRows; view: CourseView } | null> {
+  const { data, error } = await db.rpc("course_structure", { course: courseId, owner: ownerId });
+  if (error) throw new Error(`Couldn't read the course's structure: ${error.message}`);
+  if (data === null) return null;
+  const rows = data as unknown as StructureRows;
+  return { rows, view: courseView(rows) };
+}
+
 export function supabaseSnapshotStore(db: OrcaSupabase, ownerId: string, courseId: string): SnapshotStore {
   return {
     async view(): Promise<CourseView> {
-      // One SQL statement, so one consistent snapshot: a structure save landing mid-read can't mix
-      // old and new rows (parallel reads could, and objectivesForTopic would then throw).
-      const { data, error } = await db.rpc("course_structure", { course: courseId, owner: ownerId });
-      if (error) throw new Error(`Couldn't read the course's structure: ${error.message}`);
-      if (data === null) throw new Error(`Couldn't read the course's structure: course ${courseId} isn't this student's`);
-      return courseView(data as unknown as Parameters<typeof courseView>[0]);
+      const read = await readCourseStructure(db, ownerId, courseId);
+      if (read === null) throw new Error(`Couldn't read the course's structure: course ${courseId} isn't this student's`);
+      return read.view;
     },
 
     async snapshot(objectiveId) {

@@ -15,5 +15,10 @@ export function shuffleChoices(q: QuizQuestion, random: () => number = Math.rand
     const j = Math.floor(random() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
   }
-  return { ...q, options: order.map((i) => q.options[i]), answer: order.indexOf(q.answer) };
+  // Each wrong option's note moves with its option.
+  const optionNotes = q.optionNotes?.length === q.options.length ? order.map((i) => q.optionNotes![i]) : undefined;
+  const shuffled: QuizQuestion = { ...q, options: order.map((i) => q.options[i]), answer: order.indexOf(q.answer) };
+  if (optionNotes) shuffled.optionNotes = optionNotes;
+  else delete shuffled.optionNotes;
+  return shuffled;
 }

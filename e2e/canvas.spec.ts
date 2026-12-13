@@ -1,4 +1,4 @@
-import { expect, test, F } from "./fixture";
+import { expect, test, F, FIXTURE_STATE, seedState } from "./fixture";
 
 /**
  * Canvas import, browser side. The server's own checks run for real (the site must be https and
@@ -8,7 +8,9 @@ import { expect, test, F } from "./fixture";
 
 test("Settings → Canvas refuses a site Orca can't send a token to, with the reason", async ({ page }) => {
   await page.goto("/settings?section=connections");
-  const card = page.locator('[data-part="canvas-connection"]');
+  // The site and token are entered in the tile's pop-up.
+  await page.locator('[data-part="canvas-connection"] [data-part="canvas-setup"]').click();
+  const card = page.locator('[data-part="canvas-setup-dialog"]');
   await card.locator('[data-part="canvas-site"]').fill("http://canvas.test");
   await card.locator('[data-part="canvas-token"]').fill("7~abcdefghijklmnopqrstuvwxyz0123456789");
   await card.locator('[data-part="canvas-connect"]').click();
@@ -20,8 +22,11 @@ test("Settings → Canvas refuses a site Orca can't send a token to, with the re
 });
 
 test("connected, Settings says who, and offers the import; the import page lists courses and imports one", async ({ page }) => {
-  // Orca's Canvas routes, as they'd answer with a connected account.
-  await page.route("**/api/canvas", (route) => route.fulfill({ json: { connected: true, baseUrl: "https://courseworks2.columbia.edu", canvasUser: "Sophia Test", lastUsedAt: null } }));
+  // Orca's Canvas routes, as they'd answer with a connected account (Settings reads every connection at once).
+  await page.route("**/api/connections", async (route) => {
+    const all = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...all, canvas: { connected: true, baseUrl: "https://courseworks2.columbia.edu", canvasUser: "Sophia Test", lastUsedAt: null } } });
+  });
   await page.route("**/api/canvas/courses", (route) =>
     route.fulfill({ json: { courses: [{ id: "77", name: "Logic Fixture", code: "ELEN 3331", term: "Fall 2026", linkedCourseId: null }, { id: "78", name: "Signals", code: "ELEN 3801", term: "Fall 2026", linkedCourseId: null }] } }),
   );
@@ -38,16 +43,19 @@ test("connected, Settings says who, and offers the import; the import page lists
       },
     }),
   );
-  const imports: string[] = [];
+  const imports: Array<{ canvasCourseId: string; fileIds: string[]; importSessionId: string; resumeExpired: boolean }> = [];
   await page.route("**/api/canvas/import", (route) => {
-    imports.push(route.request().postData() ?? "");
+    const request = route.request().postDataJSON() as (typeof imports)[number];
+    imports.push(request);
     return route.fulfill({
       json: {
+        importSessionId: request.importSessionId,
         course: { id: F.course, slug: "logic-e2e", name: "Logic Fixture", created: false },
         exams: 1,
         events: 2,
         syllabus: true,
-        files: { added: 2, duplicates: 0, failed: 0, skipped: 1, remaining: 0, skippedNames: ["Old scan.pdf"], total: 3 },
+        // Staged summaries are cumulative; the second response must replace the first.
+        files: { added: imports.length === 1 ? 1 : 2, duplicates: 0, failed: 0, skipped: 1, remaining: imports.length === 1 ? 1 : 0, skippedNames: ["Old scan.pdf"], total: 3 },
       },
     });
   });
@@ -72,7 +80,13 @@ test("connected, Settings says who, and offers the import; the import page lists
   await expect(picker.locator('[data-part="canvas-import-chosen"]')).toHaveText("Import 2 files");
   await picker.locator('[data-part="canvas-import-chosen"]').click();
   await expect(courses.first().locator('[data-part="canvas-summary"]')).toHaveText(/Updated Logic Fixture · 1 exam · 2 assignments on the calendar · syllabus · files: 2 added, 1 skipped \(Old scan\.pdf\)\./);
-  expect(imports).toEqual([JSON.stringify({ canvasCourseId: "77", fileIds: ["501", "502"] })]);
+  const sessionId = imports[0]?.importSessionId;
+  expect(sessionId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  expect(imports).toEqual([
+    { canvasCourseId: "77", fileIds: ["501", "502"], importSessionId: sessionId, resumeExpired: true },
+    { canvasCourseId: "77", fileIds: ["501", "502"], importSessionId: sessionId, resumeExpired: false },
+  ]);
+  expect(await page.evaluate(() => sessionStorage.getItem("orca-canvas-import:77:new:501,502"))).toBeNull();
   await expect(courses.first().locator('[data-part="canvas-import"]')).toHaveText("Update");
 });
 
@@ -87,4 +101,30 @@ test("New course offers the Canvas import", async ({ page }) => {
   await page.goto("/new-course");
   await page.locator('[data-part="import-from-canvas"]').click();
   await expect(page).toHaveURL(/\/import\/canvas$/);
+});
+
+test("a Canvas course not imported yet can go into an existing Orca course", async ({ page, student }) => {
+  await seedState(student, FIXTURE_STATE);
+  await page.route("**/api/canvas/courses", (route) => route.fulfill({ json: { courses: [{ id: "78", name: "Signals", code: null, term: null, linkedCourseId: null }, { id: "79", name: "Logic lab", code: null, term: null, linkedCourseId: F.course }] } }));
+  await page.route("**/api/canvas/courses/*/files", (route) => route.fulfill({ json: { files: [] } }));
+  const imports: Array<{ canvasCourseId: string; intoCourseId?: string }> = [];
+  await page.route("**/api/canvas/import", (route) => {
+    imports.push(route.request().postDataJSON());
+    return route.fulfill({ json: { course: { id: F.course, slug: "logic-e2e", name: "Logic Fixture", created: false }, exams: 0, events: 0, syllabus: false, files: { added: 0, duplicates: 0, failed: 0, skipped: 0, remaining: 0, skippedNames: [], total: 0 } } });
+  });
+
+  await page.goto("/import/canvas");
+  const courses = page.locator('[data-part="canvas-course"]');
+  // Already linked: no choice, the import goes where it went before.
+  await courses.nth(1).locator('[data-part="canvas-import"]').click();
+  await expect(courses.nth(1).locator('[data-part="canvas-files"]')).toBeVisible();
+  await expect(courses.nth(1).locator('[data-part="canvas-into"]')).toHaveCount(0);
+
+  await courses.first().locator('[data-part="canvas-import"]').click();
+  const into = courses.first().locator('[data-part="canvas-into"]');
+  await expect(into).toHaveValue("new");
+  await into.selectOption(F.course);
+  await courses.first().locator('[data-part="canvas-import-chosen"]').click();
+  await expect(courses.first().locator('[data-part="canvas-summary"]')).toContainText("Updated Logic Fixture");
+  expect(imports).toEqual([expect.objectContaining({ canvasCourseId: "78", intoCourseId: F.course })]);
 });

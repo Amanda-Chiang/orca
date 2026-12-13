@@ -2,7 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   // The server reads uploaded PDFs with pdf.js, which loads its own worker module; bundling breaks that.
-  serverExternalPackages: ["pdfjs-dist"],
+  // PDFium (pages for reading and slide previews) loads its WebAssembly file from its package folder.
+  serverExternalPackages: ["pdfjs-dist", "@hyzyla/pdfium"],
   // The browser tests also reach the dev server as 127.0.0.1 (e2e/auth.spec.ts); only affects `next dev`.
   allowedDevOrigins: ["127.0.0.1"],
   // The reader starts pdf.js's worker module on a thread by its package name (src/lib/material/read-pdf.ts),

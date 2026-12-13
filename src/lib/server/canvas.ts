@@ -1,3 +1,5 @@
+import { stagedPipeline, pipelineRpc } from "./staged/db";
+import { concurrent } from "../jobs/staged/types";
 /**
  * Canvas import against Supabase (plan: docs/superpowers/plans/2026-11-04-canvas-import.md): the
  * student's connection (token encrypted at rest; never read by the browser), their Canvas courses,
@@ -10,12 +12,14 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { type CanvasAssignment, type CanvasCourse, type CanvasFile, type CanvasModule, type CanvasUser, type PickedFile, classifyAssignment, dayOf, htmlToText, pickFiles } from "@/lib/canvas/api";
 import { type CanvasClient, CanvasError, canvasClient } from "@/lib/canvas/client";
-import { placeIslands } from "@/lib/course/islands";
-import { COURSE_NAME_MAX, type IslandVariant, type MaterialType, shortName, slugify } from "@/lib/data";
+import type { MaterialType } from "@/lib/data";
 import { LIMITS } from "@/lib/limits";
 import { startUploadJob } from "@/lib/server/jobs/start";
 import { heldBackByDefault } from "@/lib/material/hold-back";
 import { UPLOAD_MIMES, uploadKind } from "@/lib/material/kind";
+import { cleanCourseName, createCourse } from "@/lib/server/courses";
+import { logEvent } from "@/lib/server/log";
+import { addMaterialWithPages } from "@/lib/server/material-insert";
 import { BUCKET, processUpload, startUpload } from "@/lib/server/materials";
 import { isPublicAddress, publicHop } from "@/lib/server/public-page";
 import { serverSupabaseEnv } from "@/lib/supabase/env";
@@ -24,7 +28,6 @@ import { sanitize } from "@/lib/untrusted/sanitize";
 
 /* ── The token at rest ── */
 
-const VARIANT_CYCLE: IslandVariant[] = ["ald", "circuit", "signals", "linear", "stats"];
 
 function tokenKey(): Buffer {
   // Derived from the server's own secret, so no extra setting is needed; a different secret means stored tokens can't be read (reconnect).
@@ -173,6 +176,7 @@ export async function listCanvasFiles(db: OrcaSupabase, ownerId: string, client:
 /* ── Importing one course ── */
 
 export interface ImportSummary {
+  importSessionId?: string;
   course: { id: string; slug: string; name: string; created: boolean };
   exams: number;
   events: number;
@@ -190,35 +194,54 @@ export interface ImportSummary {
 }
 
 export interface ImportOptions {
+  importSessionId?: string;
+  resumeExpired?: boolean;
   /** Stop pulling files once this many ms have passed; the rest is reported as `remaining`. */
   budgetMs?: number;
   now?: () => Date;
   /** The student's IANA timezone for due, unlock and posting dates; UTC when absent. */
   timeZone?: string;  /** Only these Canvas file ids are pulled (the picker's choice); unset means every readable file. */
   fileIds?: ReadonlySet<string>;
+  /**
+   * An existing Orca course to import into instead of creating one. Honoured only while the Canvas
+   * course isn't linked to a live course; once linked, every import goes to that course.
+   */
+  intoCourseId?: string;
 }
 
-async function orcaCourseFor(db: OrcaSupabase, ownerId: string, course: CanvasCourse, linked: Map<string, string>): Promise<{ id: string; slug: string; name: string; created: boolean }> {
+/** The import names a course it can't use: not the student's, deleted, or the Canvas course already goes elsewhere. */
+export class ImportTargetError extends Error {}
+
+/**
+ * The Orca course a Canvas course imports into: the one it's linked to, else the course the student
+ * picked (`intoCourseId`), else a new one. `fresh` is true when the link is new, so links left from
+ * an earlier import into a course since deleted don't count.
+ */
+async function orcaCourseFor(db: OrcaSupabase, ownerId: string, course: CanvasCourse, linked: Map<string, string>, intoCourseId?: string): Promise<{ id: string; slug: string; name: string; created: boolean; fresh: boolean }> {
+  const liveCourse = async (id: string) => {
+    const { data, error } = await db.from("courses").select("id, slug, name").eq("owner_id", ownerId).eq("id", id).is("deleted_at", null).maybeSingle();
+    if (error) throw new Error(`Couldn't read the course: ${error.message}`);
+    return data;
+  };
   const existingId = linked.get(`course:${course.id}`);
   if (existingId) {
-    const { data, error } = await db.from("courses").select("id, slug, name").eq("owner_id", ownerId).eq("id", existingId).is("deleted_at", null).maybeSingle();
-    if (error) throw new Error(`Couldn't read the course: ${error.message}`);
-    if (data) return { ...data, created: false };
+    const data = await liveCourse(existingId);
+    if (data) {
+      if (intoCourseId && intoCourseId !== data.id) throw new ImportTargetError(`This Canvas course already imports into ${data.name}.`);
+      return { ...data, created: false, fresh: false };
+    }
   }
-  const { data: mine, error } = await db.from("courses").select("id, slug").eq("owner_id", ownerId).is("deleted_at", null).order("created_at");
-  if (error) throw new Error(`Couldn't read the courses: ${error.message}`);
-  const name = sanitize(course.name, COURSE_NAME_MAX).text.trim().slice(0, COURSE_NAME_MAX) || "Canvas course";
-  const taken = mine.map((c) => c.slug);
-  const base = slugify(name) || "course";
-  let slug = base;
-  for (let n = 2; taken.includes(slug); n++) slug = `${base}-${n}`;
-  const id = crypto.randomUUID();
-  const pos = placeIslands([...mine.map((c) => c.id), id])[mine.length];
-  const row = { id, owner_id: ownerId, slug, name, short: shortName(name), variant: VARIANT_CYCLE[mine.length % VARIANT_CYCLE.length], pos_x: pos.x, pos_y: pos.y, trail: null, review_config: null, schedule: null };
-  const inserted = await db.from("courses").insert(row);
-  if (inserted.error) throw new Error(`Couldn't create the course: ${inserted.error.message}`);
+  if (intoCourseId) {
+    const data = await liveCourse(intoCourseId);
+    if (!data) throw new ImportTargetError("That Orca course doesn't exist any more.");
+    await link(db, ownerId, "course", String(course.id), data.id);
+    return { ...data, created: false, fresh: true };
+  }
+  const created = await createCourse(db, ownerId, cleanCourseName(course.name) || "Canvas course");
+  const { id, slug, name } = created;
+  logEvent("info", "course.create", { source: "api", provider: "canvas", route: "/api/canvas/import", method: "POST", userId: ownerId, courseId: id, data: { via: "canvas" } });
   await link(db, ownerId, "course", String(course.id), id);
-  return { id, slug, name, created: true };
+  return { id, slug, name, created: true, fresh: true };
 }
 
 async function importAssignments(db: OrcaSupabase, ownerId: string, courseId: string, assignments: CanvasAssignment[], linked: Map<string, string>, timeZone?: string): Promise<{ exams: number; events: number }> {
@@ -245,28 +268,25 @@ async function importAssignments(db: OrcaSupabase, ownerId: string, courseId: st
   return { exams, events };
 }
 
-async function importSyllabus(db: OrcaSupabase, ownerId: string, courseId: string, course: CanvasCourse, linked: Map<string, string>): Promise<boolean> {
+async function importSyllabus(db: OrcaSupabase, ownerId: string, courseId: string, course: CanvasCourse, linked: Map<string, string>, admissionId?: string): Promise<boolean> {
   if (linked.has(`syllabus:${course.id}`)) return false;
   const text = sanitize(htmlToText(course.syllabus_body ?? ""), 180_000).text;
   if (text.length < 80) return false;
   const id = crypto.randomUUID();
   const hash = createHash("sha256").update(`canvas-syllabus:${course.id}:${text}`).digest("hex");
-  const { error } = await db.from("materials").insert({ id, owner_id: ownerId, course_id: courseId, filename: "Syllabus (Canvas)", type: "Syllabus", assigned: null, due: null, reflect: false, status: "ready", content_hash: hash, mime: "text/html" });
-  if (error) {
-    if (error.code === "23505") return false; // the same text is already in the course
-    throw new Error(`Couldn't save the syllabus: ${error.message}`);
-  }
-  const pages = await db.from("material_pages").insert([{ owner_id: ownerId, material_id: id, n: 1, text }]);
-  if (pages.error) throw new Error(`Couldn't store the syllabus: ${pages.error.message}`);
+  // The material and its page in one transaction (2026-12-13): no "ready" syllabus left without its page.
+  const { error } = await addMaterialWithPages(db, { id, owner_id: ownerId, course_id: courseId, filename: "Syllabus (Canvas)", type: "Syllabus", assigned: null, due: null, reflect: false, status: "ready", content_hash: hash, mime: "text/html" }, [{ n: 1, text }]);
+  // Importing again is kept out by canvas_links (linked, above); the hash index isn't unique since 20261107110000.
+  if (error) throw new Error(`Couldn't save the syllabus: ${error.message}`);
   await link(db, ownerId, "syllabus", String(course.id), id);
-  await startUploadJob(db, ownerId, id);
+  await startUploadJob(db, ownerId, id, admissionId);
   return true;
 }
 
 type FileResult = "added" | "duplicate" | "failed" | "skipped";
 
-async function importFile(db: OrcaSupabase, ownerId: string, courseId: string, client: CanvasClient, pick: PickedFile): Promise<{ result: FileResult; materialId: string | null }> {
-  const file = pick.file ?? (await client.get<CanvasFile>(`/files/${pick.id}`).catch((e: unknown) => (e instanceof CanvasError ? null : Promise.reject(e))));
+async function importFile(db: OrcaSupabase, ownerId: string, courseId: string, client: CanvasClient, pick: PickedFile, admissionId?: string): Promise<{ result: FileResult; materialId: string | null }> {
+  const file = pick.file ?? (await client.get<CanvasFile>(`/files/${pick.id}`).catch((e: unknown) => (e instanceof CanvasError && !(admissionId && e.status === 401) ? null : Promise.reject(e))));
   if (!file || file.locked_for_user) return { result: "skipped", materialId: null };
   if ((file.size ?? 0) > LIMITS.uploadBytes) return { result: "skipped", materialId: null };
   const kind = uploadKind(file.display_name, file["content-type"] ?? "");
@@ -275,12 +295,13 @@ async function importFile(db: OrcaSupabase, ownerId: string, courseId: string, c
   try {
     bytes = await client.download(file.url, LIMITS.uploadBytes);
   } catch (e) {
-    if (e instanceof CanvasError) return { result: "skipped", materialId: null };
+    if (e instanceof CanvasError && !(admissionId && e.status === 401)) return { result: "skipped", materialId: null };
     throw e;
   }
   const hash = createHash("sha256").update(bytes).digest("hex");
   const started = await startUpload(db, ownerId, {
     courseId,
+    admissionId,
     filename: sanitize(file.display_name, 255).text.trim().slice(0, 255) || `canvas-${file.id}.${kind}`,
     size: bytes.byteLength,
     mime: UPLOAD_MIMES[kind],
@@ -293,15 +314,21 @@ async function importFile(db: OrcaSupabase, ownerId: string, courseId: string, c
     // A past or practice exam from Canvas is kept for a practice test (contract section 5).
     heldBack: heldBackByDefault(pick.type),
   });
-  if (started.status === 200 && "duplicate" in started.body) return { result: "duplicate", materialId: started.body.duplicate.id };
+  if (started.status === 200 && "duplicate" in started.body) {
+    if (admissionId) await startUploadJob(db, ownerId, started.body.duplicate.id, admissionId);
+    return { result: "duplicate", materialId: started.body.duplicate.id };
+  }
   if (started.status !== 201 || !("upload" in started.body)) return { result: "skipped", materialId: null };
   const { material, upload } = started.body;
   const put = await db.storage.from(BUCKET).upload(upload.path, bytes, { contentType: UPLOAD_MIMES[kind], upsert: true });
   if (put.error) throw new Error(`Couldn't store ${file.display_name}: ${put.error.message}`);
   const processed = await processUpload(db, ownerId, material.id);
-  if (processed.status === 200 && "duplicate" in processed.body) return { result: "duplicate", materialId: processed.body.duplicate.id };
+  if (processed.status === 200 && "duplicate" in processed.body) {
+    if (admissionId) await startUploadJob(db, ownerId, processed.body.duplicate.id, admissionId);
+    return { result: "duplicate", materialId: processed.body.duplicate.id };
+  }
   if (processed.status === 200) {
-    await startUploadJob(db, ownerId, material.id);
+    await startUploadJob(db, ownerId, material.id, admissionId);
     return { result: "added", materialId: material.id };
   }
   // Marked failed with why by processUpload (an unreadable file); it shows on the Uploads tab.
@@ -316,9 +343,9 @@ export async function importCanvasCourse(db: OrcaSupabase, ownerId: string, clie
   const budgetMs = options.budgetMs ?? 200_000;
   const known = await links(db, ownerId);
   const course = await client.get<CanvasCourse>(`/courses/${encodeURIComponent(canvasCourseId)}`, { "include[]": ["syllabus_body", "term"] });
-  const orca = await orcaCourseFor(db, ownerId, course, known);
-  // A new Orca course starts with nothing imported: links left from an earlier import went to a course since deleted.
-  const linked = orca.created ? new Map<string, string>() : known;
+  const { fresh, ...orca } = await orcaCourseFor(db, ownerId, course, known, options.intoCourseId);
+  // A newly linked course starts with nothing imported: links left from an earlier import went to a course since deleted.
+  const linked = fresh ? new Map<string, string>() : known;
 
   const [assignments, modules, files] = await Promise.all([
     optional(client.getAll<CanvasAssignment>(`/courses/${course.id}/assignments`)),
@@ -326,6 +353,42 @@ export async function importCanvasCourse(db: OrcaSupabase, ownerId: string, clie
     optional(client.getAll<CanvasFile>(`/courses/${course.id}/files`)),
   ]);
   const dates = await importAssignments(db, ownerId, orca.id, assignments, linked, options.timeZone);
+  if (stagedPipeline()) {
+    const sessionId = options.importSessionId ?? crypto.randomUUID();
+    const syllabusPending = !linked.has(`syllabus:${course.id}`) && sanitize(htmlToText(course.syllabus_body ?? ""), 180_000).text.length >= 80;
+    const picks = pickFiles(modules, files, options.timeZone).filter((p) => !linked.has(`file:${p.id}`) && (!options.fileIds || options.fileIds.has(String(p.id))));
+    const entries = [
+      ...(syllabusPending ? [{ id: crypto.randomUUID(), name: "Syllabus (Canvas)", metadata: { sourceId: "syllabus", syllabus: true } }] : []),
+      ...picks.map((p) => ({ id: crypto.randomUUID(), name: p.name, metadata: { sourceId: String(p.id), pick: { ...p, file: null } } })),
+    ];
+    const { data: connection } = await db.from("canvas_connections").select("base_url").eq("owner_id", ownerId).maybeSingle();
+    // Empty sessions still need a durable summary but no blocking manifest entries.
+    const summary = { course: orca, exams: dates.exams, events: dates.events, syllabus: syllabusPending };
+    if (!entries.length && !options.importSessionId) return { ...summary, files: { added: 0, duplicates: 0, failed: 0, skipped: 0, remaining: 0, skippedNames: [], total: 0 } };
+    await pipelineRpc(db, "canvas_session", { ownerId, courseId: orca.id, sessionId, canvasCourseId, site: connection?.base_url ?? "", items: entries, summary, resumeExpired: options.resumeExpired });
+    await concurrent([0, 1], 2, async () => {
+      while (now().getTime() - startedAt < Math.max(0, budgetMs - 70_000)) {
+        const item = await pipelineRpc<{ id: string; token: string; metadata: { syllabus?: boolean; pick?: PickedFile; sourceId: string }; materialId: string | null } | null>(db, "canvas_claim", { ownerId, sessionId });
+        if (!item) break;
+        try {
+          let outcome: { result: FileResult; materialId: string | null };
+          if (item.metadata.syllabus) {
+            await importSyllabus(db, ownerId, orca.id, course, linked, item.id);
+            outcome = { result: "added", materialId: null };
+          } else {
+            outcome = await importFile(db, ownerId, orca.id, client, item.metadata.pick!, item.id);
+            if (outcome.result !== "failed" && outcome.result !== "skipped") await link(db, ownerId, "file", item.metadata.sourceId, outcome.materialId ?? orca.id);
+          }
+          await pipelineRpc(db, "canvas_finish", { ownerId, itemId: item.id, token: item.token, outcome: outcome.result });
+        } catch (error) {
+          logEvent("error", "upload.start", { source: "job", provider: "canvas", userId: ownerId, courseId: orca.id, reason: "canvas-item-failed", error, data: { kind: null, via: "canvas", materialType: item.metadata.syllabus ? "Syllabus" : "Canvas file", pages: null, bytes: null, heldBack: false, handwritten: false } });
+          await pipelineRpc(db, "canvas_finish", { ownerId, itemId: item.id, token: item.token, outcome: "failed", error: error instanceof Error ? error.message : String(error) });
+          if (error instanceof CanvasError && error.status === 401) throw error;
+        }
+      }
+    });
+    return pipelineRpc<ImportSummary>(db, "canvas_summary", { ownerId, sessionId });
+  }
   const syllabus = await importSyllabus(db, ownerId, orca.id, course, linked);
 
   const picks = pickFiles(modules, files, options.timeZone).filter((p) => !linked.has(`file:${p.id}`) && (!options.fileIds || options.fileIds.has(String(p.id))));

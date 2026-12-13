@@ -46,5 +46,7 @@ test("a course's exams are added, listed by date, renamed, moved and deleted, an
 
   await page.keyboard.press("Escape");
   await page.goto("/calendar");
+  // The month view opens on this month; six days out can be next month, past the grid's last Saturday (2026-11-30 → Dec 6).
+  if (inDays(6).slice(0, 7) !== inDays(0).slice(0, 7)) await page.getByRole("button", { name: "Next month" }).click();
   await expect(page.locator('[data-part="event"]', { hasText: "Midterm 1" })).toHaveCount(1);
 });

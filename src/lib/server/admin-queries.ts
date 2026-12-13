@@ -5,8 +5,11 @@
  * small enough come straight from their tables. Evidence and feedback are read a page at a time.
  * Days are UTC, as the cost log counts them (docs/COST-LOG.md).
  */
+import type { ActivityDay } from "@/lib/admin/activity";
 import { type DayRow, type UserRow, type UserSort, fillDays, sortUsers } from "@/lib/admin/stats";
 import { LIMITS, type RateAction } from "@/lib/limits";
+import type { LogFilter } from "@/lib/admin/log-filter";
+import type { Envelope } from "@/lib/logs/row";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 /* ── Shapes ── */
@@ -140,6 +143,30 @@ export interface Page<T> {
   more: boolean;
 }
 
+/** What a student said at a feedback prompt (app_feedback, 2026-11-25); dismissals aren't listed. */
+export interface AppFeedbackRow {
+  id: string;
+  ownerId: string;
+  name: string | null;
+  email: string | null;
+  spot: string;
+  rating: "up" | "down" | null;
+  note: string | null;
+  page: string | null;
+  at: string;
+}
+
+/** Who is using Orca this week, from activity_days (2026-11-25). */
+export interface ActivitySummary {
+  activeToday: number;
+  active7d: number;
+  droppedOff: number;
+  gone30d: number;
+  cameBack7d: number;
+  feedback7d: number;
+  feedbackAll: number;
+}
+
 export interface UserDetail {
   profile: { id: string; name: string | null; email: string | null; joined: string; lastActive: string | null; timezone: string; isAdmin: boolean };
   courses: UserCourse[];
@@ -154,14 +181,15 @@ export interface UserDetail {
 
 export const EVIDENCE_PAGE = 200;
 export const FEEDBACK_PAGE = 100;
+export const APP_FEEDBACK_PAGE = 100;
 export const SPEND_DAYS = 30;
 export const FEEDBACK_REASONS = ["wrong-answer", "unclear", "too-easy", "too-hard", "not-my-course", "not-relevant"] as const;
 
 /* ── Reading ── */
 
-async function call<T>(db: OrcaSupabase, fn: "admin_overview" | "admin_users" | "admin_user_courses" | "admin_user_uploads" | "admin_spend" | "admin_user_evidence" | "admin_feedback" | "admin_feedback_counts", args: Record<string, unknown>, what: string): Promise<T> {
+async function call<T>(db: OrcaSupabase, fn: "admin_overview" | "admin_users" | "admin_user_courses" | "admin_user_uploads" | "admin_spend" | "admin_user_evidence" | "admin_feedback" | "admin_feedback_counts" | "admin_app_feedback" | "admin_activity_summary" | "admin_user_activity" | "admin_log_summary", args: Record<string, unknown>, what: string): Promise<T> {
   // The functions' argument shapes are in database.types.ts; each caller below passes what its function takes.
-  const { data, error } = await db.rpc(fn, args as never);
+  const { data, error } = await db.rpc(fn as never, args as never);
   if (error) throw new Error(`Couldn't read ${what}: ${error.message}`);
   if (data === null || data === undefined) throw new Error(`Couldn't read ${what}: the database answered nothing`);
   return data as unknown as T;
@@ -248,6 +276,44 @@ export async function feedbackCounts(db: OrcaSupabase): Promise<FeedbackCount[]>
   }));
 }
 
+export async function appFeedback(db: OrcaSupabase, offset = 0, limit = APP_FEEDBACK_PAGE): Promise<Page<AppFeedbackRow>> {
+  const rows = list<Record<string, unknown>>(await call(db, "admin_app_feedback", { p_offset: offset, p_limit: limit }, "the feedback"), "the feedback").map((f) => ({
+    id: String(f.id),
+    ownerId: String(f.owner_id),
+    name: (f.name as string | null) ?? null,
+    email: (f.email as string | null) ?? null,
+    spot: String(f.spot),
+    rating: f.rating === "up" ? ("up" as const) : f.rating === "down" ? ("down" as const) : null,
+    note: (f.note as string | null) ?? null,
+    page: (f.page as string | null) ?? null,
+    at: String(f.at),
+  }));
+  return { rows, offset, limit, more: rows.length === limit };
+}
+
+export async function activitySummary(db: OrcaSupabase): Promise<ActivitySummary> {
+  const a = await call<Record<string, unknown>>(db, "admin_activity_summary", {}, "the activity summary");
+  return {
+    activeToday: num(a.active_today),
+    active7d: num(a.active_7d),
+    droppedOff: num(a.dropped_off),
+    gone30d: num(a.gone_30d),
+    cameBack7d: num(a.came_back_7d),
+    feedback7d: num(a.feedback_7d),
+    feedbackAll: num(a.feedback_all),
+  };
+}
+
+/** One student's active UTC days, newest first (at most 180). */
+export async function userActivity(db: OrcaSupabase, owner: string): Promise<ActivityDay[]> {
+  return list<Record<string, unknown>>(await call(db, "admin_user_activity", { uid: owner }, "the user's activity"), "the user's activity").map((d) => ({
+    day: String(d.day),
+    firstAt: String(d.first_at),
+    lastAt: String(d.last_at),
+    beats: num(d.beats),
+  }));
+}
+
 /** One student's evidence, newest first, `EVIDENCE_PAGE` at a time. */
 export async function evidence(db: OrcaSupabase, owner: string, offset = 0, limit = EVIDENCE_PAGE): Promise<Page<EvidenceRow>> {
   const lim = Math.min(Math.max(limit, 1), 500);
@@ -288,7 +354,7 @@ export async function userDetail(db: OrcaSupabase, id: string, opts: { evidenceO
     questions: num(c.questions),
   }));
   const courseName = new Map(courseList.map((c) => [c.id, c.name]));
-  const limits = LIMITS.rate as Record<string, { max: number; windowSeconds: number }>;
+  const limits = LIMITS.rate as Record<string, { max: number; windowSeconds: number } | null>;
 
   return {
     profile: {
@@ -324,4 +390,86 @@ export async function userDetail(db: OrcaSupabase, id: string, opts: { evidenceO
       return { action: r.action, windowStart: r.window_start, count: r.count, max: limit?.max ?? null, over: limit ? r.count > limit.max : false };
     }),
   };
+}
+
+/* ── Logs (2026-11-30) ── */
+
+export const LOG_PAGE = 100;
+
+export interface LogRow {
+  logId: string;
+  at: string;
+  level: "info" | "warn" | "error";
+  event: string;
+  source: string;
+  userId: string | null;
+  courseId: string | null;
+  runId: string | null;
+  provider: string | null;
+  status: number | null;
+  reason: string | null;
+  requestId: string | null;
+  metadata: Envelope;
+}
+
+const LOG_COLUMNS = "log_id, at, level, event, source, user_id, course_id, run_id, provider, status, reason, request_id, metadata";
+const SINCE_MS = { "24h": 86_400_000, "7d": 7 * 86_400_000, "30d": 30 * 86_400_000 } as const;
+
+function toLogRow(r: Record<string, unknown>): LogRow {
+  return {
+    logId: String(r.log_id),
+    at: String(r.at),
+    level: r.level as LogRow["level"],
+    event: String(r.event),
+    source: String(r.source),
+    userId: (r.user_id as string | null) ?? null,
+    courseId: (r.course_id as string | null) ?? null,
+    runId: (r.run_id as string | null) ?? null,
+    provider: (r.provider as string | null) ?? null,
+    status: (r.status as number | null) ?? null,
+    reason: (r.reason as string | null) ?? null,
+    requestId: (r.request_id as string | null) ?? null,
+    metadata: r.metadata as Envelope,
+  };
+}
+
+/** One page of the log, newest first (keyset on at, log_id). */
+export async function logs(db: OrcaSupabase, f: LogFilter, now = new Date()): Promise<{ rows: LogRow[]; older: { at: string; logId: string } | null }> {
+  if (f.userInvalid) return { rows: [], older: null };
+  let q = db.from("app_logs").select(LOG_COLUMNS);
+  if (f.level === "problems") q = q.in("level", ["warn", "error"]);
+  if (f.level === "errors") q = q.eq("level", "error");
+  if (f.user) q = q.eq("user_id", f.user);
+  if (f.area) q = q.like("event", `${f.area}.%`);
+  if (f.provider) q = q.eq("provider", f.provider);
+  if (f.reason) q = q.eq("reason", f.reason);
+  if (f.since !== "all") q = q.gte("at", new Date(now.getTime() - SINCE_MS[f.since]).toISOString());
+  if (f.before) q = q.or(`at.lt.${f.before.at},and(at.eq.${f.before.at},log_id.lt.${f.before.logId})`);
+  const { data, error } = await q.order("at", { ascending: false }).order("log_id", { ascending: false }).limit(LOG_PAGE + 1);
+  if (error) throw new Error(`Couldn't read the log: ${error.message}`);
+  const rows = (data as unknown as Record<string, unknown>[]).map(toLogRow);
+  const more = rows.length > LOG_PAGE;
+  const page = rows.slice(0, LOG_PAGE);
+  const last = page.at(-1);
+  return { rows: page, older: more && last ? { at: last.at, logId: last.logId } : null };
+}
+
+export async function userLogs(db: OrcaSupabase, userId: string, limit = 20): Promise<LogRow[]> {
+  const { data, error } = await db.from("app_logs").select(LOG_COLUMNS).eq("user_id", userId).order("at", { ascending: false }).limit(limit);
+  if (error) throw new Error(`Couldn't read the user's log: ${error.message}`);
+  return (data as unknown as Record<string, unknown>[]).map(toLogRow);
+}
+
+export async function logSummary(db: OrcaSupabase): Promise<{ errors24h: number; errors7d: number; topReasons: { reason: string; count: number }[] }> {
+  const s = await call<Record<string, unknown>>(db, "admin_log_summary", {}, "the log summary");
+  return { errors24h: num(s.errors_24h), errors7d: num(s.errors_7d), topReasons: list<Record<string, unknown>>(s.top_reasons, "the top reasons").map((r) => ({ reason: String(r.reason), count: num(r.count) })) };
+}
+
+/** Course names for the rows, deleted courses included (marked). */
+export async function courseNames(db: OrcaSupabase, ids: string[]): Promise<Map<string, { name: string; deleted: boolean }>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const { data, error } = await db.from("courses").select("id, name, deleted_at").in("id", unique);
+  if (error) throw new Error(`Couldn't read the courses: ${error.message}`);
+  return new Map((data ?? []).map((c) => [c.id, { name: c.name, deleted: c.deleted_at !== null }]));
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { OrcaLogo } from "@/components/brand/OrcaLogo";
 import { IconDown } from "@/components/icons";
@@ -12,8 +13,8 @@ import { useMasteryByCourse, useStreak } from "@/lib/store";
 /**
  * The home page's stats strip (owner, 2026-11-10: metrics moved off Settings): the streak, weak spots
  * mastered across every course (the same count as each course's header), and the past week's study
- * time. Clicking it opens the full breakdown and today's reading allowance; with `usage`, the
- * allowance also shows above the strip when it matters (DailyUsage's floating placement).
+ * time. Clicking it opens the full breakdown and today's AI usage; service budget holds also
+ * show above the strip (DailyUsage's floating placement).
  */
 export function StudyStats({ usage }: { usage: boolean }) {
   const streak = useStreak();
@@ -58,6 +59,9 @@ export function StudyStats({ usage }: { usage: boolean }) {
               <h2 className="text-[20px] font-bold text-prussian">Your progress</h2>
               <p className="text-[13px] font-medium text-wisteria-deep">From finished study sessions and answered questions.</p>
             </div>
+            <Link href="/progress" data-part="stats-progress-link" className="pressable rounded-pill bg-prussian px-[14px] py-[8px] text-center text-[14px] font-bold text-parchment lip-3 lip-ink">
+              See all your study time
+            </Link>
             <YourMetrics metrics={metrics} problem={problem} />
             {usage && (
               <div className="border-t border-alice-deep pt-[12px]">

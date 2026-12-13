@@ -91,6 +91,7 @@ async function hopAllowed(url: URL, options: PageOptions, lookup: (host: string)
     const addresses = await lookup(host);
     return addresses.length > 0 && addresses.every(isPublicAddress);
   } catch {
+    // A host that doesn't resolve isn't fetched; the caller answers "blocked".
     return false;
   }
 }
@@ -104,7 +105,7 @@ async function readCapped(body: ReadableStream<Uint8Array>, maxBytes: number): P
     if (done) break;
     size += value.byteLength;
     if (size > maxBytes) {
-      await reader.cancel().catch(() => {});
+      await reader.cancel().catch(() => {}); // cleanup only; the answer is "too-big" either way
       return null;
     }
     chunks.push(value);
@@ -122,6 +123,7 @@ export async function fetchPublicPage(input: string, options: PageOptions): Prom
   try {
     url = new URL(input);
   } catch {
+    // Not a URL: the caller answers "blocked".
     return { ok: false, reason: "blocked" };
   }
   try {
@@ -130,7 +132,7 @@ export async function fetchPublicPage(input: string, options: PageOptions): Prom
       const response = await doFetch(url, { redirect: "manual", signal, headers: { "user-agent": options.userAgent, accept: "text/html" } });
       if (response.status >= 300 && response.status < 400) {
         const location = response.headers.get("location");
-        await response.body?.cancel().catch(() => {});
+        await response.body?.cancel().catch(() => {}); // cleanup only; the redirect is followed or refused
         if (!location || hop >= maxRedirects) return { ok: false, reason: "unreachable" };
         url = new URL(location, url);
         continue;

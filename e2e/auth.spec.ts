@@ -36,6 +36,15 @@ async function signInVia(page: Page, email: string, password: string) {
   await page.getByRole("button", { name: "Log in" }).click();
 }
 
+/** app_logs rows of one event since `since` (and for one user, when given): the actions' log (2026-11-30). */
+async function logRows(event: string, since: string, userId?: string) {
+  let q = admin().from("app_logs").select("user_id, reason, metadata").eq("event", event).gte("at", since);
+  if (userId) q = q.eq("user_id", userId);
+  const { data, error } = await q.order("at");
+  if (error) throw new Error(error.message);
+  return data;
+}
+
 const created: string[] = [];
 test.afterEach(async () => {
   const db = admin();
@@ -102,11 +111,18 @@ test.describe("sign up", () => {
     if (user) created.push(user.id);
     const profile = await admin().from("profiles").select("timezone, avatar, name").eq("owner_id", user!.id).single();
     expect(profile.data).toEqual({ timezone: "America/New_York", avatar: "turtle", name: "Sophia" });
+    // The new account is one auth.sign-up row, without the address.
+    const signedUp = await logRows("auth.sign-up", "2000-01-01", user!.id);
+    expect(signedUp).toHaveLength(1);
+    expect(JSON.stringify(signedUp)).not.toContain(email);
 
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/sign-in/);
+    // Signed out, the front door is the landing page; a student's page asks for a log-in again.
     await page.goto("/");
-    await expect(page).toHaveURL(/\/sign-in\?next=%2F$/);
+    await expect(page).toHaveURL(/\/about$/);
+    await page.goto("/settings");
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fsettings$/);
   });
 });
 
@@ -173,7 +189,9 @@ test.describe("resend the confirmation email", () => {
 });
 
 test("a wrong password gets the same generic error as an unknown email", async ({ page }) => {
+  const since = new Date().toISOString();
   const email = await confirmedStudent();
+  const userId = created[created.length - 1];
   await signInVia(page, email, "not-the-password");
   await expect(page.locator("form [role=alert]")).toHaveText("Invalid email or password.");
   await signInVia(page, `nobody-${crypto.randomUUID()}@example.test`, "not-the-password");
@@ -182,10 +200,19 @@ test("a wrong password gets the same generic error as an unknown email", async (
 
   await signInVia(page, email, PASSWORD);
   await expect(page).toHaveURL(/:\d+\/$/);
+  // The log: the success is auth.sign-in with the user's id; the failures name no one, and no row holds the address or password.
+  expect(await logRows("auth.sign-in", since, userId)).toHaveLength(1);
+  const failed = await logRows("auth.sign-in-failed", since);
+  expect(failed.filter((r) => r.reason === "invalid-credentials").length).toBeGreaterThanOrEqual(2);
+  expect(failed.every((r) => r.user_id === null)).toBe(true);
+  expect(JSON.stringify(failed)).not.toContain(email);
+  expect(JSON.stringify(failed)).not.toContain("not-the-password");
 });
 
 test("forgot password: the emailed link lets you choose a new one", async ({ page }) => {
+  const since = new Date().toISOString();
   const email = await confirmedStudent();
+  const userId = created[created.length - 1];
   await clearInbox(email);
   await page.goto("/forgot-password");
   await page.getByLabel("Email").fill(email);
@@ -197,6 +224,11 @@ test("forgot password: the emailed link lets you choose a new one", async ({ pag
   await page.getByLabel("New password").fill("a-brand-new-pass-2");
   await page.getByRole("button", { name: "Save new password" }).click();
   await expect(page).not.toHaveURL(/\/reset-password/);
+  // The log: the request (no user named) and the completed reset (the user's id).
+  const resets = await logRows("auth.password-reset", since);
+  expect(resets.some((r) => r.user_id === null && r.metadata.data?.step === "requested")).toBe(true);
+  expect(resets.filter((r) => r.user_id === userId).map((r) => r.metadata.data?.step)).toEqual(["completed"]);
+  expect(JSON.stringify(resets)).not.toContain(email);
 
   await page.goto("/settings");
   await page.getByRole("button", { name: "Sign out" }).click();

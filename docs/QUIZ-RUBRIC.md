@@ -81,6 +81,12 @@ from these rules (`src/lib/pipeline/prompts.ts`). No model checks generated ques
    the course covered it ("In lecture…", "As the slides show…").
 7. **Don't paraphrase the slide's sentence as the prompt.** Apply the idea instead, so reading the
    slide isn't enough; understanding it is.
+   Never test the course's paperwork either (2026-12-01): no question about which lecture, week or
+   chapter covers something, what a syllabus or schedule lists, or a reading plan, and never tell
+   the student to set aside the subject's standard equations. A syllabus only maps topics: questions
+   come from a lecture or notes that teach the objective, and when the syllabus is the only source,
+   a standard general-knowledge question on the topic at the course's level, with no anchor
+   (`topicsOnly` in `src/lib/pipeline/questions.ts`).
 
 ## Form
 
@@ -88,5 +94,10 @@ from these rules (`src/lib/pipeline/prompts.ts`). No model checks generated ques
    statements with a tempting wrong reading, at most one per topic.
 9. Answerable in under a minute without paper. No multi-step derivations in a quiz; those belong
    in a deep-review session.
-10. The explanation teaches: say *why* the right answer is right and, when useful, why the most
-    tempting distractor is wrong. One or two sentences.
+10. The explanation teaches: name the rule, definition or step that connects what the question
+    gives to the answer, then apply it ("CPI is the reciprocal of IPC, so doubling IPC halves CPI").
+    Never only assert the result or only say what the answer isn't. Two or three sentences.
+11. Every wrong choice gets its own note (`optionNotes`, owner 2026-11-29): to a student who picked
+    it, the belief that leads there and the fact that corrects it. After a miss the student sees the
+    note for the option they picked above the solution, so the feedback answers *their* mistake, not
+    the one the writer guessed was most tempting.

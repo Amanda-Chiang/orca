@@ -128,17 +128,25 @@ is set on Vercel**, so set it (above) or the sweep does nothing.
 
 **Auto-deploy (added 2026-10-25).** `.github/workflows/deploy.yml` deploys every change that
 reaches `main`: once CI on `main` passes, it pushes any new migration to the hosted project and
-merges `main` into `backend-implementation`, which Vercel builds. Its merge commit is authored as
-the owner, because Hobby builds only the account owner's commits. It needs two repository secrets
+merges `main` into `backend-implementation`, then deploys that branch to Vercel's production with
+the Vercel CLI (since 2026-11-22: the repository moved to `Amanda-Chiang/orca`, an account the
+Vercel project's owner doesn't control, so the project has no Git connection and builds nothing by
+itself; branch previews went with it). Its merge commit is authored as the Vercel project's owner,
+because Hobby refuses anyone else's commits. To redeploy without a change (after editing an
+environment variable, say): Actions → Deploy → Run workflow. It needs these repository secrets
 (GitHub → Settings → Secrets and variables → Actions → New repository secret):
 
 | Secret | Value |
 |---|---|
+| `VERCEL_TOKEN` | a token from vercel.com/account/tokens, made by the Vercel project's owner |
+| `VERCEL_ORG_ID` | the project's owner id (`team_…`); `orgId` in `.vercel/project.json` after `vercel link` |
+| `VERCEL_PROJECT_ID` | the project's id (`prj_…`; Project → Settings → General) |
 | `SUPABASE_ACCESS_TOKEN` | a personal access token from supabase.com/dashboard/account/tokens |
 | `SUPABASE_DB_PASSWORD` | the project's database password (Supabase → Connect → "Reset database password" if lost) |
 
-Both are set (since 2026-10-27). Without them, a change that adds a migration isn't deployed (the
-run fails and says why); changes without migrations deploy regardless. Optional repository variables `DEPLOY_AUTHOR_NAME`
+Without the three Vercel secrets nothing deploys (the run fails first and says why). The two
+Supabase ones are set (since 2026-10-27); without them, a change that adds a migration isn't
+deployed (the run fails and says why); changes without migrations deploy regardless. Optional repository variables `DEPLOY_AUTHOR_NAME`
 and `DEPLOY_AUTHOR_EMAIL` change whose name the deploy commits carry (default: the owner's).
 
 ## 6. The Claude Code cloud environment
@@ -233,20 +241,37 @@ from public.question_feedback f join public.questions q on q.id = f.question_id
 where f.rating = 'down' order by f.created_at desc limit 50;
 ```
 
-## 8. The Claude connector (a student does this, not the owner)
+## 8. The AI connector (a student does this, not the owner)
 
-1. In Orca: Settings → Claude connector → **Connect Claude**. Copy the link (shown once).
+1. In Orca: Settings → Connections → AI connector → **New link**. Name it after the app (e.g. Claude,
+   ChatGPT) and copy the link (shown once; afterwards Settings lists only its name). One link per app,
+   so each can be disconnected on its own; there's no limit on how many.
 2. In Claude (web or desktop): Settings → Connectors → **Add custom connector**. Name it Orca, paste
    the link as the URL, leave authentication off, save.
-3. In a chat, turn the Orca connector on and say what you're studying for. Claude calls
-   `course_state` on its own; approve its tool calls the first time. Its five tools: `course_state`,
-   `set_exam`, `questions_for`, `record_answer` and `flag_check` (what the student asked about or
-   got wrong in the chat becomes a *check me* flag; Orca writes questions for any objective without them).
+3. In ChatGPT (since late 2026 custom MCP servers are plugins and Developer mode is gone; OpenAI's help
+   article "Connecting custom MCP servers in ChatGPT"):
+   1. Open https://chatgpt.com/plugins in a web browser. It doesn't work in the mobile app, and
+      OpenAI's pages don't mention the desktop app.
+   2. Click **+**, then **Add custom MCP server**.
+   3. Name it Orca. The description is optional.
+   4. Under **Connection**, paste the Orca link as the server URL.
+   5. For authentication, choose **No authentication**.
+   6. Tick **I understand and want to continue** on the risk warning.
+   7. Click **Create as a plugin**, check the tools it found, then install the plugin. You'll find it
+      under your personal plugins.
+   8. In a chat, type **@** and pick Orca. The pick applies to that message only; write actions ask
+      for confirmation by default.
 
-The link is the secret: anyone who has it can read and change that student's record. **Disconnect**
-in Settings revokes it. `SITE_URL` must be set in production, since the link is built from it. The
-proper fix is OAuth (Supabase Auth as the OAuth server, Claude's connector sign-in flow); until then
-this is for the owner and a few testers.
+   OpenAI's article lists Business, Enterprise and Edu for custom MCP servers; whether personal Plus
+   and Pro accounts can add one isn't confirmed there.
+4. In a chat, turn the Orca connector on and say what you're studying for. The AI calls
+   `course_state` on its own; approve its tool calls the first time. The tools are listed in
+   `src/lib/connector/mcp.ts` (`TOOLS`).
+
+A link is the secret: anyone who has it can read and change that student's record. **Disconnect**
+beside a link in Settings stops that link at once (the others keep working). `SITE_URL` must be set in
+production, since links are built from it. The proper fix is OAuth (Supabase Auth as the OAuth server,
+Claude's connector sign-in flow); until then this is for the owner and a few testers.
 
 ## 9. Canvas (a student does this, not the owner)
 
@@ -277,6 +302,40 @@ or not, gets a 404 on `/admin` and `/api/admin/*`; every admin read is logged in
 as `admin_read`. To take it away, set it back to false. "Last active" on the users table comes from
 the heartbeat the app sends every 5 minutes while a tab is open (`profiles.last_active_at`).
 
+## 11. Google Calendar and Drive sign-in (the owner, once)
+
+Students connect Google from Settings → Connections (and Drive from Add material's "Google Drive"
+button). Orca asks for narrow scopes, each only when the student uses that feature: Calendar,
+read only (`calendar.events.readonly` and `calendar.calendarlist.readonly`, **sensitive**: their
+events show on Orca's calendar), and `drive.file` (only files the student picks in Google's
+picker; **non-sensitive**). Without the
+variables below the Google card and button don't show.
+
+1. Google Cloud console → new project ("Orca"). Note its **project number** (Dashboard).
+2. APIs & Services → Library: enable **Google Calendar API**, **Google Drive API** and **Google
+   Picker API**.
+3. Google Auth Platform → Branding: app name Orca, support email, the homepage
+   (`https://orca.us.com`), privacy policy `https://orca.us.com/privacy`, terms
+   `https://orca.us.com/terms`; under Authorized domains, `orca.us.com`. Audience: **External**, status
+   **Testing**; add each tester's Google address under Test users (at most 100).
+4. Data Access → Add scopes: `openid`, `.../auth/userinfo.email`, `.../auth/calendar.events.readonly`,
+   `.../auth/calendar.calendarlist.readonly`, `.../auth/drive.file`.
+5. Clients → Create client → **Web application**. Authorized redirect URIs:
+   `https://orca.us.com/api/google/callback` and `http://localhost:3000/api/google/callback`.
+   Authorized JavaScript origins (for the picker): `https://orca.us.com`, `http://localhost:3000`.
+6. APIs & Services → Credentials → Create credentials → **API key**; restrict it to the Google
+   Picker API and to the two origins above (HTTP referrers).
+7. Vercel → Production env vars: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_PICKER_API_KEY`,
+   `GOOGLE_PROJECT_NUMBER`, and `SITE_URL=https://orca.us.com` (the redirect URI is built from it).
+   Redeploy. Students must use the site on that domain: Google's sign-in starts and ends there, so
+   in Vercel → Domains set `orca-lake-omega.vercel.app` to redirect to `orca.us.com`.
+
+In Testing status Google lets in only the listed test users and **expires their access after 7
+days** (Settings then says "Connect again"). Going public: Audience → Publish app; Drive alone needs
+only brand verification, Calendar's sensitive scope needs Google's review (a demo video, a privacy
+policy on `orca.us.com`, verified in Google Search Console). Until then an
+unverified public app shows a warning screen and is capped at 100 users.
+
 ## Order
 
 Done: the Supabase project, keys and auth settings; Vercel's variables; the model key; the Deploy
@@ -286,3 +345,10 @@ workflow's Supabase secrets. Left, in order:
 2. Trigger.dev (§2): project and keys, its two repository secrets, then the switch on Vercel.
 3. The dead-run cron (§5), once the Vercel plan is known.
 4. The model key in the cloud environment (§6), which also unblocks the extraction baseline.
+
+## Optional staged upload processing
+
+Production runs the staged pipeline since 2026-11-29. Follow [UPLOAD-PIPELINE.md](UPLOAD-PIPELINE.md)
+for the migration, legacy-worker drain, backfill, database gate and matching web/Trigger flags, and
+to turn it off again. The database gate, Vercel's `ORCA_UPLOAD_PIPELINE` and Trigger.dev's must
+agree: never set or remove the variable on only one of them, and redeploy Vercel after changing it.

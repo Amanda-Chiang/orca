@@ -8,6 +8,8 @@ import { SiteUrlError, linkOrigin, siteUrl } from "@/lib/auth/site";
 import { passwordProblem, validEmail } from "@/lib/auth/validate";
 import { SupabaseNotConfiguredError } from "@/lib/supabase/env";
 import { cookieClient } from "@/lib/supabase/server";
+import { flushLogs, logEvent } from "@/lib/server/log";
+import { ensureLogSink, scheduleFlush } from "@/lib/server/log-sink";
 
 /**
  * What a form shows after submitting: an error, or a notice (the next step, e.g. "check your email").
@@ -40,24 +42,40 @@ async function withClient(run: (client: Awaited<ReturnType<typeof cookieClient>>
   } catch (e) {
     if (e instanceof SupabaseNotConfiguredError) return { error: e.message };
     if (e instanceof SiteUrlError) {
-      console.error(`auth: ${e.message}`);
+      ensureLogSink();
+      logEvent("error", "server.error", { source: "server", reason: "site-url", error: e, data: { routeType: "action" } });
+      scheduleFlush();
       return { error: "Orca can't send email links right now (its site address isn't configured). Try again later." };
     }
     throw e;
   }
 }
 
+/*
+ * The log (2026-11-30): each action writes its event with `source: "server"` and the page's route,
+ * never the email or password, and stores it before it returns or redirects (a server action has no
+ * request line, and `redirect` throws).
+ */
 export async function signIn(_: AuthState, data: FormData): Promise<AuthState> {
+  ensureLogSink();
   const email = text(data, "email").trim();
   const password = text(data, "password");
   const next = safeNext(text(data, "next"));
   const result = await withClient(async (client) => {
-    const { error } = await client.auth.signInWithPassword({ email, password });
-    if (!error) return undefined;
+    const { data: signed, error } = await client.auth.signInWithPassword({ email, password });
+    if (!error) {
+      logEvent("info", "auth.sign-in", { source: "server", route: "/sign-in", userId: signed.user?.id ?? null, data: {} });
+      return undefined;
+    }
     // "Email not confirmed" is only revealed to someone who knows the password.
-    if (error.code === "email_not_confirmed") return { error: "Confirm your email first: open the link we sent you.", resend: { email, sent: false } };
+    if (error.code === "email_not_confirmed") {
+      logEvent("warn", "auth.sign-in-failed", { source: "server", route: "/sign-in", userId: null, reason: "unconfirmed", data: {} });
+      return { error: "Confirm your email first: open the link we sent you.", resend: { email, sent: false } };
+    }
+    logEvent("warn", "auth.sign-in-failed", { source: "server", route: "/sign-in", userId: null, reason: error.status !== undefined && (error.status >= 500 || error.status === 429) ? "auth-error" : "invalid-credentials", data: {} });
     return { error: "Invalid email or password." };
   });
+  await flushLogs();
   if (result) return result;
   // Signed in: where they were going, else their courses (`/`).
   redirect(next);
@@ -75,8 +93,9 @@ export async function signUp(_: AuthState, data: FormData): Promise<AuthState> {
   if (!validEmail(email)) return { error: "Enter a valid email address." };
   const problem = passwordProblem(password);
   if (problem) return { error: problem };
-  return withClient(async (client) => {
-    const { error } = await client.auth.signUp({
+  ensureLogSink();
+  const result = await withClient(async (client) => {
+    const { data: made, error } = await client.auth.signUp({
       email,
       password,
       options: { emailRedirectTo: `${await origin()}/auth/callback`, data: { ...(timezone ? { timezone } : {}), ...(name ? { name } : {}), avatar } },
@@ -84,8 +103,12 @@ export async function signUp(_: AuthState, data: FormData): Promise<AuthState> {
     // The same answer whether or not the address already has an account.
     if (error && error.status !== undefined && error.status >= 500) return { error: "Couldn't create the account. Try again in a moment." };
     if (error && error.code !== "user_already_exists") return { error: "Couldn't create the account. Check the details and try again." };
+    // A new account only: Supabase answers an address that already has one with no identities.
+    if (!error && made.user && (made.user.identities?.length ?? 0) > 0) logEvent("info", "auth.sign-up", { source: "server", route: "/sign-up", userId: made.user.id, data: {} });
     return { notice: "Check your email: we sent a link to confirm your account.", resend: { email, sent: true } };
   });
+  await flushLogs();
+  return result;
 }
 
 /**
@@ -107,29 +130,39 @@ export async function resendConfirmation(_: AuthState, data: FormData): Promise<
 export async function requestReset(_: AuthState, data: FormData): Promise<AuthState> {
   const email = text(data, "email").trim();
   if (!validEmail(email)) return { error: "Enter a valid email address." };
-  return withClient(async (client) => {
+  ensureLogSink();
+  const result = await withClient(async (client) => {
     const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: `${await origin()}/auth/callback?next=/reset-password` });
     if (error) {
-      console.error("auth: password reset email failed", { code: error.code, status: error.status });
-      if (error.status === 429 || error.code === "over_email_send_rate_limit" || error.code === "over_request_rate_limit") {
-        return { error: "Too many email requests. Wait a few minutes, then try again." };
-      }
+      // GoTrue's message can quote the address: only its name, code and status are logged.
+      const limited = error.status === 429 || error.code === "over_email_send_rate_limit" || error.code === "over_request_rate_limit";
+      logEvent("error", "auth.password-reset", { source: "server", route: "/forgot-password", userId: null, reason: limited ? "rate-limited" : "email-failed", status: error.status, error: { name: error.name, message: error.code ?? "auth-error", code: error.code }, data: { step: "requested" } });
+      if (limited) return { error: "Too many email requests. Wait a few minutes, then try again." };
       return { error: "Couldn't send the reset email. Try again in a moment. If this continues, contact support." };
     }
+    logEvent("info", "auth.password-reset", { source: "server", route: "/forgot-password", userId: null, data: { step: "requested" } });
     return { notice: "If that email has an account, we sent a link to reset the password." };
   });
+  await flushLogs();
+  return result;
 }
 
 export async function updatePassword(_: AuthState, data: FormData): Promise<AuthState> {
   const password = text(data, "password");
   const problem = passwordProblem(password);
   if (problem) return { error: problem };
+  ensureLogSink();
   const result = await withClient(async (client) => {
-    const { error } = await client.auth.updateUser({ password });
-    if (!error) return undefined;
+    const { data: updated, error } = await client.auth.updateUser({ password });
+    if (!error) {
+      // The user updateUser answers with: no extra read for the log.
+      logEvent("info", "auth.password-reset", { source: "server", route: "/reset-password", userId: updated.user?.id ?? null, data: { step: "completed" } });
+      return undefined;
+    }
     if (error.code === "same_password") return { error: "Choose a password you haven't used for this account." };
     return { error: "Couldn't update the password. Request a new link and try again." };
   });
+  await flushLogs();
   if (result) return result;
   redirect("/");
 }

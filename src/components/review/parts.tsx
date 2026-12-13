@@ -28,7 +28,8 @@ export function ReviewPill({ review }: { review: Review }) {
   return <Pill tone={review === "proposed" ? "strong" : review === "archived" ? "muted" : "soft"}>{REVIEW_LABEL[review]}</Pill>;
 }
 
-export function OriginPill({ origin }: { origin: Objective["origin"] }) {
+export function OriginPill({ origin, addedBy }: { origin: Objective["origin"]; addedBy?: Objective["addedBy"] }) {
+  if (addedBy === "connector") return <Pill tone="muted">{origin === "inferred" ? "From your AI chat, not in the material" : "From your AI chat"}</Pill>;
   if (origin === "material") return null;
   return <Pill tone="muted">{origin === "inferred" ? "Inferred, not in the material" : "Written by hand"}</Pill>;
 }

@@ -6,6 +6,117 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Flags in List and Review: assumptions (2026-12-13)
+
+The List view's drop-down, flags on topics and objectives there and in Review, and un-flag (rules v6). Assumed:
+- A topic's flag is filled when all its objectives are weak spots (in rotation or a check waiting) and half-filled (owner,
+  2026-12-13) when some are; tapping a half-filled flag flags the rest, no pop-up. To un-flag a partly flagged topic, flag
+  the rest first, or un-flag its objectives one by one.
+- Un-flag takes the objective out of rotation and closes an open check, a missed check and the student's own mark;
+  credit, the mastery bar and FSRS's memory stay (shown as unseen, or verified if Orca once graded it fully right). The
+  next miss or flag brings it back. Questions a flag top-up already wrote stay in the bank.
+- Flagging asks nothing; un-flagging asks in a pop-up. Reject in the List view asks nothing (Restore is on the
+  objectives page), as on the objectives page.
+- The list opens on Current weak spots, or All topics when nothing is current, and keeps the student's choice while
+  they flag.
+
+### Review and the study timer from the chat: assumptions (2026-12-12)
+
+Connector v0.8 adds `edit_topics`, `edit_objectives` and `study_timer`. Assumed, for the owner to confirm:
+- Two tools, not one: topics (confirm, reject, restore, rename, merge) and objectives (confirm, reject, restore,
+  merge). Objectives can't be renamed from the chat, as in the app.
+- The AI changes structure only when the student decides, and confirms a merge or a reject first (a topic merge
+  can't be undone). It may offer once to go through `toReview` while setting a course up.
+- A list of changes applies all or nothing: one that can't be made refuses the call, saying which and why.
+- The AI offers the study timer once when a sitting starts and stops it when the student's done; the timer's
+  rules are the app's (one at a time, under a minute dropped, 4 hours at most).
+
+### Weak spots from the chat: assumptions (2026-12-11)
+
+The connector's `add_weak_spots` (v0.7) adds a weak spot the course has no objective for, without the
+student confirming first; it shows under Review → "From your AI chats" with Keep and Delete (plan
+`docs/superpowers/plans/2026-12-11-connector-weak-spots-and-settings.md`). Assumed, for the owner to confirm:
+- Strength defaults to struggled (in rotation, back to learning); the AI can pass `check` for "check me".
+- Delete is the existing rejection (the objective is archived): it leaves rotation, and the chat is
+  refused if it tries to add the same name again. A topic the chat made goes with its last weak spot.
+- Keep confirms the objective (and a topic the chat made with it). The weak spot is in reviews from the
+  start either way: review is only where the student says no.
+- At most 5 spots a call and 20 new objectives a course in 24 hours (`LIMITS.weakSpotsPerDay`).
+- Chat-made objectives are inferred (no material teaches them yet), so Orca can't write their questions:
+  the AI writes about 2 each with `add_questions` (stored without an anchor), and `next_questions` names
+  any such objective in `needsQuestions` instead of starting a top-up. A later upload that teaches one
+  matches it by name and adds its pages as a signal, but doesn't take it over: it stays inferred,
+  proposed and the chat's (`added_by`), so it stays under "From your AI chats" until the student keeps
+  or deletes it (`tests/pipeline/run.test.ts`).
+- `added_by` is kept as its own column (owner, 2026-12-12), not worked out from a missing `run_id`,
+  so a future path that makes objectives outside an upload doesn't read as the chat's.
+- Matching is course-wide: an objective the course already has is flagged where it is, whatever topic
+  the AI names.
+- No per-course marker description: the app has none, so `markerNotes` stays account-wide.
+
+### Recommended pace before an exam: assumptions (2026-12-01)
+
+Course settings show a recommended quick review and dive cadence for the next exam, linked so
+changing one gives the other (`src/lib/mastery/cadence.ts`, `src/components/config/CadenceAdvice.tsx`).
+Assumed, for the owner to confirm:
+- The goal is to clear the exam's weak spots before its 7-day window opens (cram mode plans that week).
+- Work is counted in mastery credit: a learning or mixed-up weak spot needs the rest of the 3 credits
+  (at least 1), a fading one a check (1); each new weak spot needs 3.
+- Defaults until there's history: 2 new weak spots a week, 0.5 credit a minute of quick review and
+  0.3 a minute of dive. Measured instead after 14 days of evidence (new weak spots) and 3 finished
+  sessions of a kind in the last 28 days (credit a minute). Shown as an estimate until then.
+- The range is careful (rates × 0.75, new weak spots ÷ 0.75) to hopeful (× 1.25); the recommended
+  pair covers the careful need, with a weekly dive and at least a weekly quick review.
+- Advice rounds to a cadence (Daily, 3 times a week, Twice a week, Weekly, Never). "3 times a week"
+  was added for it (owner, 2026-12-01): its default days are the days before class, then spread
+  through the week (2 and 4 days after the first); without days it rolls every 2 days. Nothing is
+  saved until the student presses Use this and Save.
+
+### List view History: assumptions (2026-11-25)
+- **Source:** owner, 2026-11-25; `src/components/course/TopicHistory.tsx`, `src/lib/mastery/history.ts`, migration
+  `20261125090000_answer_grader_note.sql`.
+- **Assumed, for the owner to confirm:**
+  1. History lists every objective of the topic that has evidence (weak spots first), not only weak spots.
+  2. The change in mastery is the quiz's display percent (`masteryPercent`) read at the event's time, before → after.
+  3. Answers from before this change kept no answer text and show "Not saved"; a self-marked miss with none
+     shows "Don't know, or not saved".
+  4. In-app rubric answers now also store the grader's `errorType` (the connector already did), so the cram
+     plan's `topErrors` counts them too.
+  5. The grader's note is sent by the browser (as the outcome already is): an edited request can only change
+     what the student is shown about their own answer.
+
+### After a wrong answer: assumptions (2026-11-22)
+
+Decided by the owner: the second try is practice only (the first answer is what's recorded), the
+"What went wrong?" pick is shown, not saved, a miss brings back a sibling question that counts, and
+it runs in every web quiz (`src/lib/quiz/after-miss.ts`). Assumed while building:
+- No second try on true/false or two-option questions (it would give the answer), after "Don't
+  know" or a typed "I don't know", for self-marked answers, or when grading failed.
+- The nudge before the second try is the grader's `errorType` in words and, for a partial answer,
+  the rubric ideas it already had; never the grader's feedback, which may name the answer.
+- The sibling comes 3 questions later (`SIBLING_GAP`), once per objective per session, not in
+  "Review missed", unseen questions first; in a dive it may be an ordinary (not deep) question.
+- A prose second try is graded by the model, so it costs one more grade call.
+
+### Cram mode you enter: assumptions (2026-11-22)
+- **Source:** the owner's ask (cram mode as a space the student enters: dark, exam topics only, reviews paused, a
+  banner) and answers (off-exam reviews hidden completely; dives on exam topics only; ends after the exam or on Stop;
+  the home island and the cram page change too; the home sidebar drops the course's cards; Path and List hide the
+  rest behind "Show N other topics"). Plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`.
+- **Assumed, for the owner to confirm:**
+  1. One exam per course crams at a time: turning it on for one turns it off for the others.
+  2. "On the exam" means topics holding an objective the exam counts (`examObjectives`: the scope's weights above 0,
+     else the exam's topics, else every topic).
+  3. The calendar drops the crammed course's scheduled reviews too; exams and homework stay.
+  4. A session opened by its link still runs; only the buttons that start one are hidden.
+  5. Every page of the course is dark, settings, objectives and uploads & review included (owner, 2026-11-22); session pages stay light.
+  6. The banner holds Open plan, Study with Claude (until connected) and Stop cramming; Edit scope is on the cram page.
+     The exam card is gone (owner: redundant), and with it the course page's only "days until the exam" outside a
+     cram; the course-wide Dive in pill gave its place to Enter cram mode (owner), so a course-wide dive starts from
+     the sidebar's "Dive in" card when one is due, and topic dives from the path's play buttons.
+  7. The home island: the path's pulsing halo behind it (owner, 2026-11-22); its due count reads 0.
+  8. List in cram mode still lists only topics with weak spots (its purpose), now only the exam's.
+
 ### Cram mode (2026-11-10)
 - **Source:** the owner's Cram Mode plan (2026-11-09) and decisions (2026-11-10); contract
   `docs/superpowers/specs/2026-11-10-cram-mode-contracts.md`, branch `cram-mode`. What is built:
@@ -236,8 +347,11 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 ### Mastery bar and "I know this"
 - Is "3 correct on 2 days" the right bar? (The same bar applies to every objective whatever its
   weight; see Decided.)
-- Should a student be able to mark "I know this"? (Proposal: it schedules one check tomorrow,
-  never mastery directly.)
+- ~~Should a student be able to mark "I know this"?~~ Decided by the owner 2026-11-22: **trust the
+  student.** The List view's status slider marks a topic's weak spots mastered at once (a `mark`
+  evidence event, rules v5), shown as "marked by you", with a spaced check
+  `MASTERY_RULES.markedCheckDays` (7, provisional) later; a miss there or a new flag brings it back.
+  Assumed: In progress can't be picked by hand; Needs review is a struggled flag on every weak spot.
 
 ### Weight formula constants
 - **Decided shape** (roadmap, "Weight signals and formula"): code computes weights from signals
@@ -416,6 +530,19 @@ Judgement calls the agents made to keep building; each is in code behind one con
 - **Atlas strength:** "New" (nothing answered), "Developing", "Strong" (every objective mastered),
   "Fragile" (something fading or mixed up). Confirming a topic doesn't change it.
 
+### How a Word document (.docx) is cut into pages (2026-11-24)
+
+A .docx has no fixed pages, so `src/lib/material/read-docx.ts` cuts its body (paragraphs, then
+tables row by row, cells joined with " | ") into pages: at explicit page breaks when the document
+has any, otherwise before each Title / Heading 1 / Heading 2 (by style name or outline level; a
+heading straight after another stays with it); either way a page past about 3,000 characters (a
+printed page) is cut at the next paragraph. Footnotes and endnotes are added under "[Notes]" on the
+page that cites them. Not read: comments, headers and footers, text boxes, pictures and charts.
+Hidden (`w:vanish`) and under-2-pt text is dropped and counted, as for .pptx. Assumed, decide or
+accept: the 3,000-character page, cutting only at Heading 1/2, leaving comments out, and that a
+.docx is not offered in "Which slides were hard?" (it has no slides) and gets no server-drawn
+previews. Its pages show as "slides" where the app names pages, as a PDF's do.
+
 ### Visuals and graphics in material aren't read (2026-10-10)
 
 Orca reads only the text of uploaded material: a PDF page's text (pdf.js) and a .pptx slide's text,
@@ -471,6 +598,14 @@ faithful); or ask students to upload decks as PDFs (File → Save as PDF) when t
   the calendar. Showing them is open.
 - **Daily and the exam cadence ignore class days.** The exam review row has no day picker.
 
+## Admin logs (2026-11-30)
+
+- Full error messages and stacks can quote student data (decision 5); rows are kept forever
+  (decision 2). A student's erasure request would need a manual delete from `app_logs`.
+- Crashes on signed-out pages (sign-in, sign-up) aren't recorded.
+- **(browser)** milestones are reported by the student's own browser after its save; a tampered
+  client can misreport its own account's milestones (not anyone else's) or leave them out.
+
 ## Watch
 
 ### Loading all of a student's data at sign-in (revisit)
@@ -525,6 +660,17 @@ faithful); or ask students to upload decks as PDFs (File → Save as PDF) when t
   "unreviewed" tag.
 - **Watch for:** a bad extraction filling due lists and dragging islands down before the student
   reviews it.
+
+### Leaving cram mode and the day's welcome (2026-11-25): assumed
+- **Assumed:** the results page shows only after Stop cramming in the app. A cram ended from
+  Claude (`set_exam`) or one that ends by itself the day after the exam goes straight back to the
+  normal look, with no results page.
+- **Assumed:** leaving the results any way (Back, "Back to [course]", the browser's back, the
+  logo) plays the dive up on the next page that has the course shell (Path, List, Atlas, the home
+  map) if it opens within 5 seconds. A page without it (Settings, the calendar) just opens light.
+- **Assumed:** "seen for the day" is kept in this browser, so another device shows the welcome
+  again that day. Starting a quick review or Study with Claude from the welcome also counts as
+  seen. Opening the plan with `?tab=` skips it.
 
 ### Onboarding tips (2026-11-10): assumed
 - **Assumed:** the X dismisses that one tip for good, and the next tip on the page follows (the

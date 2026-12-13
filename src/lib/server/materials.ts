@@ -1,13 +1,16 @@
+import { removeThumbnails } from "./thumbnails";
+import { stagedPipeline, pipelineRpc } from "./staged/db";
 /**
  * Uploads (Phase 4 plan, decisions 7, 10 and 13). Two steps, each a route:
  *
- * 1. `startUpload` (POST /api/materials): checks what the browser says about the file (PDF or .pptx, at most
+ * 1. `startUpload` (POST /api/materials): checks what the browser says about the file (PDF, .pptx or .docx, at most
  *    50 MB), recognises a file already in the course by its SHA-256, and otherwise records the
  *    material (status `uploaded`) and hands back a signed upload URL for
  *    `<owner>/<material id>` in the private `materials` bucket.
  * 2. `processUpload` (POST /api/materials/:id/process): once the file is in Storage, the server
  *    takes it from there (never from the browser), hashes it, recognises a duplicate again (the
- *    browser's hash is only a shortcut), reads it (pdf.js for a PDF, the slide XML for a .pptx) into sanitised `material_pages`, drops
+ *    browser's hash is only a shortcut), reads it (pdf.js for a PDF, the slide XML for a .pptx, the body XML for a .docx; the
+ *    two are zips told apart by their main part) into sanitised `material_pages`, drops
  *    and counts hidden text, and marks the material `ready`. A file that can't be read is marked
  *    `failed` with why.
  *
@@ -21,7 +24,9 @@ import { LIMITS } from "@/lib/limits";
 import { heldBackByDefault } from "@/lib/material/hold-back";
 import { UNSUPPORTED_UPLOAD, UPLOAD_MIMES, type UploadKind, uploadKind } from "@/lib/material/kind";
 import { type HiddenText, type ReadPage, UnreadablePdfError, looksLikePdf, readPdf } from "@/lib/material/read-pdf";
+import { readDocx } from "@/lib/material/read-docx";
 import { readPptx } from "@/lib/material/read-pptx";
+import { officeKind } from "@/lib/material/ooxml";
 import { looksLikeZip } from "@/lib/material/unzip";
 import { isOwnPath, uploadPath } from "@/lib/material/paths";
 import { cancelJobs, checkRuns } from "@/lib/server/jobs/start";
@@ -49,6 +54,7 @@ export interface Started {
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const UploadRequest = z.object({
   courseId: z.uuid(),
+  admissionId: z.uuid().optional(),
   filename: z.string().trim().min(1).max(255),
   size: z.number().int().min(1),
   mime: z.string().max(200),
@@ -90,13 +96,30 @@ async function sameFile(db: OrcaSupabase, ownerId: string, courseId: string, has
 }
 
 export async function startUpload(db: OrcaSupabase, ownerId: string, body: UploadRequest): Promise<Outcome> {
+  if (stagedPipeline() && body.admissionId) {
+    const { data: item } = await db.from("pipeline_items").select("course_id,state,material_id,error").eq("id", body.admissionId).eq("owner_id", ownerId).maybeSingle();
+    if (!item || item.course_id !== body.courseId) return reply(404, { error: "No such upload admission." });
+    if (item.state === "failed" || item.state === "cancelled") return reply(429, { error: item.error ?? "This upload admission was cancelled." });
+    if (item.material_id) {
+      const { data: existing } = await db.from("materials").select("*").eq("id", item.material_id).eq("owner_id", ownerId).maybeSingle();
+      if (existing?.status === "ready") return reply(200, { duplicate: { id: existing.id, filename: existing.filename } });
+      if (existing?.storage_path) {
+        const signed = await db.storage.from(BUCKET).createSignedUploadUrl(existing.storage_path, { upsert: true });
+        if (signed.error) throw fail("resume the upload", signed.error);
+        return reply(201, { material: materialFromRow(existing), upload: { path: existing.storage_path, token: signed.data.token } });
+      }
+    }
+  }
   const kind = uploadKind(body.filename, body.mime);
   if (!kind) return reply(415, { error: UNSUPPORTED_UPLOAD });
   if (body.size > LIMITS.uploadBytes) return reply(413, { error: `This file is over ${LIMITS.uploadBytes / 1024 / 1024} MB.` });
   if (!(await ownsCourse(db, ownerId, body.courseId))) return reply(404, { error: "No such course." });
   // A file the course already has is answered as such, unless the student asked to upload it again.
   const known = body.again ? null : await sameFile(db, ownerId, body.courseId, body.hash);
-  if (known) return reply(200, known);
+  if (known) {
+    if (stagedPipeline() && body.admissionId) await pipelineRpc(db, "ingestion", { ownerId, itemId: body.admissionId, action: "bind", materialId: known.duplicate.id });
+    return reply(200, known);
+  }
 
   const id = crypto.randomUUID();
   const path = uploadPath(ownerId, id);
@@ -121,6 +144,7 @@ export async function startUpload(db: OrcaSupabase, ownerId: string, body: Uploa
     .select()
     .single();
   if (error) throw fail("record the upload", error);
+  if (stagedPipeline() && body.admissionId) await pipelineRpc(db, "ingestion", { ownerId, itemId: body.admissionId, action: "bind", materialId: id });
   const signed = await db.storage.from(BUCKET).createSignedUploadUrl(path);
   if (signed.error) throw fail("prepare the upload", signed.error);
   return reply(201, { material: materialFromRow(row), upload: { path, token: signed.data.token } });
@@ -195,11 +219,14 @@ export async function processUpload(db: OrcaSupabase, ownerId: string, id: strin
       return reply(200, known);
     }
     // The stored bytes decide how it's read, not the name or type the browser gave.
-    const kind: UploadKind | null = looksLikePdf(bytes) ? "pdf" : looksLikeZip(bytes) ? "pptx" : null;
+    // A zip is a .pptx or a .docx by its main part.
+    let kind: UploadKind;
     let read: { pages: ReadPage[]; hidden: HiddenText };
     try {
-      if (!kind) throw new UnreadablePdfError(UNSUPPORTED_UPLOAD, 415);
-      read = kind === "pdf" ? await readPdf(bytes, { handwritten: m.handwritten }) : await readPptx(bytes);
+      const sniffed = looksLikePdf(bytes) ? "pdf" : looksLikeZip(bytes) ? officeKind(bytes) : null;
+      if (!sniffed) throw new UnreadablePdfError(UNSUPPORTED_UPLOAD, 415);
+      kind = sniffed;
+      read = kind === "pdf" ? await readPdf(bytes, { handwritten: m.handwritten }) : kind === "pptx" ? await readPptx(bytes) : await readDocx(bytes);
     } catch (e) {
       if (!(e instanceof UnreadablePdfError)) throw e;
       await setFailed(e.message);
@@ -242,6 +269,7 @@ export async function processUpload(db: OrcaSupabase, ownerId: string, id: strin
     return reply(200, out);
   } catch (e) {
     // Never leave it "reading": say what went wrong on the material, then let the route answer 500.
+    // Silent: the error is rethrown (the route logs it), and a material left "reading" is reclaimed after `staleReadingMs`.
     await setFailed(`Orca couldn't read this file: ${e instanceof Error ? e.message : String(e)}`).catch(() => undefined);
     throw e;
   }
@@ -279,6 +307,23 @@ export async function removeMaterial(db: OrcaSupabase, ownerId: string, id: stri
   const { data: m, error } = await db.from("materials").select("id, course_id, storage_path, status").eq("owner_id", ownerId).eq("id", id).maybeSingle();
   if (error) throw fail("read the material", error);
   if (!m) return answer(404, { error: "No such material." });
+  if (stagedPipeline()) {
+    try {
+      const result = await pipelineRpc<{ archivedObjectives: number }>(db, "remove_material", { ownerId, materialId: id });
+      await removeThumbnails(db, ownerId, id);
+      if (m.storage_path) {
+        const removed = await db.storage.from(BUCKET).remove([m.storage_path]);
+        if (removed.error) throw fail("remove the file", removed.error);
+        const cleared = await db.from("materials").update({ storage_path: null }).eq("owner_id", ownerId).eq("id", id).eq("status", "removed");
+        if (cleared.error) throw fail("clear the removed file path", cleared.error);
+      }
+      await checkRuns(db, ownerId);
+      return answer(200, { removed: true, archivedObjectives: result.archivedObjectives });
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "55P03") return answer(409, { error: "Stop this upload first, then remove its material." });
+      throw error;
+    }
+  }
   if (m.status === "removed") return answer(200, { removed: true });
 
   const { data: runs, error: runsError } = await db.from("pipeline_runs").select("id, status").eq("owner_id", ownerId).eq("material_id", id).eq("kind", "upload").in("status", ["queued", "waiting", "running", "paused"]);
@@ -339,6 +384,7 @@ export async function removeMaterial(db: OrcaSupabase, ownerId: string, id: stri
   if (pagesError) throw fail("remove the material's pages", pagesError);
   const { error: eventsError } = await db.from("calendar_events").delete().eq("owner_id", ownerId).eq("material_id", id);
   if (eventsError) throw fail("remove the material's calendar entry", eventsError);
+  await removeThumbnails(db, ownerId, id);
   if (m.storage_path) {
     const removed = await db.storage.from(BUCKET).remove([m.storage_path]);
     if (removed.error) throw fail("remove the file", removed.error);

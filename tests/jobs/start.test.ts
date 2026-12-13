@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { takeBufferedLogs } from "../../src/lib/server/log.ts";
 import { DEAD_RUN_ERROR, DEAD_RUN_MS, type Dispatch, HANDOFF_MS, NEVER_STARTED_ERROR, STOPPED_ERROR, type StartDeps, pauseUploadRuns, queueFlagTopUp, resumeNext, stopRun, startDeepReviewJob, startFlagTopUpJob, startTopUpJob, startUploadJob } from "../../src/lib/jobs/start.ts";
 
 type Row = Record<string, unknown>;
@@ -127,7 +128,7 @@ test("with the day's budget spent, queued runs aren't dispatched either: each wo
   const runs = [q("run-a", "m1", "2026-10-05T11:00:00.000Z"), q("run-b", "m2", "2026-10-05T11:01:00.000Z")];
   const f = fakeDb({ materials: [material], material_pages: [page], pipeline_runs: runs });
   const { deps: d, sent } = deps(f.db, "claude-opus-5-5");
-  d.budget = async () => ({ ok: false, reason: "daily-tokens", message: "spent" });
+  d.budget = async () => ({ ok: false, reason: "global-budget", message: "spent" });
   assert.equal(await resumeNext(d, OWNER), null);
   assert.deepEqual(sent, [], "nothing handed off");
   assert.deepEqual(runs.map((r) => [r.status, r.started_at, (r.progress as { message?: string } | undefined)?.message]), [["waiting", null, "spent"], ["waiting", null, "spent"]], "both parked as waiting with the reason, no job started");
@@ -143,6 +144,21 @@ test("a run that died long ago is failed, and uploading again starts a new one",
   assert.deepEqual(await startUploadJob(d, OWNER, "m1"), { state: "started", runId: "run-new" });
   assert.equal(dead.status, "failed");
   assert.equal((dead as Row).error, DEAD_RUN_ERROR);
+});
+
+test("each dead run is logged as run.dead with its minutes, and the sweep is told how many died", async () => {
+  const at = new Date(now.getTime() - DEAD_RUN_MS.upload - 60_000).toISOString();
+  const dead = { id: "20000000-0000-4000-8000-000000000009", owner_id: OWNER, course_id: "c1", material_id: "m1", kind: "upload", status: "running", at, started_at: at };
+  const f = fakeDb({ materials: [material], material_pages: [page], pipeline_runs: [dead] });
+  const { deps: d } = deps(f.db, "claude-opus-5-5");
+  let told = 0;
+  takeBufferedLogs();
+  const was = console.error;
+  console.error = () => {};
+  try { await resumeNext({ ...d, logSource: "cron", onDead: (n) => { told += n; } }, OWNER); } finally { console.error = was; }
+  const rows = takeBufferedLogs().filter((r) => r.event === "run.dead");
+  assert.equal(told, 1);
+  assert.deepEqual(rows.map((r) => [r.run_id, r.source, (r.metadata.data as { minutesRunning: number }).minutesRunning]), [[dead.id, "cron", Math.round((DEAD_RUN_MS.upload + 60_000) / 60_000)]]);
 });
 
 test("a recent run is still followed, and another student's dead run is left alone", async () => {
@@ -161,7 +177,7 @@ test("a run waiting for tomorrow's limit is never taken for dead; re-uploading i
   const waiting = { id: "run-wait", owner_id: OWNER, course_id: "c1", material_id: "m1", kind: "upload", status: "waiting", at };
   const f = fakeDb({ materials: [material], material_pages: [page], pipeline_runs: [waiting] });
   const { deps: d, sent } = deps(f.db, "claude-opus-5-5");
-  d.budget = async () => ({ ok: false, reason: "daily-pages", message: "held" });
+  d.budget = async () => ({ ok: false, reason: "global-budget", message: "held" });
   assert.deepEqual(await startUploadJob(d, OWNER, "m1"), { state: "waiting", runId: "run-wait" });
   assert.equal(waiting.status, "waiting");
   assert.deepEqual(sent, []);
@@ -213,7 +229,7 @@ test("a job queued behind a run that is only waiting for its budget starts at on
   const held = { id: "run-held", owner_id: OWNER, course_id: "c1", material_id: "m0", kind: "upload", status: "waiting", at: new Date(now.getTime() - 60_000).toISOString() };
   const f = fakeDb({ session_results: [session], pipeline_runs: [held], material_pages: [{ owner_id: OWNER, material_id: "m0", n: 1 }] });
   const { deps: d, sent } = deps(f.db, "claude-opus-5-5");
-  d.budget = async (_owner, pages) => (pages > 0 ? { ok: false, reason: "daily-pages", message: "held" } : { ok: true });
+  d.budget = async (_owner, pages) => (pages > 0 ? { ok: false, reason: "global-budget", message: "held" } : { ok: true });
   assert.deepEqual(await startTopUpJob(d, OWNER, { courseId: "c1", sessionId: "sess-1", objectiveIds: ["o1"] }), { state: "started", runId: "run-new" });
   assert.deepEqual(sent, [{ kind: "top-up", job: { ownerId: OWNER, runId: "run-new", objectiveIds: ["o1"] } }]);
   assert.equal(held.status, "waiting");
@@ -280,7 +296,7 @@ test("a waiting run resumes only when its budget allows; one still held is skipp
   const { deps: d, sent } = deps(f.db, "claude-opus-5-5");
   d.budget = async (_owner, pages) => {
     asked.push(pages);
-    return pages > 0 ? { ok: false, reason: "daily-pages", message: "Daily limit reached: processing resumes tomorrow." } : { ok: true };
+    return pages > 0 ? { ok: false, reason: "global-budget", message: "Daily limit reached: processing resumes tomorrow." } : { ok: true };
   };
   // The upload (2 pages) is still held; the top-up (no pages) fits and goes.
   assert.deepEqual(await resumeNext(d, OWNER), { kind: "top-up", job: { ownerId: OWNER, runId: "run-top", objectiveIds: ["o1"] } });

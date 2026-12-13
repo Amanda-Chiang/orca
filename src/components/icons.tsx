@@ -93,6 +93,16 @@ export function IconCalendar({ size = 26, ...props }: IconProps) {
   );
 }
 
+/** A stopwatch: study time (the progress page, 2026-11-22). */
+export function IconTimer({ size = 26, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 26 26" {...base(size, props)} strokeWidth={2.71}>
+      <circle cx="13" cy="14.5" r="8.5" />
+      <path d="M13 14.5V10M10.5 3.25h5M20 7.5l1.5-1.5" />
+    </svg>
+  );
+}
+
 export function IconUpload({ size = 26, ...props }: IconProps) {
   return (
     <svg viewBox="0 0 26 26" {...base(size, props)} strokeWidth={2.71}>
@@ -141,11 +151,59 @@ export function IconLogOut({ size = 24, ...props }: IconProps) {
   );
 }
 
+export function IconSound({ size = 20, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 20 20" {...base(size, props)} strokeWidth={2}>
+      <path d="M3.5 7.5h3l4-3.5v12l-4-3.5h-3z" />
+      <path d="M13.5 7a4 4 0 0 1 0 6M15.5 4.5a7.5 7.5 0 0 1 0 11" />
+    </svg>
+  );
+}
+
+export function IconSoundOff({ size = 20, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 20 20" {...base(size, props)} strokeWidth={2}>
+      <path d="M3.5 7.5h3l4-3.5v12l-4-3.5h-3z" />
+      <path d="m13.5 7.5 5 5M18.5 7.5l-5 5" />
+    </svg>
+  );
+}
+
 export function IconBell({ size = 20, ...props }: IconProps) {
   return (
     <svg viewBox="0 0 20 20" {...base(size, props)} strokeWidth={2.08}>
       <path d="M5 13.33V9.17a5 5 0 0 1 10 0v4.16L16.67 15H3.33L5 13.33Z" />
       <path d="M8.33 17.5h3.34" />
+    </svg>
+  );
+}
+
+export function IconInfo({ size = 16, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 20 20" {...base(size, props)} strokeWidth={1.8}>
+      <circle cx="10" cy="10" r="8" />
+      <path d="M10 9v5" />
+      <circle cx="10" cy="6.2" r="0.6" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** A flag on a pole: a weak spot. `filled` when it's flagged; "half" when only part of it is (a topic with some objectives flagged). */
+export function IconFlag({ size = 20, filled = false, ...props }: IconProps & { filled?: boolean | "half" }) {
+  return (
+    <svg viewBox="0 0 20 20" {...base(size, props)} strokeWidth={1.9}>
+      {filled === "half" && <path d="M4.5 3.5h4.6v7.2H4.5Z" fill="currentColor" stroke="none" />}
+      <path d="M4.5 17.5V3" />
+      <path d="M4.5 3.5h9.2l-2.1 3.6 2.1 3.6H4.5" fill={filled === true ? "currentColor" : "none"} />
+    </svg>
+  );
+}
+
+/** Figma's icon/chat asset: a speech bubble, used to leave feedback. */
+export function IconChat({ size = 26, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 26 26" {...base(size, props)} strokeWidth={2.71}>
+      <path d="M4.33 6.5a3.25 3.25 0 0 1 3.25-3.25h10.84a3.25 3.25 0 0 1 3.25 3.25v8.67a3.25 3.25 0 0 1-3.25 3.25H13l-5.42 4.33v-4.33a3.25 3.25 0 0 1-3.25-3.25V6.5Z" />
     </svg>
   );
 }

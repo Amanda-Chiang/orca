@@ -7,10 +7,16 @@ import { z } from "zod";
 
 /** Every string the model returns has a length limit (decision 13); longer ones fail the schema. */
 const SHORT = 240;
+/** A wrong option's note (optionNotes): one or two sentences. Also the limit the validators and the database hold it to. */
+export const OPTION_NOTE = 400;
+/** One of a question's hints (hints): a line. Also the validators' and the database's limit. */
+export const HINT = 240;
+/** At most this many hints per question, shown one at a time. */
+export const MAX_HINTS = 3;
 const TEXT = 1200;
 
 const Anchor = z.object({
-  locator: z.string().max(60).describe("e.g. 'slide 14'"),
+  locator: z.string().max(60).describe("e.g. 'slide 14': the material entry's n, not a number printed in its text"),
   excerpt: z.string().max(SHORT).describe("Short quote or close paraphrase from that place"),
 });
 
@@ -18,7 +24,7 @@ const Anchor = z.object({
 
 /** Mapped text has no length limit and topics and objectives no count limit (2026-10-25): a long summary or a long lecture lost whole topics. */
 const ExtractAnchor = z.object({
-  locator: z.string().max(60).describe("e.g. 'slide 14'"),
+  locator: z.string().max(60).describe("e.g. 'slide 14': the material entry's n, not a number printed in its text"),
   excerpt: z.string().describe("Short quote or close paraphrase from that place"),
 });
 
@@ -110,6 +116,18 @@ export const GeneratedQuestion = z.object({
   exact: z.array(z.string().max(120)).max(12).nullable().describe("Short answer with one exact form: every accepted spelling. Else null"),
   rubric: Rubric.nullable().describe("Short answer graded in prose: the rubric. Else null"),
   explanation: z.string().min(1).max(TEXT),
+  optionNotes: z
+    // No zod .max on each note: one long note would fail the whole reply's parse. The length is said
+    // to the model in the description and checked per question (optionNotesProblem), which drops only the notes.
+    .array(z.string().describe(`Keep it under ${OPTION_NOTE} characters.`))
+    .max(4)
+    .nullable()
+    .describe("MC/TF: one per option, same order: for a wrong option, to a student who picked it, the belief behind it and the fact that corrects it; empty string for the right option. Short answer: null"),
+  // No zod .max, as optionNotes: a long hint or a fourth would fail the whole reply's parse; hintsProblem drops only the hints.
+  hints: z
+    .array(z.string().describe(`One line, under ${HINT} characters.`))
+    .nullable()
+    .describe(`1 to ${MAX_HINTS} hints in order, shown one at a time before answering when the student asks: the first names the formula, definition or rule to start from; the next is the step after it; the last gets close without giving the answer. Never the answer itself. Null when the question is pure recall and any hint would be the answer`),
   anchor: Anchor.nullable().describe("Where in the material it comes from; null only for an inferred objective"),
   figureSlide: z.number().int().min(1).nullable().describe("Slide whose diagram or table the student must see; else null"),
 });
@@ -129,6 +147,7 @@ export const DeepQuestion = GeneratedQuestion.extend({
   kind: z.literal("Short answer"),
   tier: z.enum(["mechanism", "application", "connection", "transfer"]),
   options: z.array(z.string()).max(0).describe("Always empty"),
+  optionNotes: z.array(z.string()).max(0).nullable().describe("Always null"),
   answer: z.literal(-1),
   prompt: z.string().min(1).max(DEEP_TEXT).describe("Readable plain text: short paragraphs, line-separated givens, and numbered line-separated steps when appropriate; use \\n for line breaks, never Markdown or HTML"),
 });

@@ -84,10 +84,22 @@ jobs:
 
       - name: pgTAP (npm run test:db)
         run: npm run test:db
+      # The staged upload pipeline: each suite works in its own scratch database inside the stack's
+      # Postgres container (never the stack's own database) against the fake model on port 55331.
+      - name: Staged uploads, database (npm run test:uploads:db)
+        run: npm run test:uploads:db
+      - name: Staged uploads, real workers (npm run test:uploads:integration)
+        run: npm run test:uploads:integration
       - name: Isolation over HTTP (npm run check:isolation)
         run: npm run check:isolation
       - name: Evidence over HTTP (npm run check:evidence)
         run: npm run check:evidence
+      # Every API route nothing else calls directly: signed out, the other student, bad input, the main path.
+      - name: Routes over HTTP (npm run check:routes)
+        run: npm run check:routes
+      # The Claude/ChatGPT connector as a chat uses it: a course built from the chat, another student's link, a ChatGPT-style client.
+      - name: Connector flows over HTTP (npm run check:connector)
+        run: npm run check:connector
       - name: Browser tests (npm run test:e2e)
         run: npm run test:e2e
 

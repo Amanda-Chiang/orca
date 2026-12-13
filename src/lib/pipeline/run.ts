@@ -1,3 +1,4 @@
+import { PipelineDeferred } from "../jobs/staged/types.ts";
 /**
  * The upload pipeline: extract → match duplicates → write questions. Model calls are
  * injected (`call`), so the orchestration is tested with fakes; the result is a plan that
@@ -6,7 +7,7 @@
 import type { FlaggedQuestion, Material, MaterialPages, Objective, ObjectiveSignal, PipelineRun, QuizQuestion, Relation, Topic, TopicPlace } from "../data.ts";
 import { type Named, exactMatch, shortlist } from "../course/match.ts";
 import { isExpressionAnswer } from "../grading.ts";
-import { locatorPages } from "../course/study.ts";
+import { locatorInPages } from "../course/study.ts";
 import { type PageRange, addRanges, describePlaces } from "../course/places.ts";
 import { pagesFor } from "./topup.ts";
 import { sanitize } from "../untrusted/sanitize.ts";
@@ -17,11 +18,12 @@ import { flaggedFor } from "./flagged.ts";
 import { struggledItemOk } from "./marked.ts";
 import type { OrcaNotes } from "./notes.ts";
 import { DIRECTIONAL, KIND_RANK, LOOP_REASON, closesLoop, pairKey } from "../course/links.ts";
-import { QUESTIONS_PER_OBJECTIVE, promptKey } from "./questions.ts";
+import { QUESTIONS_PER_OBJECTIVE, promptKey, topicsOnly } from "./questions.ts";
 import { mathProblem } from "../math-text.ts";
 import { courseObjectiveWeights } from "../course/weights.ts";
 import { WARM_UP_WRITES } from "../mastery/warmup.ts";
-import { DEEP_TEXT, type GeneratedQuestion, type MapOutput, type ObjectivesOutput, type StepInput, type StepName, type StepOutput } from "./schemas.ts";
+import { DEEP_TEXT, type GeneratedQuestion, HINT, MAX_HINTS, OPTION_NOTE, type MapOutput, type ObjectivesOutput, type StepInput, type StepName, type StepOutput } from "./schemas.ts";
+import { logLine } from "../server/log.ts";
 
 export type CallStep = <S extends StepName>(step: S, input: StepInput<S>) => Promise<StepOutput<S>>;
 
@@ -69,6 +71,8 @@ export interface RunDeps {
   onProgress?: (p: Progress) => void;
   /** Stop after the structure (topics, objectives, relations): no questions are written or checked. */
   structureOnly?: boolean;
+  /** Durable writers reserve objective stock before paying for it. */
+  claimWriting?: (input: WriteInput) => Promise<WriteTarget[]>;
 }
 
 export interface UploadPlan {
@@ -94,7 +98,7 @@ const QUESTIONS_PER_CALL = { generate: 16, deep: 8 } as const;
 async function pool<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
-  await Promise.all(
+  const settled = await Promise.allSettled(
     Array.from({ length: Math.min(limit, items.length) }, async () => {
       while (next < items.length) {
         const i = next++;
@@ -102,6 +106,8 @@ async function pool<T, R>(items: readonly T[], limit: number, fn: (item: T, inde
       }
     }),
   );
+  const failed = settled.find((r) => r.status === "rejected");
+  if (failed?.status === "rejected") throw failed.reason;
   return out;
 }
 
@@ -153,6 +159,7 @@ async function resolve(
     if (r.decision === "uncertain") return { kind: "new", uncertain: { candidateId: match ?? close[0].id, reasoning: shown(r.reasoning) } };
     return { kind: "new" };
   } catch (e) {
+    if (e instanceof PipelineDeferred) throw e;
     return { kind: "new", uncertain: { candidateId: close[0].id, reasoning: `Couldn't check for a duplicate: ${errorText(e)}` } };
   }
 }
@@ -170,6 +177,55 @@ export function structuralProblem(q: GeneratedQuestion, inferred: boolean): stri
   if (!inferred && !q.anchor) return "no source anchor";
   return null;
 }
+
+/**
+ * A choice question's notes for wrong picks (optionNotes, owner 2026-11-29), when it has them: one
+ * per option in the options' order, empty for the right one, written for every wrong one, each at most
+ * OPTION_NOTE characters. Null, an empty list and any short answer's are fine (no notes: the question
+ * shows only its explanation). A problem costs the notes, not the question (the explanation still teaches).
+ */
+export function optionNotesProblem(q: Pick<GeneratedQuestion, "kind" | "options" | "answer" | "optionNotes">): string | null {
+  if (q.kind === "Short answer" || !q.optionNotes?.length) return null;
+  const long = q.optionNotes.findIndex((n) => n.length > OPTION_NOTE);
+  if (long >= 0) return `option notes: option ${long + 1}'s note is over ${OPTION_NOTE} characters`;
+  if (q.optionNotes.length !== q.options.length) return `option notes: ${q.optionNotes.length} for ${q.options.length} options`;
+  if (q.optionNotes[q.answer]?.trim()) return "option notes: the right option has a note";
+  const missing = q.optionNotes.findIndex((n, i) => i !== q.answer && !n.trim());
+  if (missing >= 0) return `option notes: option ${missing + 1} (a wrong one) has no note`;
+  return null;
+}
+
+/**
+ * A question's hints (owner, 2026-12-01), when it has them: at most MAX_HINTS, none blank, each at
+ * most HINT characters, their math renders. A problem costs the hints, not the question (it can
+ * still be answered without them). Null and an empty list are fine (no Hint button).
+ */
+export function hintsProblem(q: { hints?: string[] | null }): string | null {
+  if (!q.hints?.length) return null;
+  if (q.hints.length > MAX_HINTS) return `hints: ${q.hints.length}, at most ${MAX_HINTS}`;
+  for (const [i, h] of q.hints.entries()) {
+    if (!h.trim()) return `hints: hint ${i + 1} is blank`;
+    if (h.length > HINT) return `hints: hint ${i + 1} is over ${HINT} characters`;
+    const math = mathProblem(h);
+    if (math) return `hint ${i + 1} ${math}`;
+  }
+  return null;
+}
+
+/** The validators' field names for a question's hints. */
+export const hintFields = (q: { hints?: string[] | null }): Record<string, string> => Object.fromEntries((q.hints ?? []).map((h, i) => [`hint ${i + 1}`, h]));
+
+/** The stored hints, from the validated fields. */
+export const keptHints = (q: { hints?: string[] | null }, values: Record<string, string>): string[] | undefined =>
+  q.hints?.length ? q.hints.map((_, i) => values[`hint ${i + 1}`]) : undefined;
+
+/** The validators' field names for a choice question's notes on its wrong options. */
+export const optionNoteFields = (q: Pick<GeneratedQuestion, "kind" | "answer" | "optionNotes">): Record<string, string> =>
+  q.kind === "Short answer" || !q.optionNotes?.length ? {} : Object.fromEntries(q.optionNotes.flatMap((n, i) => (i === q.answer ? [] : [[`option note ${i + 1}`, n]])));
+
+/** The stored notes, from the validated fields: aligned with the options, "" for the right one. */
+export const keptOptionNotes = (q: Pick<GeneratedQuestion, "kind" | "answer" | "optionNotes">, values: Record<string, string>): string[] | undefined =>
+  q.kind === "Short answer" || !q.optionNotes?.length ? undefined : q.optionNotes.map((_, i) => (i === q.answer ? "" : values[`option note ${i + 1}`]));
 
 /** Dropped-list reasons that begin like this were refused by the output validators (decision 13). */
 export const REFUSED_PREFIX = "refused: ";
@@ -189,8 +245,18 @@ export function materialFacts(pages: ReadonlyArray<{ n: number; text: string }>)
 
 /** An anchor that names slides must name ones the material has; one that names something else (a problem number) can't be checked and is kept. */
 function anchorExists(locator: string, facts: MaterialFacts): boolean {
-  const named = locatorPages(locator);
-  return named.length === 0 || named.every((n) => facts.pages.has(n));
+  return locatorInPages(locator, facts.pages);
+}
+
+/** How a refusal for a page the material lacks ends (places, relation anchors, question anchors, figure slides). */
+const MISSING_PAGE = "which this material doesn't have";
+
+/**
+ * A run's refusals for pages the material doesn't have: logged with the run (upload.finish) so this class of
+ * failure (2026-12-13: a deck sent as one text, the model citing its slide numbers) shows without reading runs.
+ */
+export function missingPageRefusals(dropped: ReadonlyArray<{ reason: string }>): number {
+  return dropped.filter((d) => d.reason.startsWith(REFUSED_PREFIX) && d.reason.endsWith(MISSING_PAGE)).length;
 }
 
 const TEXT_RULE = (facts: MaterialFacts, maxChars = 1200) => ({ maxChars, allowedUrls: facts.allowedUrls });
@@ -207,6 +273,24 @@ export function screenMaterial(pages: ReadonlyArray<{ n: number; text: string }>
     }
   }
   return hits;
+}
+
+/** The fewest letters and digits a reported quote needs before it can be matched to the notes. */
+const FROM_NOTES_MIN = 20;
+
+/** Letters and digits only, lowercased: a quote matches the notes whatever its quote marks, spacing or punctuation. */
+const bare = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/**
+ * A reported "instruction" that is really the student's own Notes for Orca, which the map call sees
+ * beside the material: theirs, not the file's, so never a warning about the file (2026-11-24).
+ */
+export function fromNotes(quote: string, notes: OrcaNotes | null | undefined): boolean {
+  const q = bare(quote);
+  // A short phrase could match the notes by chance and hide a real finding in the file: only a
+  // quote of some length is taken as the notes themselves.
+  if (q.length < FROM_NOTES_MIN || !notes) return false;
+  return [notes.forThisClass, notes.forAllClasses].some((n) => n != null && bare(n).includes(q));
 }
 
 /** Characters of page text in one part of a file: a batch size, not a limit (a long file is mapped in several parts). */
@@ -311,12 +395,13 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
     try {
       mapped = await call("map", { course, material, pages: part, part: { index: i + 1, count: parts.length }, toc, ...notes });
     } catch (e) {
+    if (e instanceof PipelineDeferred) throw e;
       dropped.push({ prompt: pagesLabel(first, last), reason: `couldn't be mapped: ${errorText(e)}` });
       lastFailure = e;
       continue;
     }
     mappedParts++;
-    instructionsFound.push(...mapped.instructionsFound.map((q) => sanitize(q, 240).text).filter((q) => q.length > 0));
+    instructionsFound.push(...mapped.instructionsFound.map((q) => sanitize(q, 240).text).filter((q) => q.length > 0 && !fromNotes(q, input.notes)));
 
     /* Topics: the table of contents first (exact name, then reconciliation with the closest topics) */
     const topicByRef = new Map<string, { kind: "topic"; id: string } | { kind: "dropped" }>();
@@ -394,7 +479,7 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
       if (r.anchor) {
         const v = validateFields({ excerpt: r.anchor.excerpt }, EXTRACTED_RULE(facts));
         if (!v.ok || !anchorExists(r.anchor.locator, facts)) {
-          refuse(`A ${r.type} relation`, v.ok ? `its anchor names ${r.anchor.locator}, which this material doesn't have` : v.reason);
+          refuse(`A ${r.type} relation`, v.ok ? `its anchor names ${r.anchor.locator}, ${MISSING_PAGE}` : v.reason);
           continue;
         }
       }
@@ -414,6 +499,7 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
       try {
         found = await call("objectives", { course, material, pages: sent.map(({ n, text }) => ({ n, text })), topic: { id: topic.id, name: topic.name, summary: topic.summary ?? "" }, existingObjectives: listed(own), ...notes });
       } catch (e) {
+    if (e instanceof PipelineDeferred) throw e;
         dropped.push({ prompt: `Objectives for "${topic.name}"`, reason: `couldn't be found: ${errorText(e)}` });
         return;
       }
@@ -436,7 +522,7 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
         // A place that names slides the material doesn't have is left out (the objective stays).
         const places = o.places.filter((pl) => {
           const ok = anchorExists(pl.locator, facts);
-          if (!ok) refuse(`A place of objective "${o.name}"`, `names ${pl.locator}, which this material doesn't have`);
+          if (!ok) refuse(`A place of objective "${o.name}"`, `names ${pl.locator}, ${MISSING_PAGE}`);
           return ok;
         });
         const signal = o.origin === "material" ? signalFor(places, o.emphasis) : signalFor([], o.emphasis);
@@ -498,6 +584,7 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
       relations.splice(0, relations.length, ...relations.filter((r) => !replaced.has(r.id)), ...linked.links);
       dropped.push(...linked.dropped);
     } catch (e) {
+    if (e instanceof PipelineDeferred) throw e;
       dropped.push({ prompt: "Links between topics", reason: `couldn't be found: ${errorText(e)}` });
     }
   }
@@ -533,10 +620,37 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
 
   /* Questions only for objectives marked in this upload (weak points first), from their own pages:
      every other objective gets them when it's flagged (a top-up) or practised (a dive). */
+  const { byTopic, topicsNow } = uploadWritingTargets(input, { newTopics, topicSources, newObjectives, objectiveUpdates, relations, flags }, dropped);
+  const questions: UploadPlan["questions"] = {};
+  const written = await pool([...byTopic.values()], 2, ({ targets, pages }) =>
+    writeQuestions(
+      // Written from the objectives' own pages, checked against the whole file (an anchor may name a page beside them).
+      { course: input.course, material: input.material, pages: input.pages.filter((p) => pages.has(p.n)), facts, topics: topicsNow, targets, bank: input.bank, ...(input.flagged ? { flagged: input.flagged } : {}), ...notes },
+      deps,
+    ),
+  );
+  for (const w of written) {
+    dropped.push(...w.dropped);
+    for (const [topicId, qs] of Object.entries(w.questions)) questions[topicId] = [...(questions[topicId] ?? []), ...qs];
+  }
+
+  return { newTopics, topicSources, newObjectives, objectiveUpdates, relations, questions, flags, run: runRecord(questions) };
+}
+
+/** Select writing targets independently of extraction. Staged jobs persist these before releasing the structure lane. */
+export function uploadWritingTargets(input: RunInput, plan: Pick<UploadPlan, "newTopics" | "topicSources" | "newObjectives" | "objectiveUpdates" | "relations" | "flags">, dropped: PipelineRun["dropped"] = []) {
+  const { newTopics, newObjectives, objectiveUpdates, relations, flags } = plan;
+  const allTopics = () => [...input.course.topics, ...newTopics];
+  const sourceOf = (id: string) => newTopics.find((t) => t.id === id)?.source ?? plan.topicSources[id] ?? input.course.topics.find((t) => t.id === id)?.source ?? [];
   const objectiveById = new Map<string, Objective>([...Object.values(input.objectives), ...newObjectives].map((o) => [o.id, o]));
+  for (const [id, update] of Object.entries(objectiveUpdates)) {
+    const o = objectiveById.get(id);
+    if (o && update.signal) objectiveById.set(id, { ...o, signals: [...o.signals, update.signal] });
+  }
   const liveQuestions = (id: string) => Object.values(input.bank).flat().filter((q) => survivor(q.objectiveId, objectiveById)?.id === id);
   const topicsNow = new Map(allTopics().map((t) => [t.id, { ...t, source: sourceOf(t.id) }]));
   const byTopic = new Map<string, { targets: WriteTarget[]; pages: Set<number> }>();
+  if (input.material.heldBack) return { byTopic, topicsNow };
   for (const id of new Set(flags.map((f) => f.objectiveId))) {
     const o = objectiveById.get(id)!;
     if (o.review === "archived") continue;
@@ -573,20 +687,7 @@ export async function runUpload(input: RunInput, deps: RunDeps): Promise<UploadP
       byTopic.set(o.topicId, group);
     }
   }
-  const questions: UploadPlan["questions"] = {};
-  const written = await pool([...byTopic.values()], 2, ({ targets, pages }) =>
-    writeQuestions(
-      // Written from the objectives' own pages, checked against the whole file (an anchor may name a page beside them).
-      { course: input.course, material: input.material, pages: input.pages.filter((p) => pages.has(p.n)), facts, topics: topicsNow, targets, bank: input.bank, ...(input.flagged ? { flagged: input.flagged } : {}), ...notes },
-      deps,
-    ),
-  );
-  for (const w of written) {
-    dropped.push(...w.dropped);
-    for (const [topicId, qs] of Object.entries(w.questions)) questions[topicId] = [...(questions[topicId] ?? []), ...qs];
-  }
-
-  return { newTopics, topicSources, newObjectives, objectiveUpdates, relations, questions, flags, run: runRecord(questions) };
+  return { byTopic, topicsNow };
 }
 
 export interface WriteTarget {
@@ -622,14 +723,17 @@ export interface WriteInput {
  */
 export async function writeQuestions(
   input: WriteInput,
-  deps: Pick<RunDeps, "call" | "newId" | "renderFigure" | "onProgress">,
+  deps: Pick<RunDeps, "call" | "newId" | "renderFigure" | "onProgress" | "claimWriting">,
 ): Promise<{ questions: Record<string, QuizQuestion[]>; dropped: PipelineRun["dropped"] }> {
   const { call, newId } = deps;
   const progress = deps.onProgress ?? (() => {});
   const dropped: PipelineRun["dropped"] = [];
   const facts = input.facts ?? materialFacts(input.pages);
+  // From a syllabus every question is general knowledge on the topic: no anchor, not course-specific.
+  const general = topicsOnly(input.material);
   /* Write */
-  const touched = input.targets.map((t) => ({ o: t.objective, asked: t.existing.map((q) => q.prompt), need: t.need }));
+  const targets = deps.claimWriting ? await deps.claimWriting(input) : input.targets;
+  const touched = targets.map((t) => ({ o: t.objective, asked: t.existing.map((q) => q.prompt), need: t.need }));
   progress({ stage: "writing", objectives: touched.length });
   const topicsById = input.topics;
   const perCall = QUESTIONS_PER_CALL[input.deep ? "deep" : "generate"];
@@ -663,25 +767,38 @@ export async function writeQuestions(
             material: { filename: input.material.filename, type: input.material.type },
             pages: input.pages,
             topic: { name: topic.name, summary: topic.summary ?? "" },
-            objectives: xs.map(({ o, asked, need }) => ({ id: o.id, name: o.name, description: o.description, origin: o.origin, need, existingPrompts: asked })),
+            objectives: xs.map(({ o, asked, need }) => ({ id: o.id, name: o.name, description: o.description, origin: general ? "inferred" : o.origin, need, existingPrompts: asked })),
             ...(input.flagged?.length ? { flagged: flaggedFor(input.flagged, new Set(xs.map((x) => x.o.id))) } : {}),
             ...(input.notes ? { notes: input.notes } : {}),
           });
           const wanted = new Map(xs.map((x) => [x.o.id, x]));
           const kept: Array<{ topicId: string; q: QuizQuestion; figureSlide: number | null }> = [];
           const count = new Map<string, number>();
-          for (const g of out.questions) {
+          for (let g of out.questions) {
             const target = wanted.get(g.objectiveId);
             if (!target) {
               dropped.push({ prompt: shown(g.prompt, 1200), reason: "written for an objective it wasn't asked about" });
               continue;
             }
             if ((count.get(g.objectiveId) ?? 0) >= target.need) continue;
-            const inferred = target.o.origin === "inferred";
+            const inferred = general || target.o.origin === "inferred";
             const problem = structuralProblem(g, inferred);
             if (problem) {
               dropped.push({ prompt: shown(g.prompt, 1200), reason: problem });
               continue;
+            }
+            // Malformed notes are dropped on their own and the question stays (the explanation still teaches).
+            // Not the run's dropped list: the upload card shows that to the student as "left out".
+            const notesProblem = optionNotesProblem(g);
+            if (notesProblem) {
+              // No student id in this pure step's scope: the course and material ids name it.
+              logLine("warn", "pipeline.option-notes-dropped", { courseId: input.material.courseId, materialId: input.material.id, objectiveId: g.objectiveId, deep: Boolean(input.deep), reason: "option-notes-invalid", problem: notesProblem });
+              g = { ...g, optionNotes: null };
+            }
+            const hintsBad = hintsProblem(g);
+            if (hintsBad) {
+              logLine("warn", "pipeline.hints-dropped", { courseId: input.material.courseId, materialId: input.material.id, objectiveId: g.objectiveId, deep: Boolean(input.deep), reason: "hints-invalid", problem: hintsBad });
+              g = { ...g, hints: null };
             }
             // Decision 13: every string the model wrote is sanitised and refused for a URL the material
             // doesn't have, HTML, a link or instruction-like text; an anchor must name slides that exist.
@@ -690,6 +807,8 @@ export async function writeQuestions(
                 prompt: g.prompt,
                 explanation: g.explanation,
                 ...Object.fromEntries(g.options.map((o, i) => [`option ${i + 1}`, o])),
+                ...optionNoteFields(g),
+                ...hintFields(g),
                 ...Object.fromEntries((g.exact ?? []).map((e, i) => [`exact answer ${i + 1}`, e])),
                 ...Object.fromEntries((g.rubric?.requiredIdeas ?? []).map((e, i) => [`required idea ${i + 1}`, e])),
                 ...Object.fromEntries((g.rubric?.acceptableAlternatives ?? []).map((e, i) => [`alternative ${i + 1}`, e])),
@@ -713,23 +832,26 @@ export async function writeQuestions(
               continue;
             }
             if (g.anchor && !anchorExists(g.anchor.locator, facts)) {
-              dropped.push({ prompt: shown(g.prompt, 1200), reason: `${REFUSED_PREFIX}its anchor names ${shown(g.anchor.locator, 60)}, which this material doesn't have` });
+              dropped.push({ prompt: shown(g.prompt, 1200), reason: `${REFUSED_PREFIX}its anchor names ${shown(g.anchor.locator, 60)}, ${MISSING_PAGE}` });
               continue;
             }
             if (g.figureSlide !== null && !facts.pages.has(g.figureSlide)) {
-              dropped.push({ prompt: shown(g.prompt, 1200), reason: `${REFUSED_PREFIX}needs slide ${g.figureSlide}, which this material doesn't have` });
+              dropped.push({ prompt: shown(g.prompt, 1200), reason: `${REFUSED_PREFIX}needs slide ${g.figureSlide}, ${MISSING_PAGE}` });
               continue;
             }
             count.set(g.objectiveId, (count.get(g.objectiveId) ?? 0) + 1);
             const short = g.kind === "Short answer";
             const v = texts.values;
+            const optionNotes = keptOptionNotes(g, v);
+            const hints = keptHints(g, v);
             kept.push({
               topicId,
               figureSlide: g.figureSlide,
               q: {
                 id: newId(),
-                materialId: input.material.id,
+                ...(general ? {} : { materialId: input.material.id }),
                 objectiveId: g.objectiveId,
+                ...(general && target.o.origin !== "inferred" ? { unanchored: true as const } : {}),
                 ...(input.deep ? { deep: true } : {}),
                 kind: g.kind,
                 tier: g.tier,
@@ -747,6 +869,8 @@ export async function writeQuestions(
                       }
                     : undefined,
                 explanation: v.explanation,
+                ...(optionNotes ? { optionNotes } : {}),
+                ...(hints ? { hints } : {}),
                 // Questions for inferred objectives must not present themselves as course-specific.
                 anchor: inferred ? undefined : g.anchor ? { locator: g.anchor.locator, excerpt: v["anchor excerpt"] } : undefined,
               },
@@ -754,6 +878,7 @@ export async function writeQuestions(
           }
           return kept;
         } catch (e) {
+    if (e instanceof PipelineDeferred) throw e;
           dropped.push({ prompt: `Questions for "${topic.name}"`, reason: `couldn't be written: ${errorText(e)}` });
           return [];
         }

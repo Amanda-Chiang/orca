@@ -2,15 +2,38 @@
 import type { Material, Objective, Topic } from "../data.ts";
 import { pagesIn } from "./places.ts";
 
+/** Wider than any material Orca stores (150 pages a file, numbered up to 100,000). */
+const LOCATOR_SPAN_MAX = 1_000;
+
 /** Page or slide numbers a locator points at ("slide 14", "slides 3–5", "p. 212", "pages 40-41"); empty when it names none. */
 export function locatorPages(locator: string): number[] {
+  const ends = locatorEnds(locator);
+  if (!ends) return [];
+  // A range wider than any material ("pages 1-999999999", from injected text) names its ends only, never a billion pages.
+  if (ends[1] - ends[0] > LOCATOR_SPAN_MAX) return [ends[0], ends[1]];
+  const out: number[] = [];
+  for (let n = ends[0]; n <= ends[1]; n++) out.push(n);
+  return out;
+}
+
+/** The first and last page a locator names, low to high; null when it names none. */
+function locatorEnds(locator: string): [number, number] | null {
   const m = /^\s*(?:slides?|pages?|pp?\.)\s*(\d+)(?:\s*[–-]\s*(\d+))?\b/i.exec(locator);
-  if (!m) return [];
+  if (!m) return null;
   const from = Number(m[1]);
   const to = m[2] ? Number(m[2]) : from;
-  const out: number[] = [];
-  for (let n = Math.min(from, to); n <= Math.max(from, to); n++) out.push(n);
-  return out;
+  return [Math.min(from, to), Math.max(from, to)];
+}
+
+/**
+ * Whether a place or anchor names pages the material has: a locator naming no page (a problem number)
+ * can't be checked and passes; a range needs its first and last page. For a file's pages (1 to k) that is
+ * every page between; material sent page by page may skip numbers (slides 3 and 7 of a deck), and a range
+ * across the gap still names pages the student has (2026-12-13).
+ */
+export function locatorInPages(locator: string, pages: ReadonlySet<number>): boolean {
+  const ends = locatorEnds(locator);
+  return !ends || (pages.has(ends[0]) && pages.has(ends[1]));
 }
 
 /** "slide 18", "slides 19-20", "Slide 24" → "slides 18–20, 24". Locators that aren't slides are kept as written. */

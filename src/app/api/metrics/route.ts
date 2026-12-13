@@ -14,7 +14,7 @@ async function all<T>(read: (from: number, to: number) => PromiseLike<{ data: T[
 }
 
 export async function GET(request: Request) {
-  return forStudent(request, async (student, db) => {
+  return forStudent(request, { event: "metrics.read", route: "/api/metrics" }, async (student, db) => {
     const [courses, topics, sessions, answers, profile] = await Promise.all([
       all((from, to) => db.from("courses").select("id,name").eq("owner_id", student.id).is("deleted_at", null).order("created_at").range(from, to)),
       all((from, to) => db.from("topics").select("id,course_id,name").eq("owner_id", student.id).neq("review", "archived").range(from, to)),

@@ -22,6 +22,8 @@ export interface FeedbackProps {
   /** A graded prose answer's feedback and self-mark state. */
   grade?: GradeResult | null;
   objectiveName: string;
+  /** The wrong options the student picked (the first try, then the second), whose notes answer their mistake. */
+  wrongPicks?: readonly number[];
   /** Display percents (src/lib/mastery/percent.ts) before and after this answer. */
   before: number;
   after: number;
@@ -33,7 +35,9 @@ function Divider() {
   return <div className="h-[2px] w-full bg-alice" />;
 }
 
-export function Feedback({ question: q, outcome, grade, objectiveName, before, after, reviewLine, suggested }: FeedbackProps) {
+export function Feedback({ question: q, outcome, grade, objectiveName, wrongPicks = [], before, after, reviewLine, suggested }: FeedbackProps) {
+  // Each distinct wrong pick's own note (optionNotes, owner 2026-11-29), first try first; none on older questions.
+  const pickNotes = [...new Set(wrongPicks)].flatMap((i) => (i !== q.answer && q.optionNotes?.[i] ? [{ option: q.options[i], note: q.optionNotes[i] }] : []));
   const delta = after - before;
   const up = delta > 0;
   const down = delta < 0;
@@ -51,6 +55,17 @@ export function Feedback({ question: q, outcome, grade, objectiveName, before, a
     >
       <div className="flex flex-col gap-[12px]">
         <h2 className="text-[24px] font-bold text-prussian">Solution</h2>
+        {pickNotes.map((p) => (
+          <div key={p.option} className="flex flex-col gap-[4px] rounded-[14px] bg-bad-tint px-[16px] py-[12px]" data-part="feedback-pick-note">
+            <span className="text-[12px] font-semibold uppercase tracking-[1.2px] text-bad-text">You picked</span>
+            <span className="text-[16px] font-bold text-prussian">
+              <MathText text={p.option} />
+            </span>
+            <p className="text-[17px] font-medium leading-[25px] text-prussian">
+              <MathText text={p.note} />
+            </p>
+          </div>
+        ))}
         {grade?.feedback && outcome !== "correct" && <p className="text-[18px] font-medium leading-[26px] text-prussian">
             <MathText text={grade.feedback} />
           </p>}

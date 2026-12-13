@@ -10,5 +10,5 @@ import { forStudent, reply } from "@/lib/server/student";
  * Needs a signed-in student (401 otherwise): what Orca runs on isn't public.
  */
 export function GET(request: Request) {
-  return forStudent(request, async (student, db) => reply(200, { serverModel: serverModel(), local: modelIsLocal(), grading: await gradingMode(db, student.id) }));
+  return forStudent(request, { event: "llm.status", route: "/api/llm/status" }, async (student, db) => reply(200, { serverModel: serverModel(), local: modelIsLocal(), grading: await gradingMode(db, student.id) }));
 }

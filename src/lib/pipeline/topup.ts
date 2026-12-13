@@ -1,3 +1,4 @@
+import { PipelineDeferred } from "../jobs/staged/types.ts";
 /**
  * Topping up the question stock after a session (docs/MASTERY-PLAN.md §4): objectives with fewer
  * than 3 questions the student hasn't seen get new ones, written from the material that teaches
@@ -9,6 +10,7 @@ import { locatorPages } from "../course/study.ts";
 import { pagesIn } from "../course/places.ts";
 import { type RunDeps, type WriteTarget, writeQuestions } from "./run.ts";
 import type { OrcaNotes } from "./notes.ts";
+import { topicsOnly } from "./questions.ts";
 
 export const TOP_UP_RULES = {
   /** Top up an objective the student is still working on (the session sends only those) when it has fewer unseen questions than this... */
@@ -93,13 +95,15 @@ export function pagesFor(o: Objective, topic: Topic | undefined, material: Mater
 
 /**
  * The material to write an objective's questions from and its pages there, or why there's none.
+ * A material that teaches it comes before a syllabus, which only names it (`topicsOnly`).
  * A held-back material (a past or practice exam kept for a practice test) is never written from
  * (contract section 5), so an objective taught only there is skipped with that reason.
  */
 function sourceFor(o: Objective, input: Pick<TopUpInput, "course" | "materials" | "materialPages">): { material: Material; pages: MaterialPages } | { reason: string } {
   const sources = materialsFor(o);
   const stored = sources.filter((m) => input.materialPages[m] && input.materials.some((x) => x.id === m));
-  const source = stored.find((m) => !input.materials.find((x) => x.id === m)!.heldBack);
+  const usable = stored.filter((m) => !input.materials.find((x) => x.id === m)!.heldBack);
+  const source = usable.find((m) => !topicsOnly(input.materials.find((x) => x.id === m)!)) ?? usable[0];
   if (!source) return { reason: stored.length ? "its material is held back for a practice test, so Orca writes nothing from it" : sources.length ? "its material's text isn't stored (it was added without its file); upload the file again" : "no course material to write from" };
   const material = input.materials.find((m) => m.id === source)!;
   const topic = input.course.topics.find((t) => t.id === o.topicId);
@@ -144,7 +148,7 @@ export function topUpTargets(input: Omit<TopUpInput, "runId" | "model" | "now">)
   return { byMaterial, pages, skipped };
 }
 
-export async function runTopUp(input: TopUpInput, deps: Pick<RunDeps, "call" | "newId" | "onProgress">): Promise<TopUpPlan> {
+export async function runTopUp(input: TopUpInput, deps: Pick<RunDeps, "call" | "newId" | "onProgress" | "claimWriting">): Promise<TopUpPlan> {
   const { byMaterial, pages, skipped } = topUpTargets(input);
   const questions: Record<string, QuizQuestion[]> = {};
   const dropped: PipelineRun["dropped"] = [];
@@ -159,6 +163,7 @@ export async function runTopUp(input: TopUpInput, deps: Pick<RunDeps, "call" | "
     try {
       written = await writeQuestions({ course: input.course, material, pages: pages.get(materialId)!, topics, targets, bank, ...(input.flagged ? { flagged: input.flagged } : {}), ...(input.notes ? { notes: input.notes } : {}) }, deps);
     } catch (e) {
+    if (e instanceof PipelineDeferred) throw e;
       for (const t of targets) skipped.push({ objectiveId: t.objective.id, reason: `couldn't write questions: ${e instanceof Error ? e.message : String(e)}` });
       continue;
     }
@@ -201,7 +206,7 @@ export interface DeepInput extends Pick<TopUpInput, "course" | "objectives" | "b
  * (one each down the list, then round again), each from the pages
  * its objective is taught on, marked `deep`. Objectives with nothing to write from are skipped.
  */
-export async function runDeepReview(input: DeepInput, deps: Pick<RunDeps, "call" | "newId">): Promise<{ questions: Record<string, QuizQuestion[]>; dropped: PipelineRun["dropped"]; skipped: TopUpSkip[] }> {
+export async function runDeepReview(input: DeepInput, deps: Pick<RunDeps, "call" | "newId" | "claimWriting">): Promise<{ questions: Record<string, QuizQuestion[]>; dropped: PipelineRun["dropped"]; skipped: TopUpSkip[] }> {
   const all = Object.values(input.bank).flat();
   const skipped: TopUpSkip[] = [];
   const writable: Array<{ o: Objective; material: Material; pages: MaterialPages }> = [];

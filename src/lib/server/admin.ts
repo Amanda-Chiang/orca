@@ -15,7 +15,9 @@
 import { notFound } from "next/navigation";
 import { SupabaseNotConfiguredError } from "@/lib/supabase/env";
 import { type OrcaSupabase, adminClient, cookieClient, signedInUser } from "@/lib/supabase/server";
-import { reply } from "./student";
+import { logEvent } from "./log";
+import { scheduleFlush } from "./log-sink";
+import { reply, routePattern, routePatternOf } from "./student";
 
 export interface Admin {
   id: string;
@@ -45,14 +47,27 @@ export async function logAdminRead(db: OrcaSupabase, adminId: string, route: str
 
 export const NOT_FOUND = { error: "Not found" };
 
-/** The route's path and query, for the log. */
+/** The route's path and query for `security_events.quote`, without `q` (a user search would write partial emails there). */
 function routeOf(request: Request): string {
   try {
     const u = new URL(request.url);
+    u.searchParams.delete("q");
     return u.pathname + u.search;
   } catch {
+    // A request's URL always parses; the raw one is the fallback.
     return request.url;
   }
+}
+
+/** A path and query without `q`. */
+function withoutQ(route: string): string {
+  const u = new URL(route, "http://x");
+  u.searchParams.delete("q");
+  return u.pathname + u.search;
+}
+
+function denied(route: string, method: string, userId: string | null, requestId: string | null): void {
+  logEvent("warn", "admin.denied", { source: "api", status: 404, reason: userId ? "not-admin" : "signed-out", route, method, requestId, userId, data: { signedIn: userId !== null } });
 }
 
 export async function forAdmin(request: Request, handle: (admin: Admin, db: OrcaSupabase) => Promise<Response>, deps: AdminDeps = live): Promise<Response> {
@@ -65,7 +80,11 @@ export async function forAdmin(request: Request, handle: (admin: Admin, db: Orca
     if (e instanceof SupabaseNotConfiguredError) return reply(503, { error: e.message });
     throw e;
   }
-  if (!user || !(await isAdmin(db, user.id))) return reply(404, NOT_FOUND);
+  if (!user || !(await isAdmin(db, user.id))) {
+    denied(routePattern(request), request.method, user?.id ?? null, request.headers.get("x-request-id"));
+    scheduleFlush();
+    return reply(404, NOT_FOUND);
+  }
   await logAdminRead(db, user.id, routeOf(request));
   return handle(user, db);
 }
@@ -86,7 +105,11 @@ export async function requireAdmin(route: string): Promise<{ admin: Admin; db: O
     if (e instanceof SupabaseNotConfiguredError) notFound();
     throw e;
   }
-  if (!userId || !(await isAdmin(db, userId))) notFound();
-  await logAdminRead(db, userId, route);
+  if (!userId || !(await isAdmin(db, userId))) {
+    denied(routePatternOf(route.split("?")[0]), "GET", userId, null);
+    scheduleFlush();
+    notFound();
+  }
+  await logAdminRead(db, userId, withoutQ(route));
   return { admin: { id: userId }, db };
 }

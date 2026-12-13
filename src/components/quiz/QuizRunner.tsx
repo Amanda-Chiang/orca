@@ -15,7 +15,7 @@ import { masteryPercent, reviewPhrase } from "@/lib/mastery/percent";
 import { todoHref } from "@/components/layout/Sidebar";
 import { Feedback } from "@/components/quiz/Feedback";
 import { ResultBanner } from "@/components/quiz/ResultBanner";
-import { IconClose } from "@/components/icons";
+import { IconBack, IconClose } from "@/components/icons";
 import { Screen } from "@/components/layout/Screen";
 import { AnswerOption, type AnswerState } from "@/components/ui/AnswerOption";
 import { MathText } from "@/components/ui/MathText";
@@ -24,17 +24,27 @@ import { ProgressBar } from "@/components/ui/ProgressBar";
 import { RoundButton } from "@/components/ui/RoundButton";
 import { TruthTable } from "@/components/quiz/TruthTable";
 import { ShortAnswer } from "@/components/quiz/ShortAnswer";
-import { type GradeResult, gradeExact } from "@/lib/grading";
+import { type GradeResult, gradeExact, graderNoteOf, isDontKnow } from "@/lib/grading";
 import { useServerStatus } from "@/hooks/useServerModel";
 import { type TopUpStatus, useTopUp } from "@/hooks/useTopUp";
 import { goBack } from "@/lib/nav-history";
 import { RateAnswered, RateUnanswered } from "./RateQuestion";
 import { shuffleChoices } from "@/lib/shuffle-choices";
+import { FeedbackButton } from "@/components/feedback/FeedbackButton";
 import { QuizEnd } from "@/components/quiz/QuizEnd";
+import { type PastAnswer, PastQuestion } from "@/components/quiz/PastQuestion";
 import { Pill } from "@/components/review/parts";
 import { fadeUp, stagger } from "@/lib/motion";
+import { askableQuestions } from "@/lib/askable";
+import { lastSeenOf } from "@/lib/mastery/session";
+import { type AfterMissStage, canRetry, pickSibling, siblingSlot } from "@/lib/quiz/after-miss";
+import { RetryPrompt, SpotMistake } from "@/components/quiz/AfterMiss";
+import { QuestionHints } from "@/components/quiz/QuestionHints";
+import type { ErrorType } from "@/lib/mastery/types";
 
 const LETTERS = "ABCDEFGH";
+/** How long after a solution opens Enter waits before it moves on (the Continue button works at once). */
+const SOLUTION_HOLD_MS = 1000;
 
 /** One question in a run, with the topic it's filed under and any lines to show above it ("Seen before", why it's due). */
 export interface RunnerItem {
@@ -70,7 +80,7 @@ export interface QuizRunnerProps {
 export function QuizRunner({ course, items: firstItems, mode, title, backHref, again, replacementFor, progressKind, resume }: QuizRunnerProps) {
   const router = useRouter();
   const streak = useStreak();
-  const { recordQuiz, recordEvidence, objectives, feedback, rateQuestion, saveProgress, editStructure } = useOrca();
+  const { recordQuiz, recordEvidence, objectives, feedback, rateQuestion, saveProgress, editStructure, questionBank } = useOrca();
   const masteryByCourse = useMasteryByCourse();
   const todos = useTodos();
   const dayKey = useDayKey();
@@ -93,6 +103,26 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   /** Kept here for Deep Review, whose Check button lives in the footer. */
   const [deepResponse, setDeepResponse] = useState("");
   const [grade, setGrade] = useState<GradeResult | null>(null);
+  /**
+   * After a checked answer (src/lib/quiz/after-miss.ts): a miss first gets a second try ("retry",
+   * practice only), then the student names what went wrong ("spot"), then the solution shows.
+   */
+  const [stage, setStage] = useState<AfterMissStage>("solution");
+  /** The second try: the option picked, and the grade of a typed one (null until checked, or when it couldn't be graded). */
+  const [retryPick, setRetryPick] = useState<number | null>(null);
+  const [retryGrade, setRetryGrade] = useState<GradeResult | null>(null);
+  const [spotPick, setSpotPick] = useState<ErrorType | "unknown" | null>(null);
+  /** How many of this question's hints the student has opened (owner, 2026-12-01); any makes the answer helped. */
+  const [hintsOpen, setHintsOpen] = useState(0);
+  /** The answered questions behind this one, as they stood when the student moved on, and the one being looked at again (Back; read-only). */
+  const [past, setPast] = useState<PastAnswer[]>([]);
+  const [viewing, setViewing] = useState<number | null>(null);
+  /** What the student answered on this question, for Back. */
+  const answered = useRef<string | null>(null);
+  /** When this question's solution opened: Enter doesn't move on in the first moment, so a double press can't skip it. */
+  const solutionAt = useRef(0);
+  /** Objectives that already got a sibling question this session (one each). */
+  const siblinged = useRef(new Set<string>());
   /** The objective's display percent before the answer was recorded (Figma: Your mastery, 60% → 52%). */
   const [before, setBefore] = useState(0);
   /** The result banner's outcome; the nonce restarts its timer for each answer. */
@@ -187,10 +217,34 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     },
     [objectiveState],
   );
+  /** The banner alone, for the second try: the mastery numbers stay those of the recorded answer. */
+  const flashBanner = useCallback((outcome: Outcome, line: string | null) => setBanner((b) => ({ outcome, line, nonce: b.nonce + 1 })), []);
+
+  // A miss brings back a different question on the same objective a few questions later (it counts
+  // like any other answer); not in "review missed", and once per objective per session.
+  const askable = useMemo(() => askableQuestions(course, questionBank[course.id], catalogue ?? {}, feedback), [course, questionBank, catalogue, feedback]);
+  const events = masteryByCourse[course.id]?.events;
+  const queueSibling = useCallback(
+    (at: RunnerItem) => {
+      if (subset) return;
+      const o = liveObjectiveOf(at.question, catalogue ?? {});
+      if (!o || siblinged.current.has(o.id)) return;
+      const pick = pickSibling(askable.byObjective.get(o.id) ?? [], new Set(allItems.map((i) => i.question.id)), lastSeenOf(events ?? []));
+      const place = pick ? askable.placeOf.get(pick.id) : undefined;
+      if (!pick || !place) return;
+      siblinged.current.add(o.id);
+      const sibling: RunnerItem = { question: shuffleChoices(pick), topicId: place.topicId, notes: ["Another one on this, after the one you missed"] };
+      setAllItems((xs) => {
+        const at = siblingSlot(index, xs.length);
+        return [...xs.slice(0, at), sibling, ...xs.slice(at)];
+      });
+    },
+    [subset, catalogue, askable, allItems, events, index],
+  );
 
   /** One graded answer → one evidence event. Called only after grading has finished. */
   const logAnswer = useCallback(
-    (at: RunnerItem, outcome: Outcome, grader: Grader) => {
+    (at: RunnerItem, outcome: Outcome, grader: Grader, said?: { response?: string; grade?: GradeResult }) => {
       // One id per run; the "review missed" restart stays in the same session.
       sessionId.current ??= crypto.randomUUID();
       const objective = liveObjectiveOf(at.question, catalogue ?? {});
@@ -205,20 +259,43 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         outcome,
         grader,
         source: SOURCE[mode],
+        // A hint opened before answering halves the credit (help "hint", as a connector hint).
+        ...(hintsOpen > 0 ? { help: "hint" as const } : {}),
+        // Kept for the List view's History (owner, 2026-11-25): what the student answered, and what the rubric grader said.
+        ...(said?.response?.trim() ? { response: said.response.trim() } : {}),
+        ...(grader === "rubric" && said?.grade
+          ? {
+              graderNote: graderNoteOf(said.grade),
+              ...(said.grade.errorType ? { errorType: said.grade.errorType } : {}),
+            }
+          : {}),
       });
     },
-    [course.id, mode, catalogue, recordEvidence],
+    [course.id, mode, catalogue, recordEvidence, hintsOpen],
   );
 
   const check = useCallback(() => {
     if (!item || selected === null || checked) return;
     setChecked(true);
     const ok = selected === item.question.answer;
+    const retry = !ok && canRetry(item.question);
+    answered.current = item.question.options[selected] ?? null;
     if (ok) setCorrect((c) => c + 1);
     else setMissed((m) => [...m, item]);
-    showResult(ok ? "correct" : "incorrect", ok ? null : `The answer is ${item.question.options[item.question.answer]}.`);
-    logAnswer(item, ok ? "correct" : "incorrect", "choice");
-  }, [selected, checked, item, logAnswer, showResult]);
+    setStage(ok ? "solution" : retry ? "retry" : "spot");
+    showResult(ok ? "correct" : "incorrect", ok ? null : retry ? "Try once more before the answer shows." : `The answer is ${item.question.options[item.question.answer]}.`);
+    logAnswer(item, ok ? "correct" : "incorrect", "choice", { response: item.question.options[selected] });
+    if (!ok) queueSibling(item);
+  }, [selected, checked, item, logAnswer, showResult, queueSibling]);
+
+  /** The second try at a multiple-choice question: practice only, nothing recorded. */
+  const checkRetry = useCallback(() => {
+    if (!item || stage !== "retry" || retryPick === null) return;
+    const ok = retryPick === item.question.answer;
+    setRetryGrade({ outcome: ok ? "correct" : "incorrect", feedback: "" });
+    flashBanner(ok ? "correct" : "incorrect", ok ? "Right this time. Practice only: your first answer is what counts." : `The answer is ${item.question.options[item.question.answer]}.`);
+    setStage(ok ? "solution" : "spot");
+  }, [item, stage, retryPick, flashBanner]);
 
   // Prose answers are graded by Orca's server (Task 8); with no model there, or model grading turned
   // off for this student (decision 13), the student self-marks. The server can also say so on a grade
@@ -228,23 +305,30 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     gradingOff ?? (serverStatus === undefined ? null : serverStatus.serverModel === null ? "no AI connected" : serverStatus.grading === "self" ? "model grading is off for your account" : null);
 
   const settle = useCallback(
-    (result: GradeResult, grader: Grader | null) => {
+    (result: GradeResult, grader: Grader | null, gaveUp = false, response?: string) => {
       if (!item || checked) return;
       setGrade(result);
       setChecked(true);
-      if (result.outcome === "correct") setCorrect((c) => c + 1);
+      answered.current = response ?? null;
+      const miss = result.outcome !== "correct";
+      if (!miss) setCorrect((c) => c + 1);
       else setMissed((m) => [...m, item]);
-      showResult(result.outcome, grader === null ? "Not counted." : grader === "self" ? result.feedback : null);
-      if (grader) logAnswer(item, result.outcome, grader);
+      // Ungraded or self-marked answers go straight to the solution; a graded miss gets a second try first.
+      // A typed "I don't know" skips the second try (as the Don't know button does).
+      const next: AfterMissStage = !miss || grader === null || grader === "self" ? "solution" : !gaveUp && canRetry(item.question) ? "retry" : "spot";
+      setStage(next);
+      showResult(result.outcome, grader === null ? "Not counted." : grader === "self" ? result.feedback : next === "retry" ? "Try once more before the solution shows." : null);
+      if (grader) logAnswer(item, result.outcome, grader, { ...(response !== undefined ? { response } : {}), grade: result });
+      if (grader && miss) queueSibling(item);
     },
-    [item, checked, logAnswer, showResult],
+    [item, checked, logAnswer, showResult, queueSibling],
   );
 
   const submitShort = useCallback(
     async (response: string) => {
       if (!q || checked || grading) return;
       if (q.exact?.length) {
-        settle(gradeExact(response, q.exact), "exact");
+        settle(gradeExact(response, q.exact), "exact", isDontKnow(response), response);
         return;
       }
       if (!q.rubric) return;
@@ -263,7 +347,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
           return;
         }
         if (!res.ok || data.error) throw new Error(data.error ?? "Grading failed.");
-        settle(data, "rubric");
+        settle(data, "rubric", isDontKnow(response), response);
       } catch (error) {
         setUngraded((n) => n + 1);
         settle(
@@ -281,11 +365,53 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   );
 
   /**
+   * The second try at a typed answer: graded like the first (exact on-device, prose by the server),
+   * but practice only, so nothing is recorded. When it can't be graded, the solution shows.
+   */
+  const submitRetry = useCallback(
+    async (response: string) => {
+      if (!q || stage !== "retry" || grading) return;
+      let result: GradeResult | null = null;
+      if (q.exact?.length) result = gradeExact(response, q.exact);
+      else if (q.rubric) {
+        setGrading(true);
+        try {
+          const res = await fetch("/api/grade", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ questionId: q.id, response }) });
+          const data = (await res.json()) as GradeResult & { error?: string; graded?: "self" };
+          if (res.ok && !data.error && !data.graded) result = data;
+        } catch {
+          result = null;
+        } finally {
+          setGrading(false);
+        }
+      }
+      if (!result) {
+        flashBanner("incorrect", "Couldn't check the second try. Here's the solution.");
+        setStage("solution");
+        return;
+      }
+      setRetryGrade(result);
+      const ok = result.outcome === "correct";
+      flashBanner(result.outcome, ok ? "Right this time. Practice only: your first answer is what counts." : null);
+      setStage(ok ? "solution" : "spot");
+    },
+    [q, stage, grading, flashBanner],
+  );
+
+  /** Typed answers go to the first check or, after a miss, the second try. */
+  const submitAnswer = useCallback((response: string) => void (stage === "retry" && checked ? submitRetry(response) : submitShort(response)), [stage, checked, submitRetry, submitShort]);
+
+  /** "Show solution" on the second try: on to naming the mistake. */
+  const giveUpRetry = useCallback(() => setStage("spot"), []);
+
+  /**
    * "Don't know": a wrong answer, recorded as the student's own (grader "self"), so it counts fully as
    * a miss (no credit, back to learning) without suggesting a mix-up; the solution shows as for any miss.
    */
   const dontKnow = useCallback(() => {
     if (!item || checked || grading) return;
+    // An option tapped before "Don't know" wasn't the answer given: it gets no "Your answer" tag and no note.
+    setSelected(null);
     settle({ outcome: "incorrect", feedback: "You said you didn't know this one." }, "self");
   }, [item, checked, grading, settle]);
 
@@ -307,6 +433,20 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     },
     [catalogue, editStructure, course.id, items, index, subset],
   );
+
+  /** Back to an unanswered question (the next one, or a restart). */
+  const clearAnswer = useCallback(() => {
+    setSelected(null);
+    setChecked(false);
+    setGrade(null);
+    setDeepResponse("");
+    setStage("solution");
+    setRetryPick(null);
+    setRetryGrade(null);
+    setSpotPick(null);
+    setHintsOpen(0);
+    answered.current = null;
+  }, []);
 
   /**
    * A thumbs down before answering: the rating is saved, the question is skipped without being
@@ -334,18 +474,33 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         return;
       }
       setIndex((i) => i + 1);
-      setSelected(null);
-      setChecked(false);
-      setGrade(null);
-      setDeepResponse("");
+      clearAnswer();
       bodyRef.current?.scrollTo({ top: 0 });
     },
-    [item, subset, replacementFor, allItems, index, total, rateQuestion, course.id, objective, dropObjective],
+    [item, subset, replacementFor, allItems, index, total, rateQuestion, course.id, objective, dropObjective, clearAnswer],
   );
 
   const advance = useCallback(() => {
     if (!item) return;
-    if (!checked) {
+    if (checked) {
+      const asked = item.question;
+      const shown: Outcome = asked.kind === "Short answer" ? (grade?.outcome ?? "incorrect") : selected === asked.answer ? "correct" : "incorrect";
+      // Built here, not in the updater: clearAnswer below empties `answered` before React runs it.
+      const snapshot: PastAnswer = {
+        question: asked,
+        position: index + 1,
+        selected: asked.kind === "Short answer" ? null : selected,
+        retryPick: retryGrade !== null ? retryPick : null,
+        response: asked.kind === "Short answer" ? answered.current : null,
+        grade,
+        outcome: shown,
+        objectiveName: objective?.name ?? asked.topic,
+        before,
+        after: masteryPercent(objectiveState),
+        reviewLine: reviewPhrase(objectiveState, new Date(nowMs), dayKey),
+      };
+      setPast((xs) => [...xs, snapshot]);
+    } else {
       // Skipped: offered again in "review missed", but no answer is recorded and it isn't scored.
       setMissed((m) => [...m, item]);
       setSkipped((n) => n + 1);
@@ -356,12 +511,13 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
       return;
     }
     setIndex((i) => i + 1);
-    setSelected(null);
-    setChecked(false);
-    setGrade(null);
-    setDeepResponse("");
+    clearAnswer();
     bodyRef.current?.scrollTo({ top: 0 });
-  }, [checked, index, total, item]);
+  }, [checked, index, total, item, clearAnswer, grade, selected, retryGrade, retryPick, objective, before, objectiveState, nowMs, dayKey]);
+
+  useEffect(() => {
+    if (checked && stage === "solution") solutionAt.current = Date.now();
+  }, [checked, stage]);
 
   // Keyboard: 1–4 / A–D pick an answer, Enter checks then continues.
   useEffect(() => {
@@ -370,33 +526,57 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
-      if (e.key === "Enter") {
-        if (q.kind === "Short answer" && !checked) return; // the input owns Enter until graded
+      // Looking back at an answered question: ← goes further back, Enter / → / Esc come forward again.
+      if (viewing !== null) {
+        if (e.key === "ArrowLeft") setViewing(Math.max(0, viewing - 1));
+        else if (e.key === "Enter" || e.key === "ArrowRight" || e.key === "Escape") setViewing(viewing + 1 < past.length ? viewing + 1 : null);
+        else return;
         e.preventDefault();
-        if (checked) advance();
+        return;
+      }
+      if (e.key === "ArrowLeft" && past.length > 0) {
+        e.preventDefault();
+        setViewing(past.length - 1);
+        return;
+      }
+      const retrying = checked && stage === "retry";
+      if (e.key === "Enter") {
+        // A held or doubled Enter doesn't skip a solution that has only just opened.
+        if (checked && stage === "solution" && (e.repeat || Date.now() - solutionAt.current < SOLUTION_HOLD_MS)) {
+          e.preventDefault();
+          return;
+        }
+        if (q.kind === "Short answer" && (!checked || retrying)) return; // the input owns Enter until graded
+        if (checked && stage === "spot") return; // pick what went wrong, or Skip
+        e.preventDefault();
+        if (retrying) checkRetry();
+        else if (checked) advance();
         else if (selected !== null) check();
         return;
       }
       if (q.kind === "Short answer") return;
-      if (checked) return;
+      if (checked && !retrying) return;
       const k = e.key.toLowerCase();
       const idx = /^[1-9]$/.test(k) ? Number(k) - 1 : /^[a-h]$/.test(k) ? k.charCodeAt(0) - 97 : -1;
-      if (idx >= 0 && idx < q.options.length) setSelected(idx);
+      if (idx < 0 || idx >= q.options.length) return;
+      if (retrying) {
+        if (idx !== selected) setRetryPick(idx);
+      } else setSelected(idx);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [finished, checked, selected, q, check, advance]);
+  }, [finished, checked, selected, stage, q, check, checkRetry, advance, viewing, past.length]);
 
   const restart = (set: RunnerItem[]) => {
     setSubset(set);
     setIndex(0);
-    setSelected(null);
-    setChecked(false);
-    setGrade(null);
+    clearAnswer();
     setCorrect(0);
     setUngraded(0);
     setSkipped(0);
     setMissed([]);
+    setPast([]);
+    setViewing(null);
     setFinished(false);
     setSeconds(0);
     startedAt.current = Date.now();
@@ -407,7 +587,15 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     return (
       <QuizEnd
         topicName={title}
-        extra={<TopUpNote status={topUp.status} />}
+        extra={
+          <>
+            <TopUpNote status={topUp.status} />
+            <div className="mt-[14px] flex items-center justify-center gap-[12px] text-[14px] font-semibold text-wisteria-deep" data-part="session-feedback">
+              <span>Leave feedback for Orca?</span>
+              <FeedbackButton spot="session-end" question="How was this session?" />
+            </div>
+          </>
+        }
         correct={correct}
         total={total - ungraded - skipped}
         skipped={skipped}
@@ -421,30 +609,47 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     );
   }
 
+  const retrying = checked && stage === "retry";
   const stateFor = (i: number): AnswerState => {
     if (!checked) return selected === i ? "selected" : "idle";
+    if (retrying) return i === selected ? "wrong" : retryPick === i ? "selected" : "idle";
     if (i === q.answer) return "correct";
-    if (i === selected) return "wrong";
+    if (i === selected || i === retryPick) return "wrong";
     return "dimmed";
   };
   // Figma: Option tag. The right answer is tagged "Correct answer" unless it was the student's.
   const tagFor = (i: number): string | undefined => {
     if (!checked) return undefined;
     if (i === selected) return "Your answer";
+    if (retrying) return undefined;
+    if (i === retryPick) return "Second try";
     if (i === q.answer) return "Correct answer";
     return undefined;
   };
+  const keyText = q.kind === "Short answer" ? (q.exact?.[0] ?? q.rubric?.requiredIdeas.join(" · ") ?? "") : (q.options[q.answer] ?? "");
   const outcomeShown: Outcome = q.kind === "Short answer" ? (grade?.outcome ?? "incorrect") : selected === q.answer ? "correct" : "incorrect";
   const suggestedCard = todos.find((t) => t.courseId === course.id && t.when === "today");
   const suggested = suggestedCard ? { course: course.name, title: suggestedCard.title, detail: suggestedCard.detail, href: todoHref(suggestedCard, course), kind: suggestedCard.kind } : null;
 
   return (
     <Screen bg="parchment" className="h-screen-below-bar max-h-screen-below-bar">
-      <ResultBanner outcome={checked ? banner.outcome : null} line={banner.line} nonce={banner.nonce} />
+      <ResultBanner outcome={checked && viewing === null ? banner.outcome : null} line={banner.line} nonce={banner.nonce} />
       <header className="flex shrink-0 items-center gap-[24px] px-[40px] pt-[28px]">
         <RoundButton size={48} label="Exit quiz" onClick={() => goBack(router, backHref)}>
           <IconClose size={20} />
         </RoundButton>
+        {past.length > 0 && (
+          <RoundButton
+            size={48}
+            label="Previous question"
+            data-part="quiz-back"
+            disabled={viewing === 0}
+            className="disabled:opacity-40"
+            onClick={() => setViewing((v) => (v === null ? past.length - 1 : Math.max(0, v - 1)))}
+          >
+            <IconBack size={22} />
+          </RoundButton>
+        )}
         <div className="max-w-[880px] flex-1">
           <ProgressBar value={(index + (checked ? 1 : 0)) / total} label="Quiz progress" />
         </div>
@@ -455,6 +660,9 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
 
       <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-[100px] pb-[24px] pt-[32px]">
         <AnimatePresence mode="wait">
+          {viewing !== null && past[viewing] ? (
+            <PastQuestion key={`past-${viewing}`} past={past[viewing]} />
+          ) : (
           <motion.div key={q.id} variants={stagger(0.05, 0.07)} initial="hidden" animate="show" exit="exit" className="flex max-w-[800px] flex-col">
             {liveObjectiveOf(q, catalogue ?? {})?.review === "proposed" && (
               <motion.div variants={fadeUp} className="mb-[10px] flex">
@@ -489,35 +697,59 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
                 <ShortAnswer
                   question={q}
                   grading={grading}
-                  result={grade}
+                  result={retrying ? null : (retryGrade ?? grade)}
                   noModel={noModel}
                   selfMarkNow={gradingOff !== null}
                   {...(q.deep ? { value: deepResponse, onValueChange: setDeepResponse, hideCheck: true } : {})}
-                  onSubmit={(r) => void submitShort(r)}
-                  onDontKnow={dontKnow}
-                  onSelfReport={(ok) =>
-                    settle({ outcome: ok ? "correct" : "incorrect", feedback: ok ? "Marked as known." : "Marked as missed; it'll come back." }, "self")
+                  onSubmit={submitAnswer}
+                  onDontKnow={retrying ? giveUpRetry : dontKnow}
+                  onSelfReport={(ok, response) =>
+                    settle({ outcome: ok ? "correct" : "incorrect", feedback: ok ? "Marked as known." : "Marked as missed; it'll come back." }, "self", false, response)
                   }
                 />
               </div>
             ) : (
               <div className="mt-[24px] flex flex-col gap-[12px]">
                 {q.options.map((opt, i) => (
-                  <AnswerOption key={opt} letter={LETTERS[i]} state={stateFor(i)} tag={tagFor(i)} disabled={checked} onClick={() => setSelected(i)}>
+                  <AnswerOption
+                    key={opt}
+                    letter={LETTERS[i]}
+                    state={stateFor(i)}
+                    tag={tagFor(i)}
+                    disabled={checked && (!retrying || i === selected)}
+                    onClick={() => (retrying ? setRetryPick(i) : setSelected(i))}
+                  >
                     <MathText text={opt} />
                   </AnswerOption>
                 ))}
               </div>
             )}
 
+            {q.hints?.length ? <QuestionHints hints={q.hints} open={hintsOpen} canOpen={!checked} onOpen={() => setHintsOpen((n) => Math.min(n + 1, q.hints?.length ?? 0))} /> : null}
+
+            {checked && stage === "retry" && <RetryPrompt grade={grade} />}
+            {checked && (stage === "spot" || spotPick !== null) && (
+              <SpotMistake
+                keyText={keyText}
+                graderError={grade?.errorType ?? null}
+                picked={spotPick}
+                onPick={(p) => {
+                  setSpotPick(p);
+                  setStage("solution");
+                }}
+              />
+            )}
+
             <AnimatePresence>
-              {checked && (
+              {checked && stage === "solution" && (
                 <Feedback
                   key="feedback"
                   question={q}
                   outcome={outcomeShown}
                   grade={grade}
                   objectiveName={objective?.name ?? q.topic}
+                  // Only picks the student submitted: a second-try tap left by "Show solution" was never checked.
+                  wrongPicks={[selected, retryGrade !== null ? retryPick : null].filter((i): i is number => i !== null && i !== q.answer)}
                   before={before}
                   after={masteryPercent(objectiveState)}
                   reviewLine={reviewPhrase(objectiveState, new Date(nowMs), dayKey)}
@@ -535,11 +767,28 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
               />
             )}
           </motion.div>
+          )}
         </AnimatePresence>
       </div>
 
+      {viewing !== null ? (
+        <footer className="flex shrink-0 items-center justify-between border-t-2 border-alice bg-parchment px-[100px] py-[16px]" data-part="past-footer">
+          <span className="text-[15px] font-medium text-wisteria-deep">
+            Question {past[viewing]?.position} · answered
+          </span>
+          <Button size="sm" onClick={() => setViewing(null)} data-part="quiz-back-return">
+            Back to question {index + 1}
+          </Button>
+        </footer>
+      ) : (
       <footer className="flex shrink-0 items-center justify-between border-t-2 border-alice bg-parchment px-[100px] py-[16px]">
-        {checked ? (
+        {retrying ? (
+          <Button variant="ghost" size="sm" onClick={giveUpRetry} data-part="show-solution">
+            Show solution
+          </Button>
+        ) : checked && stage === "spot" ? (
+          <span className="text-[15px] font-medium text-wisteria-deep">Name what went wrong, then the solution opens.</span>
+        ) : checked ? (
           <span className="text-[15px] font-medium text-wisteria-deep">
             {correct} correct so far · <span className="text-periwinkle-deep">Enter to continue</span>
           </span>
@@ -551,7 +800,23 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
             <RateUnanswered key={q.id} objectiveName={objective?.name} onDown={skipBad} />
           </div>
         )}
-        {checked ? (
+        {retrying ? (
+          q.kind !== "Short answer" ? (
+            <Button size="sm" onClick={checkRetry} disabled={retryPick === null} data-part="retry-check">
+              Try again
+            </Button>
+          ) : q.deep ? (
+            <Button size="sm" data-part="deep-check" onClick={() => deepResponse.trim() && submitAnswer(deepResponse)} disabled={!deepResponse.trim() || grading}>
+              {grading ? "Checking…" : "Try again"}
+            </Button>
+          ) : (
+            <span className="text-[15px] font-medium text-periwinkle-deep">Enter to try again</span>
+          )
+        ) : checked && stage === "spot" ? (
+          <Button variant="ghost" size="sm" onClick={() => setStage("solution")} data-part="spot-skip">
+            Skip
+          </Button>
+        ) : checked ? (
           <Button size="sm" onClick={advance}>
             {index + 1 >= total ? "Finish" : "Continue"}
           </Button>
@@ -569,7 +834,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
               onClick={() => {
                 if (!deepResponse.trim()) return;
                 if (!q.exact?.length && noModel !== null) setGradingOff("no AI connected");
-                else void submitShort(deepResponse);
+                else submitAnswer(deepResponse);
               }}
               disabled={!deepResponse.trim() || grading}
             >
@@ -590,31 +855,17 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
           </span>
         )}
       </footer>
+      )}
     </Screen>
   );
 }
 
+/** Only while questions are being written (Sophia, 2026-12-01): why none could be written isn't the student's concern at the end of a session. */
 function TopUpNote({ status }: { status: TopUpStatus }) {
-  const text =
-    status.state === "running"
-      ? "Writing new questions for next time…"
-      : status.state === "done"
-        ? status.added > 0
-          ? `${status.added} new question${status.added === 1 ? "" : "s"} written and checked for next time.`
-          : status.skipped.length > 0
-            ? `Couldn't write new questions: ${status.skipped[0]}.`
-            : status.dropped > 0
-              ? "No new questions passed the checks this time."
-              : null
-        : status.state === "unavailable"
-          ? status.reason
-          : status.state === "error"
-            ? `Couldn't write new questions: ${status.message.replace(/^Orca couldn't write new questions: /, "")}`
-            : null;
-  if (!text) return null;
+  if (status.state !== "running") return null;
   return (
     <p data-part="top-up" className="mt-[14px] text-[14px] text-wisteria-deep">
-      {text}
+      Writing more questions…
     </p>
   );
 }

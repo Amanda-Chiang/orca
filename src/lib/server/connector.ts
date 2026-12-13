@@ -1,22 +1,43 @@
 /**
- * The Claude connector against Supabase: the student's secret link (one per account, only its hash
- * stored) and the tools in `src/lib/connector/mcp.ts` (v0.4; the material, question and evidence
+ * The AI connector against Supabase: the tools in `src/lib/connector/mcp.ts` (v0.7; the material, question and evidence
  * tools live one per file under `connector/`) read and written with the service-role client, every
  * query scoped to that student.
  */
-import { createHash, randomBytes } from "node:crypto";
-import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode, CourseState, ExamLine, FlagCheckResult, NextQuestions, ObjectiveLine, QuestionLine, RecordedAnswer, SelfGradeNeeded, TopicLine, VaultLine, WritingLine } from "@/lib/connector/mcp";
+import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode, CourseState, ExamLine, FlagCheckResult, MaterialLine, NextQuestions, ObjectiveLine, QuestionLine, RecordedAnswer, ScopeInput, ScopeSummary, SelfGradeNeeded, TopicLine, VaultLine, WritingLine } from "@/lib/connector/mcp";
 import { addMaterial } from "@/lib/server/connector/add-material";
 import { addQuestions } from "@/lib/server/connector/add-questions";
+import { setCourse } from "@/lib/server/connector/set-course";
+import { sendFeedback } from "@/lib/server/connector/send-feedback";
+import { readReview, reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
+import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
+import { editStructure } from "@/lib/server/connector/edit-structure";
+import { studyTimer } from "@/lib/server/connector/study-timer";
+import { timerLine } from "@/lib/study-timer";
+import { runningTimer } from "@/lib/server/study-timer";
+import { reviewList } from "@/lib/course/review";
+import { withCurrentTopics } from "@/lib/mastery/catalogue";
+import { calendar } from "@/lib/server/connector/calendar";
+import { checkNotes } from "@/lib/pipeline/notes";
+import { LIMITS } from "@/lib/limits";
+import { cramFields } from "@/lib/server/connector/cram-plan";
+import { calendarToday } from "@/lib/server/connector/calendar-today";
 import { logEvidence } from "@/lib/server/connector/log-evidence";
 import { materialFor } from "@/lib/server/connector/material-for";
-import type { ExamScope, MaterialType } from "@/lib/data";
-import { AGENDA_RULES } from "@/lib/mastery/agenda";
+import type { ExamScope, MaterialType, ObjectiveSignal } from "@/lib/data";
+import { objectiveMaterialIds, protectScope } from "@/lib/course/exam-card";
+import { examMap } from "@/lib/course/exam-map";
+import { withHistory } from "@/lib/course/scope-history";
+import { vaultMaterial } from "@/lib/server/connector/vault-material";
+import { logSession, recentSessions } from "@/lib/server/connector/study-sessions";
+import { logProblem, readinessFor } from "@/lib/server/connector/problem-attempts";
+import { AGENDA_RULES, addDays } from "@/lib/mastery/agenda";
+import { NOT_WEAK } from "@/lib/mastery/cram-plan";
+import { mergeBudget, withPerDay, type DayOf } from "@/lib/mastery/cram-budget";
 import { dayStartIn } from "@/lib/jobs/budget";
 import { startFlagTopUpJob } from "@/lib/server/jobs/start";
 import { rateLimit } from "@/lib/server/rate-limit";
 import type { QuizQuestion } from "@/lib/data";
-import { cleanAnswer, gradeExact, normaliseExact } from "@/lib/grading";
+import { cleanAnswer, gradeExact, graderNoteOf, isDontKnow, pickOption } from "@/lib/grading";
 import { gradeAnswer } from "@/lib/server/grade";
 import { dayKeyIn, stateAt } from "@/lib/mastery/objective-state";
 import { NewerRulesError, VersionConflictError, readCourseState, recordEvent } from "@/lib/mastery/snapshots";
@@ -24,44 +45,12 @@ import type { AnswerEvent, ConfusionEvent, ObjectiveStatus } from "@/lib/mastery
 import { topUpAfterFlag } from "@/lib/server/flag-top-up";
 import { recordSecurityEvents } from "@/lib/server/security";
 import { checkBudget } from "@/lib/server/usage";
+import { logEvent } from "@/lib/server/log";
 import { RecordError, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
 import { objectiveFromRow, questionFromRow, relationFromRow, topicFromRow } from "@/lib/supabase/app-rows";
 import { courseObjectiveWeights, examScopeWeights } from "@/lib/course/weights";
 import type { Json } from "@/lib/supabase/database.types";
 import type { OrcaSupabase } from "@/lib/supabase/server";
-
-/* ── The link ── */
-
-const hash = (token: string) => createHash("sha256").update(token).digest("hex");
-
-/** Mint the student's connector token (replacing any earlier one) and return it, once. */
-export async function createConnectorToken(db: OrcaSupabase, ownerId: string): Promise<string> {
-  const token = randomBytes(32).toString("base64url");
-  const { error } = await db.from("connector_tokens").upsert({ owner_id: ownerId, token_hash: hash(token), created_at: new Date().toISOString(), last_used_at: null });
-  if (error) throw new Error(`Couldn't save the connector token: ${error.message}`);
-  return token;
-}
-
-export async function revokeConnectorToken(db: OrcaSupabase, ownerId: string): Promise<void> {
-  const { error } = await db.from("connector_tokens").delete().eq("owner_id", ownerId);
-  if (error) throw new Error(`Couldn't revoke the connector token: ${error.message}`);
-}
-
-export async function connectorStatus(db: OrcaSupabase, ownerId: string): Promise<{ connected: boolean; createdAt: string | null; lastUsedAt: string | null }> {
-  const { data, error } = await db.from("connector_tokens").select("created_at, last_used_at").eq("owner_id", ownerId).maybeSingle();
-  if (error) throw new Error(`Couldn't read the connector: ${error.message}`);
-  return { connected: data !== null, createdAt: data?.created_at ?? null, lastUsedAt: data?.last_used_at ?? null };
-}
-
-/** The student a token belongs to, or null. Notes the use. */
-export async function studentForToken(db: OrcaSupabase, token: string): Promise<{ id: string } | null> {
-  if (!/^[A-Za-z0-9_-]{40,50}$/.test(token)) return null;
-  const { data, error } = await db.from("connector_tokens").select("owner_id").eq("token_hash", hash(token)).maybeSingle();
-  if (error) throw new Error(`Couldn't check the connector token: ${error.message}`);
-  if (!data) return null;
-  await db.from("connector_tokens").update({ last_used_at: new Date().toISOString() }).eq("owner_id", data.owner_id);
-  return { id: data.owner_id };
-}
 
 /* ── The tools ── */
 
@@ -80,30 +69,15 @@ const MODE_ORDER: Record<CourseMode, number> = { normal: 0, "exam-week": 1, "day
 
 /** The key Claude teaches from once an answer is checked. */
 function keyOf(q: QuizQuestion): AnswerKey {
-  if (q.kind !== "Short answer") return { answer: q.options[q.answer] ?? "", explanation: q.explanation };
+  if (q.kind !== "Short answer") {
+    const notes = (q.optionNotes ?? []).flatMap((note, i) => (i !== q.answer && note ? [{ option: q.options[i], note }] : []));
+    return { answer: q.options[q.answer] ?? "", explanation: q.explanation, ...(notes.length ? { optionNotes: notes } : {}) };
+  }
   if (q.exact?.length) return { answer: q.exact[0], exact: q.exact, explanation: q.explanation };
   if (q.rubric) return { answer: q.rubric.requiredIdeas.join("; "), rubric: q.rubric, explanation: q.explanation };
   return { answer: "", explanation: q.explanation };
 }
 
-/** Which option the student chose: its number as shown (1-based), its letter (A, B, …), or its text; null when none fits. */
-export function pickOption(response: string, options: readonly string[]): number | null {
-  const t = response.trim().replace(/[.)]+$/, "").trim();
-  if (/^\d{1,2}$/.test(t)) {
-    const n = Number(t);
-    return n >= 1 && n <= options.length ? n - 1 : null;
-  }
-  if (/^[A-Za-z]$/.test(t)) {
-    const i = t.toUpperCase().charCodeAt(0) - 65;
-    if (i >= 0 && i < options.length) return i;
-  }
-  const want = normaliseExact(t);
-  const exact = options.findIndex((o) => normaliseExact(o) === want);
-  if (exact >= 0) return exact;
-  // The option's text inside a longer answer ("I'd say XOR"), when only one option fits.
-  const within = options.map((o, i) => (normaliseExact(o).length >= 2 && want.includes(normaliseExact(o)) ? i : -1)).filter((i) => i >= 0);
-  return within.length === 1 ? within[0] : null;
-}
 
 /**
  * Orca's own result for the student's words against a stored key it can check itself: a choice
@@ -112,6 +86,7 @@ export function pickOption(response: string, options: readonly string[]): number
  */
 export function orcaOutcome(q: QuizQuestion, response: string): AnswerEvent["outcome"] | null {
   if (q.kind !== "Short answer") {
+    if (isDontKnow(response)) return "incorrect";
     const picked = pickOption(response, q.options);
     return picked === null ? null : picked === q.answer ? "correct" : "incorrect";
   }
@@ -119,30 +94,89 @@ export function orcaOutcome(q: QuizQuestion, response: string): AnswerEvent["out
   return null;
 }
 
-export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Date = () => new Date()): ConnectorTools {
+/**
+ * The scope an exam ends with after set_exam: the input's objectives, sources, format and
+ * materialIds replace the exam's when objectives are given, else the exam's are kept (a budget-only
+ * call); the budget is merged over the exam's (`mergeBudget`: per day, today, or a total spread).
+ */
+export function mergeScope(kept: ExamScope | null, input: ScopeInput, context: { today: string; examDate: string; now: string; dayOf?: DayOf }): ExamScope {
+  const { budget, reservedMaterialId, patchObjectives, objectives, sources, ...others } = input;
+  let base: ExamScope;
+  if (patchObjectives && objectives) {
+    // A patch: the named objectives replace their entries, every other one keeps its weight; sources join the exam's.
+    const byId = new Map((kept?.objectives ?? []).map((o) => [o.objectiveId, o]));
+    for (const o of objectives) byId.set(o.objectiveId, o);
+    base = { ...(kept ?? { objectives: [], sources: [] }), ...others, objectives: [...byId.values()], sources: [...new Set([...(kept?.sources ?? []), ...(sources ?? [])])] };
+  } else if (objectives !== undefined) {
+    // A resent scope replaces the objectives, sources, format and materials; what the student said, the rules, the exam map and the reservation stay.
+    const stays = { ...(kept?.worries ? { worries: kept.worries } : {}), ...(kept?.rules ? { rules: kept.rules } : {}), ...(kept?.problemTypes ? { problemTypes: kept.problemTypes } : {}), ...(kept?.reservedMaterialId ? { reservedMaterialId: kept.reservedMaterialId } : {}) };
+    base = { ...stays, objectives, sources: sources ?? [], ...others };
+  } else {
+    base = { ...(kept ?? { objectives: [], sources: [] }), ...others };
+  }
+  if (reservedMaterialId === null) delete base.reservedMaterialId;
+  else if (reservedMaterialId !== undefined) base.reservedMaterialId = reservedMaterialId;
+  if (budget) return { ...base, budget: mergeBudget(kept?.budget, budget, context) };
+  // A scope resent without a budget keeps the exam's, so Edit scope from the chat doesn't lose the time budget.
+  return kept?.budget ? { ...base, budget: kept.budget } : base;
+}
+
+/**
+ * An exam's scope by its counts, over the live objectives of its topics (every topic when it names
+ * none): in scope when the scope's weight (1 unlisted) is above 0, excluded at 0. As the exam card
+ * counts them.
+ */
+export function scopeSummary(scope: ExamScope, topicIds: readonly string[], objectives: ReadonlyArray<Pick<ObjectiveLine, "id" | "topicId">>, examDate?: string): ScopeSummary {
+  const named = new Set(topicIds);
+  const weights = new Map(scope.objectives.map((o) => [o.objectiveId, o.weight]));
+  let inScope = 0;
+  let excluded = 0;
+  for (const o of objectives) {
+    if (named.size && !named.has(o.topicId)) continue;
+    if ((weights.get(o.id) ?? 1) > 0) inScope++;
+    else excluded++;
+  }
+  // The budget with its hours by day (a budget saved before per-day budgets gets its spread), so Claude sees the days.
+  const map = examMap(scope);
+  return { inScope, excluded, sources: scope.sources, ...(scope.worries ? { worries: scope.worries } : {}), ...(scope.rules ? { rules: scope.rules } : {}), ...(map ? { examMap: map } : {}), ...(scope.reservedMaterialId ? { reservedMaterialId: scope.reservedMaterialId } : {}), ...(scope.history?.length ? { history: scope.history.slice(-5) } : {}), ...(scope.budget ? { budget: examDate ? withPerDay(scope.budget, examDate) : scope.budget } : {}) };
+}
+
+/** Whole days from one YYYY-MM-DD to another (as the app's store counts them for its cram milestones). */
+function wholeDays(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Date = () => new Date(), linkId: string | null = null): ConnectorTools {
   const owns = async (courseId: string) => {
-    const { data, error } = await db.from("courses").select("id, name").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
+    const { data, error } = await db.from("courses").select("id, name, orca_notes, review_config").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
     if (error) throw new Error(`Couldn't read the course: ${error.message}`);
     return data;
   };
+  /** Stored notes, screened again as a job loads them (a note written straight through RLS meets the same rules); refused ones are left out. */
+  const readNotes = (raw: string | null, maxChars: number) => {
+    const out = checkNotes(raw, maxChars);
+    return out.ok ? out.text : null;
+  };
 
-  const courseState = async (courseId: string, options: { detail?: "summary" | "full"; topicIds?: string[] } = {}): Promise<CourseState | null> => {
+  const courseState = async (courseId: string, options: { detail?: "summary" | "weak" | "full"; topicIds?: string[]; asOf?: string } = {}): Promise<CourseState | null> => {
     const course = await owns(courseId);
     if (!course) return null;
-    const [topics, objectives, questions, exams, profile, snapshots, feedback, runs, budget, vault] = await Promise.all([
-      db.from("topics").select("id, name, review, merged_into, sort_order").eq("owner_id", ownerId).eq("course_id", courseId),
-      db.from("objectives").select("id, topic_id, name, review, merged_into").eq("owner_id", ownerId).eq("course_id", courseId),
+    const [topics, objectives, questions, exams, profile, snapshots, feedback, runs, budget, materials, timer] = await Promise.all([
+      // Whole rows: toReview reads them as the app does (pendingReview).
+      db.from("topics").select("*").eq("owner_id", ownerId).eq("course_id", courseId),
+      db.from("objectives").select("*").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("questions").select("id, objective_id, deep").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("exams").select("id, title, date, topic_ids, cramming, scope").eq("owner_id", ownerId).eq("course_id", courseId).order("date"),
-      db.from("profiles").select("timezone").eq("owner_id", ownerId).maybeSingle(),
+      db.from("profiles").select("timezone, orca_notes, default_review_config").eq("owner_id", ownerId).maybeSingle(),
       readCourseState(supabaseSnapshotStore(db, ownerId, courseId)),
       db.from("question_feedback").select("question_id").eq("owner_id", ownerId).eq("rating", "down"),
       db.from("pipeline_runs").select("id, status, objective_ids").eq("owner_id", ownerId).eq("course_id", courseId).eq("kind", "top-up").in("status", ["queued", "waiting", "running"]).order("at"),
       checkBudget(db, ownerId, 0),
-      // Held-back materials (every non-removed one): listed by name only, never opened.
-      db.from("materials").select("id, filename, type").eq("owner_id", ownerId).eq("course_id", courseId).neq("status", "removed").eq("held_back", true).order("created_at"),
+      // The course's materials (every non-removed one): by name only; the held-back ones make the vault, never opened.
+      db.from("materials").select("id, filename, type, held_back").eq("owner_id", ownerId).eq("course_id", courseId).neq("status", "removed").order("created_at"),
+      runningTimer(db, ownerId),
     ]);
-    for (const r of [topics, objectives, questions, exams, profile, feedback, runs, vault]) if (r.error) throw new Error(`Couldn't read the course: ${r.error.message}`);
+    for (const r of [topics, objectives, questions, exams, profile, feedback, runs, materials]) if (r.error) throw new Error(`Couldn't read the course: ${r.error.message}`);
 
     const at = now();
     const topicById = new Map((topics.data ?? []).map((t) => [t.id, t]));
@@ -160,6 +194,8 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     const questionCount = new Map<string, number>();
     for (const q of questions.data ?? []) if (q.objective_id && !q.deep && !down.has(q.id)) questionCount.set(q.objective_id, (questionCount.get(q.objective_id) ?? 0) + 1);
     const stateOf = new Map(snapshots.objectives.map((s) => [s.objectiveId, stateAt(s.objectiveId, s.accumulator, at)]));
+    const materialLines: MaterialLine[] = (materials.data ?? []).map((m) => ({ id: m.id, filename: m.filename, type: m.type as MaterialType, heldBack: m.held_back }));
+    const knownMaterials = new Set(materialLines.map((m) => m.id));
 
     const lines: ObjectiveLine[] = [];
     for (const o of objectives.data ?? []) {
@@ -175,6 +211,8 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
         status: state?.status ?? "unseen",
         recall: state?.recall ?? null,
         questions: questionCount.get(o.id) ?? 0,
+        // The materials it's taught in, among the course's (a removed one is no longer listed).
+        materialIds: objectiveMaterialIds({ materialId: o.material_id, signals: (o.signals as unknown as ObjectiveSignal[] | null) ?? [] }).filter((id) => knownMaterials.has(id)),
       });
     }
     const dueNow = lines
@@ -184,16 +222,24 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       .map((l) => l.id);
 
     const timezone = profile.data?.timezone ?? "UTC";
-    const today = dayKeyIn(timezone)(at.toISOString());
-    const weekOut = new Date(at.getTime() + AGENDA_RULES.examWindowDays * 86_400_000).toISOString().slice(0, 10);
-    // The exams table holds scope to an object (or null); its shape is the app's ExamScope.
-    const examLines: ExamLine[] = (exams.data ?? []).map((e) => ({ id: e.id, title: e.title, date: e.date, topicIds: e.topic_ids, cramming: e.cramming, scope: e.scope as unknown as ExamScope | null, mode: examMode(e, today, weekOut) }));
+    // asOf (testing): the exams, mode and plan as if today were that day; statuses stay as of now, and nothing is written.
+    const today = options.asOf ?? dayKeyIn(timezone)(at.toISOString());
+    const weekOut = options.asOf ? addDays(options.asOf, AGENDA_RULES.examWindowDays) : new Date(at.getTime() + AGENDA_RULES.examWindowDays * 86_400_000).toISOString().slice(0, 10);
+    // A file-scoped exam keeps the weak spots and unanchored objectives of the topics it covers (protectScope).
+    const scopeObjectives = lines.map((l) => ({ id: l.id, topicId: l.topicId, materialIds: l.materialIds, weak: !NOT_WEAK.has(l.status as ObjectiveStatus) }));
+    // The exams table holds scope to an object (or null); its shape is the app's ExamScope. A budget saved before per-day budgets is shown with its hours by day.
+    const withDays = (raw: ExamScope | null, examDate: string): ExamScope | null => {
+      const scope = raw ? protectScope(raw, scopeObjectives).scope : raw;
+      return scope?.budget ? { ...scope, budget: withPerDay(scope.budget, examDate, dayKeyIn(timezone)) } : scope;
+    };
+    const examLines: ExamLine[] = (exams.data ?? []).map((e) => ({ id: e.id, title: e.title, date: e.date, topicIds: e.topic_ids, cramming: e.cramming && e.date >= today, scope: withDays(e.scope as unknown as ExamScope | null, e.date), mode: examMode({ date: e.date, cramming: e.cramming && e.date >= today }, today, weekOut) }));
     // The topics of the exams in the window (the next week's, and one being crammed for whatever its date:
     // cramming is the window, contract section 5); an exam that names none covers every topic.
     const examFocus = [...new Set(examLines.filter((e) => e.cramming || (e.date >= today && e.date <= weekOut)).flatMap((e) => (e.topicIds.length ? e.topicIds : liveTopics.map((t) => t.id))))];
     const mode = examLines.reduce<CourseMode>((m, e) => (MODE_ORDER[e.mode] > MODE_ORDER[m] ? e.mode : m), "normal");
     const cramming = examLines.find((e) => e.cramming)?.id ?? null;
-    const vaultLines: VaultLine[] = (vault.data ?? []).map((m) => ({ materialId: m.id, filename: m.filename, type: m.type as MaterialType }));
+    const reservedIds = new Set((exams.data ?? []).map((e) => (e.scope as unknown as ExamScope | null)?.reservedMaterialId).filter((id): id is string => !!id));
+    const vaultLines: VaultLine[] = materialLines.filter((m) => m.heldBack).map((m) => ({ materialId: m.id, filename: m.filename, type: m.type, reserved: reservedIds.has(m.id) }));
     const topicLines: TopicLine[] = liveTopics.map((t) => {
       const mine = lines.filter((l) => l.topicId === t.id);
       return { id: t.id, name: t.name, objectives: mine.length, weak: mine.filter((l) => DUE_STATUSES.has(l.status as ObjectiveStatus)).length, askable: mine.filter((l) => l.questions > 0).length };
@@ -202,13 +248,32 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     const writing: WritingLine[] = (runs.data ?? []).map((r) => ({ runId: r.id, objectiveIds: r.objective_ids, state: r.status as WritingLine["state"] }));
     // The budget resets at the student's next local midnight (src/lib/jobs/budget.ts counts their day).
     const resetsAt = new Date(dayStartIn(timezone, at).getTime() + 86_400_000).toISOString();
+    // The cram plan, coverage and top errors (contract section 6) read the agenda's effective weights: course × scope inside the window.
+    // Readiness by kind of problem, for the exam being crammed for, else the soonest upcoming one with a map.
+    const mappedExam = examLines.find((e) => e.cramming && e.scope?.problemTypes?.length) ?? examLines.find((e) => e.date >= today && e.scope?.problemTypes?.length) ?? null;
+    const ready = mappedExam ? await readinessFor(db, ownerId, courseId, mappedExam) : null;
+    const cram = await cramFields(db, ownerId, { courseId, at, timezone, today, exams: examLines, topics: liveTopics, objectives: lines, weights: await effectiveWeights(courseId, examLines, today), vault: vaultLines, ...(ready && mappedExam ? { byType: { examId: mappedExam.id, readiness: ready.readiness, attempts: ready.attempts } } : {}) });
+    // What waits for review, read as the app reads it: objectives under their topic's survivor (a row's topic_id can be stale after a merge).
+    const reviewTopics = (topics.data ?? []).map(topicFromRow);
+    const topicMergedInto = new Map(reviewTopics.flatMap((t) => (t.mergedInto ? [[t.id, t.mergedInto] as const] : [])));
+    const reviewQueue = reviewList(reviewTopics, withCurrentTopics(Object.fromEntries((objectives.data ?? []).map((o) => [o.id, objectiveFromRow(o)])), topicMergedInto));
+    // A summary carries each exam's scope by its size (a full scope lists every objective with its evidence: too much for a check-in).
+    const summarised = (e: ExamLine): ExamLine => {
+      const { scope, ...rest } = e;
+      return { ...rest, scopeSummary: scope ? scopeSummary(scope, e.topicIds, lines, e.date) : null };
+    };
 
     return {
       course: { id: course.id, name: course.name },
+      notes: { account: readNotes(profile.data?.orca_notes ?? null, LIMITS.notesChars), course: readNotes(course.orca_notes, LIMITS.notesChars) },
+      review: readReview(course.review_config, profile.data?.default_review_config ?? null, { userId: ownerId, courseId }),
       today,
-      exams: examLines,
+      toReview: reviewQueue,
+      timer: timer ? timerLine(timer, at) : null,
+      exams: options.detail === "summary" || options.detail === "weak" ? examLines.map(summarised) : examLines,
       topics: topicLines,
-      ...(options.detail === "summary" ? {} : { objectives: shown ? lines.filter((l) => shown.has(l.topicId)) : lines }),
+      // weak: the summary plus only the weak spots (in rotation or waiting on a check), so a check-in fits on a screen.
+      ...(options.detail === "summary" ? {} : options.detail === "weak" ? { objectives: lines.filter((l) => !NOT_WEAK.has(l.status as ObjectiveStatus) && (!shown || shown.has(l.topicId))) } : { objectives: shown ? lines.filter((l) => shown.has(l.topicId)) : lines, materials: materialLines }),
       dueNow,
       examFocus,
       budget: budget.ok ? { ok: true, resetsAt } : { ok: false, reason: budget.message, resetsAt },
@@ -216,6 +281,11 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       vault: vaultLines,
       mode,
       cramming,
+      ...cram,
+      readiness: ready?.readiness ?? null,
+      lastSession: (await recentSessions(db, ownerId, courseId, 1))[0] ?? null,
+      // The day's events to ask about, only while a plan runs, today (not an asOf rehearsal) and with Google Calendar connected.
+      ...(cram.plan && !options.asOf ? await calendarToday(db, ownerId, at, timezone) : {}),
     };
   };
 
@@ -232,9 +302,11 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     const at = now();
     const today = dayKeyIn(profile.data?.timezone ?? "UTC")(at.toISOString());
     const weekOut = new Date(at.getTime() + AGENDA_RULES.examWindowDays * 86_400_000).toISOString().slice(0, 10);
-    return (exams.data ?? []).some((e) => examMode(e, today, weekOut) !== "normal");
+    return (exams.data ?? []).some((e) => examMode({ date: e.date, cramming: e.cramming && e.date >= today }, today, weekOut) !== "normal");
   };
-  const CRAM_WRITES = "Orca writes no questions during a cram (an exam being crammed for, or within the week): write them with add_questions, anchored to material_for's pieces.";
+/** Why Orca writes no questions for an objective no material in Orca teaches (connector v0.7): Claude writes them. */
+const NO_SOURCE = "No material in Orca teaches these (needsQuestions), so Orca can't write questions for them: write about 2 each with add_questions (no anchor needed), then ask them.";
+const CRAM_WRITES = "Orca writes no questions during a cram (an exam being crammed for, or within the week): write them with add_questions, anchored to material_for's pieces.";
 
   /** The agenda's weights for the course's live objectives: the course weights, times the exam's scope inside its window (src/lib/course/weights.ts). */
   const effectiveWeights = async (courseId: string, exams: readonly ExamLine[], today: string): Promise<Map<string, number>> => {
@@ -245,7 +317,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     ]);
     for (const r of [topics, objectives, relations]) if (r.error) throw new Error(`Couldn't read the course: ${r.error.message}`);
     const computed = courseObjectiveWeights(Object.fromEntries((objectives.data ?? []).map((o) => [o.id, objectiveFromRow(o)])), (topics.data ?? []).map(topicFromRow), (relations.data ?? []).map(relationFromRow));
-    return examScopeWeights(exams.map((e) => ({ courseId, date: e.date, cramming: e.cramming, scope: e.scope })), courseId, today, computed);
+    return examScopeWeights(exams.map((e) => ({ courseId, date: e.date, cramming: e.cramming, scope: e.scope ?? null })), courseId, today, computed);
   };
 
   /** Askable questions (not dive-only, not thumbed down) for some objectives, with what the student has answered. */
@@ -283,7 +355,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
   };
 
   /** One answer event from the connector, recorded against the student's snapshot, with what Claude reported (help, confidence, the kind of mistake). */
-  const record = async (a: { courseId: string; topicId: string; objectiveId: string; questionId: string; tier: AnswerEvent["tier"]; outcome: AnswerEvent["outcome"]; grader: AnswerEvent["grader"]; sessionId: string; response?: string; help?: AnswerEvent["help"]; confidence?: AnswerEvent["confidence"]; errorType?: AnswerEvent["errorType"] }): Promise<RecordedAnswer | { error: string }> => {
+  const record = async (a: { courseId: string; topicId: string; objectiveId: string; questionId: string; tier: AnswerEvent["tier"]; outcome: AnswerEvent["outcome"]; grader: AnswerEvent["grader"]; sessionId: string; response?: string; help?: AnswerEvent["help"]; confidence?: AnswerEvent["confidence"]; errorType?: AnswerEvent["errorType"]; graderNote?: AnswerEvent["graderNote"] }): Promise<RecordedAnswer | { error: string }> => {
     const at = now();
     const event: AnswerEvent = {
       kind: "answer",
@@ -302,6 +374,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       ...(a.help ? { help: a.help } : {}),
       ...(a.confidence ? { confidence: a.confidence } : {}),
       ...(a.errorType ? { errorType: a.errorType } : {}),
+      ...(a.graderNote ? { graderNote: a.graderNote } : {}),
     };
     try {
       const r = await recordEvent(supabaseSnapshotStore(db, ownerId, a.courseId), event);
@@ -315,7 +388,17 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     }
   };
 
-  return {
+  const tools: ConnectorTools = {
+    async preferences() {
+      const { data, error } = await db.from("profiles").select("orca_notes, marker_notes, default_review_config").eq("owner_id", ownerId).maybeSingle();
+      if (error) throw new Error(`Couldn't read the account: ${error.message}`);
+      return { notes: readNotes(data?.orca_notes ?? null, LIMITS.notesChars), markerNotes: readNotes(data?.marker_notes ?? null, LIMITS.markerChars), reviewDefaults: reviewDefaultsOf(data?.default_review_config ?? null) };
+    },
+
+    setPreferences: (change) => setPreferences(db, ownerId, change),
+
+    sendFeedback: (input) => sendFeedback(db, ownerId, linkId, input),
+
     async courses() {
       const { data, error } = await db.from("courses").select("id, name").eq("owner_id", ownerId).is("deleted_at", null).order("created_at");
       if (error) throw new Error(`Couldn't read the courses: ${error.message}`);
@@ -409,29 +492,38 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       }
       if (questions.length) return { questions };
 
-      const targets = candidates.filter((id) => !(byObjective.get(id)?.length)).slice(0, count);
-      if (!targets.length) return { questions: [], reason: "Nothing left to ask here." };
+      const missing = candidates.filter((id) => !(byObjective.get(id)?.length)).slice(0, count);
+      if (!missing.length) return { questions: [], reason: "Nothing left to ask here." };
+      // Orca writes only from material it may read: an objective no live, non-held-back material teaches
+      // (a weak spot added from the chat, say) is Claude's to write for, never a top-up that writes nothing.
+      const heldBack = new Set((state.materials ?? []).filter((m) => m.heldBack).map((m) => m.id));
+      const writable = (id: string) => (byId.get(id)?.materialIds ?? []).some((m) => !heldBack.has(m));
+      const needsQuestions = missing.filter((id) => !writable(id));
+      const targets = missing.filter(writable);
+      if (!targets.length) return { questions: [], needsQuestions, reason: NO_SOURCE };
+      const also = needsQuestions.length ? { needsQuestions } : {};
       const inFlight = state.writing.find((w) => w.objectiveIds.some((id) => targets.includes(id)));
       const untilReset = Math.max(60, Math.ceil((Date.parse(state.budget.resetsAt) - now().getTime()) / 1000));
       if (inFlight) {
         const waiting = inFlight.state === "waiting";
-        return { questions: [], pending: { runId: inFlight.runId, objectiveIds: inFlight.objectiveIds, state: waiting ? "waiting" : "queued", retryAfterSeconds: waiting ? untilReset : 90, reason: waiting ? `Orca is writing questions for these, but its daily model limit is spent; they're written when it resets. ${state.budget.reason ?? ""}`.trim() : "Orca is writing questions for these now." } };
+        return { questions: [], ...also, pending: { runId: inFlight.runId, objectiveIds: inFlight.objectiveIds, state: waiting ? "waiting" : "queued", retryAfterSeconds: waiting ? untilReset : 90, reason: waiting ? `Orca is writing questions for these, but its daily model limit is spent; they're written when it resets. ${state.budget.reason ?? ""}`.trim() : "Orca is writing questions for these now." } };
       }
-      if (!write) return { questions: [], reason: "No questions written for these yet (write is false)." };
-      if (state.mode !== "normal") return { questions: [], reason: `No questions written for these yet. ${CRAM_WRITES}` };
-      if (!state.budget.ok) return { questions: [], pending: { runId: null, objectiveIds: targets, state: "waiting", retryAfterSeconds: untilReset, reason: `Orca's daily model limit is spent, so it can't write questions until it resets. ${state.budget.reason ?? ""}`.trim() } };
-      if (!(await rateLimit(db, ownerId, "topUp")).ok) return { questions: [], reason: "Orca has written questions as often as it allows this hour; ask again later." };
+      if (!write) return { questions: [], ...also, reason: "No questions written for these yet (write is false)." };
+      if (state.mode !== "normal") return { questions: [], ...also, reason: `No questions written for these yet. ${CRAM_WRITES}` };
+      if (!state.budget.ok) return { questions: [], ...also, pending: { runId: null, objectiveIds: targets, state: "waiting", retryAfterSeconds: untilReset, reason: `Orca's daily model limit is spent, so it can't write questions until it resets. ${state.budget.reason ?? ""}`.trim() } };
+      if (!(await rateLimit(db, ownerId, "topUp")).ok) return { questions: [], ...also, reason: "Orca has written questions as often as it allows this hour; ask again later." };
       const started = await startFlagTopUpJob(db, ownerId, { courseId, objectiveIds: targets });
-      if (started.state === "no-model") return { questions: [], reason: "Orca has no AI connected, so it can't write questions." };
-      if (started.state === "no-session") return { questions: [], reason: "Orca couldn't start writing questions." };
-      return { questions: [], pending: { runId: started.runId ?? null, objectiveIds: targets, state: started.state, retryAfterSeconds: started.state === "busy" ? 180 : 90, reason: started.state === "busy" ? "Orca is busy with another job for this student; the questions are written after it." : "Orca is writing questions for these now." } };
+      if (started.state === "no-model") return { questions: [], ...also, reason: "Orca has no AI connected, so it can't write questions." };
+      if (started.state === "no-session") return { questions: [], ...also, reason: "Orca couldn't start writing questions." };
+      return { questions: [], ...also, pending: { runId: started.runId ?? null, objectiveIds: targets, state: started.state, retryAfterSeconds: started.state === "busy" ? 180 : 90, reason: started.state === "busy" ? "Orca is busy with another job for this student; the questions are written after it." : "Orca is writing questions for these now." } };
     },
 
     async removeExam(courseId, examId) {
       if (!(await owns(courseId))) return { error: "No such course." };
-      const { data, error } = await db.from("exams").delete().eq("owner_id", ownerId).eq("course_id", courseId).eq("id", examId).select("id");
+      const { data, error } = await db.from("exams").delete().eq("owner_id", ownerId).eq("course_id", courseId).eq("id", examId).select("id, cramming");
       if (error) throw new Error(`Couldn't remove the exam: ${error.message}`);
       if (!data.length) return { error: "No such exam in this course; use an id from course_state." };
+      logEvent("info", "exam.set", { source: "connector", provider: "connector", userId: ownerId, courseId, ids: { examId }, data: { via: "connector", cramming: data[0].cramming, removed: true } });
       return { removed: true };
     },
 
@@ -448,11 +540,17 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       let grader: CheckedAnswer["grader"];
       // The kind of mistake: only the rubric grader names one; choice and exact answers never have one.
       let errorType: CheckedAnswer["errorType"] = null;
+      // What the rubric grader said, kept for the List view's History.
+      let graderNote: AnswerEvent["graderNote"];
       if (q.kind !== "Short answer") {
-        const picked = pickOption(words, q.options);
-        if (picked === null) return { error: `Pass the option the student chose: its number as shown (1 to ${q.options.length}), its letter, or its text.` };
+        // "I don't know" is an answer: a miss with no guess.
+        const gaveUp = isDontKnow(words);
+        const picked = gaveUp ? null : pickOption(words, q.options);
+        if (picked === null && !gaveUp) return { error: `Pass the option the student chose: its number as shown (1 to ${q.options.length}), its letter, or its text; or "I don't know".` };
         outcome = picked === q.answer ? "correct" : "incorrect";
-        feedback = outcome === "correct" ? "Right." : `Not quite. The answer is ${q.options[q.answer]}.`;
+        // A wrong pick's own note (optionNotes, owner 2026-11-29) answers the student's mistake, not the writer's guess at it.
+        const note = picked !== null && picked !== q.answer ? q.optionNotes?.[picked] : undefined;
+        feedback = outcome === "correct" ? "Right." : gaveUp ? `The answer is ${q.options[q.answer]}.` : `Not quite. The answer is ${q.options[q.answer]}.${note ? ` ${note}` : ""}`;
         grader = "choice";
       } else if (q.exact?.length) {
         const r = gradeExact(words, q.exact);
@@ -463,16 +561,17 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
         // In a cram Claude grades prose (Orca makes no model calls): the key is handed over, as when the grader can't run.
         if (await inCram(courseId)) return { needsSelfGrade: true, reason: "The course is in a cram, so Claude grades prose answers: grade against this key and call record_answer with the help you gave.", ...key };
         // Orca's own prose grader, on Orca's key: its rate limit, budgets and the grading-off rule apply.
-        const g = await gradeAnswer(db, ownerId, questionId, words);
+        const g = await gradeAnswer(db, ownerId, questionId, words, "connector");
         if (g.status !== 200 || "error" in g.body) return { needsSelfGrade: true, reason: "error" in g.body ? g.body.error : "Orca couldn't grade this answer.", ...key };
         outcome = g.body.outcome;
         feedback = g.body.feedback;
         grader = "rubric";
         errorType = g.body.errorType ?? null;
+        graderNote = graderNoteOf(g.body);
       } else {
         return { error: "This question has no key Orca can check against." };
       }
-      const recorded = await record({ courseId, topicId, objectiveId, questionId, tier, outcome, grader, sessionId, response: words, help: report.help, confidence: report.confidence, ...(errorType ? { errorType } : {}) });
+      const recorded = await record({ courseId, topicId, objectiveId, questionId, tier, outcome, grader, sessionId, response: words, help: report.help, confidence: report.confidence, ...(errorType ? { errorType } : {}), ...(graderNote ? { graderNote } : {}) });
       if ("error" in recorded) return recorded;
       return { recorded: true, outcome, grader, feedback, errorType, ...key, objectiveId: recorded.objectiveId, status: recorded.status, ...(recorded.note ? { note: recorded.note } : {}) };
     },
@@ -493,9 +592,17 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
     },
 
     materialFor: (courseId, objectiveIds) => materialFor(db, ownerId, courseId, objectiveIds),
+    vaultMaterial: (courseId, materialId, options) => vaultMaterial(db, ownerId, courseId, materialId, options),
     addQuestions: (courseId, questions) => addQuestions(db, ownerId, courseId, questions),
+    setCourse: (input) => setCourse(db, ownerId, input),
     addMaterial: (courseId, input) => addMaterial(db, ownerId, courseId, input),
     logEvidence: (courseId, objectiveId, entry, sessionId) => logEvidence(db, ownerId, courseId, objectiveId, entry, sessionId),
+    logSession: (courseId, entry) => logSession(db, ownerId, courseId, entry, now),
+    logProblem: (courseId, examId, attempt) => logProblem(db, ownerId, courseId, examId, attempt, now),
+    addWeakSpots: (courseId, spots, strength) => addWeakSpots(db, ownerId, courseId, spots, strength, (c, ids, said, s) => tools.flagCheck(c, ids, said, s)),
+    calendar: (range) => calendar(db, ownerId, range, now()),
+    editStructure: (courseId, kind, edits) => editStructure(db, ownerId, courseId, kind, edits),
+    studyTimer: (action, target) => studyTimer(db, ownerId, action, target, now()),
 
     async screened(hits) {
       await recordSecurityEvents(db, ownerId, "reflection_note", hits);
@@ -503,11 +610,13 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
 
     async flagCheck(courseId, objectiveIds, said, strength): Promise<FlagCheckResult | { error: string }> {
       if (!(await owns(courseId))) return { error: "No such course." };
-      const [objectives, topics] = await Promise.all([
-        db.from("objectives").select("id, topic_id, review, merged_into").eq("owner_id", ownerId).eq("course_id", courseId),
+      const [objectives, topics, materials] = await Promise.all([
+        db.from("objectives").select("id, topic_id, review, merged_into, material_id, signals").eq("owner_id", ownerId).eq("course_id", courseId),
         db.from("topics").select("id, review, merged_into").eq("owner_id", ownerId).eq("course_id", courseId),
+        // What Orca may write from: the course's read materials (ready), not held back.
+        db.from("materials").select("id").eq("owner_id", ownerId).eq("course_id", courseId).eq("status", "ready").eq("held_back", false),
       ]);
-      if (objectives.error || topics.error) throw new Error(`Couldn't read the course: ${(objectives.error ?? topics.error)!.message}`);
+      if (objectives.error || topics.error || materials.error) throw new Error(`Couldn't read the course: ${(objectives.error ?? topics.error ?? materials.error)!.message}`);
       const objectiveById = new Map(objectives.data.map((o) => [o.id, o]));
       const topicById = new Map(topics.data.map((t) => [t.id, t]));
       const survivor = <T extends { merged_into: string | null }>(byId: Map<string, T>, id: string): T | undefined => {
@@ -550,8 +659,18 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
       }
       const withoutQuestions = ids.filter((id) => !asked.has(id));
       if (!withoutQuestions.length) return { flagged, unknown, withoutQuestions };
-      if (await inCram(courseId)) return { flagged, unknown, withoutQuestions, note: CRAM_WRITES };
-      const started = await topUpAfterFlag(db, ownerId, courseId, withoutQuestions);
+      // A top-up writes only from material it may read; the rest (a weak spot added from the chat, say) are Claude's to write.
+      const readable = new Set(materials.data.map((m) => m.id));
+      const writable = (id: string) => {
+        const o = objectiveById.get(id)!;
+        return objectiveMaterialIds({ materialId: o.material_id, signals: (o.signals as unknown as ObjectiveSignal[] | null) ?? [] }).some((m) => readable.has(m));
+      };
+      const toWrite = withoutQuestions.filter(writable);
+      const needsQuestions = withoutQuestions.filter((id) => !writable(id));
+      if (!toWrite.length) return { flagged, unknown, withoutQuestions, note: NO_SOURCE.replace("(needsQuestions)", "(withoutQuestions)") };
+      const yours = needsQuestions.length ? ` ${NO_SOURCE.replace("these (needsQuestions)", `${needsQuestions.join(", ")}`)}` : "";
+      if (await inCram(courseId)) return { flagged, unknown, withoutQuestions, note: CRAM_WRITES + yours };
+      const started = await topUpAfterFlag(db, ownerId, courseId, toWrite);
       // The job itself holds on a spent daily budget (it goes `waiting`), which the hand-off can't
       // see; say so here rather than promising questions in a few minutes (owner, 2026-11-07).
       const held = started === "started" || started === "queued" || started === "busy" ? await checkBudget(db, ownerId, 0) : null;
@@ -563,42 +682,85 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
             : started === "no-model"
               ? "Orca has no AI connected, so it can't write questions for these yet."
               : "Orca will write questions for these with its next batch.";
-      return { flagged, unknown, withoutQuestions, note };
+      return { flagged, unknown, withoutQuestions, note: note + yours };
     },
 
     async setExam(courseId, exam): Promise<ExamLine | { error: string }> {
       if (!(await owns(courseId))) return { error: "No such course." };
-      const { data: topics, error: topicsError } = await db.from("topics").select("id").eq("owner_id", ownerId).eq("course_id", courseId).in("id", exam.topicIds.length ? exam.topicIds : ["00000000-0000-0000-0000-000000000000"]);
+      const askedTopics = exam.topicIds ?? [];
+      const { data: topics, error: topicsError } = await db.from("topics").select("id").eq("owner_id", ownerId).eq("course_id", courseId).in("id", askedTopics.length ? askedTopics : ["00000000-0000-0000-0000-000000000000"]);
       if (topicsError) throw new Error(`Couldn't read the topics: ${topicsError.message}`);
       const known = new Set((topics ?? []).map((t) => t.id));
-      const unknown = exam.topicIds.filter((id) => !known.has(id));
+      const unknown = askedTopics.filter((id) => !known.has(id));
       if (unknown.length) return { error: `These aren't topic ids in this course: ${unknown.join(", ")}. Use ids from course_state.` };
       // A scope names live objectives of this course (archived and merged ones are no longer live).
-      if (exam.scope?.objectives.length) {
-        const wanted = [...new Set(exam.scope.objectives.map((o) => o.objectiveId))];
+      const typeObjectives = (exam.scope?.problemTypes ?? []).flatMap((t) => t.objectiveIds);
+      if (exam.scope?.objectives?.length || typeObjectives.length) {
+        const wanted = [...new Set([...(exam.scope?.objectives ?? []).map((o) => o.objectiveId), ...typeObjectives])];
         const { data: live, error: liveError } = await db.from("objectives").select("id").eq("owner_id", ownerId).eq("course_id", courseId).neq("review", "archived").is("merged_into", null).in("id", wanted);
         if (liveError) throw new Error(`Couldn't read the objectives: ${liveError.message}`);
         const known = new Set((live ?? []).map((o) => o.id));
         const unknownObjectives = wanted.filter((id) => !known.has(id));
         if (unknownObjectives.length) return { error: `These aren't objective ids in this course: ${unknownObjectives.join(", ")}. Use ids from course_state (detail "full").` };
       }
+      // The materials a scope names are this course's, not removed.
+      const namedMaterials = [...new Set([...(exam.scope?.materialIds ?? []), ...(exam.scope?.problemTypes ?? []).flatMap((t) => t.materialIds), ...(exam.scope?.reservedMaterialId ? [exam.scope.reservedMaterialId] : [])])];
+      if (namedMaterials.length) {
+        const { data: known, error: knownError } = await db.from("materials").select("id, held_back").eq("owner_id", ownerId).eq("course_id", courseId).neq("status", "removed").in("id", namedMaterials);
+        if (knownError) throw new Error(`Couldn't read the materials: ${knownError.message}`);
+        const ids = new Set((known ?? []).map((m) => m.id));
+        const unknownMaterials = namedMaterials.filter((id) => !ids.has(id));
+        if (unknownMaterials.length) return { error: `These aren't material ids in this course: ${unknownMaterials.join(", ")}. Use ids from course_state's materials (detail "full").` };
+        // Only a held-back exam can be reserved: reserving is keeping it unread until it's sat.
+        const reserved = exam.scope?.reservedMaterialId;
+        if (reserved && !(known ?? []).find((m) => m.id === reserved)?.held_back) return { error: "scope.reservedMaterialId must be a held-back exam from course_state's vault." };
+      }
       // cramming and scope left out keep what the exam already has (false and null for a new one).
-      let kept: { cramming: boolean; scope: ExamScope | null } = { cramming: false, scope: null };
+      let kept: { cramming: boolean; scope: ExamScope | null; title?: string; date?: string; topicIds?: string[] } = { cramming: false, scope: null };
       if (exam.id) {
-        const { data: existing, error } = await db.from("exams").select("id, cramming, scope").eq("owner_id", ownerId).eq("course_id", courseId).eq("id", exam.id).maybeSingle();
+        const { data: existing, error } = await db.from("exams").select("id, title, date, topic_ids, cramming, scope").eq("owner_id", ownerId).eq("course_id", courseId).eq("id", exam.id).maybeSingle();
         if (error) throw new Error(`Couldn't read the exam: ${error.message}`);
         if (!existing) return { error: "No such exam in this course; use an id from course_state, or omit examId to add one." };
-        kept = { cramming: existing.cramming, scope: existing.scope as unknown as ExamScope | null };
+        kept = { cramming: existing.cramming, scope: existing.scope as unknown as ExamScope | null, title: existing.title, date: existing.date, topicIds: existing.topic_ids };
       }
+      const at = now();
+      const dayOf = dayKeyIn((await db.from("profiles").select("timezone").eq("owner_id", ownerId).maybeSingle()).data?.timezone ?? "UTC");
+      const today = dayOf(at.toISOString());
+      const title = exam.title ?? kept.title;
+      const date = exam.date ?? kept.date;
+      const topicIds = exam.topicIds ?? kept.topicIds;
+      if (title === undefined || date === undefined || topicIds === undefined) return { error: "A new exam needs title, date and topicIds." };
       const cramming = exam.cramming ?? kept.cramming;
-      const scope = exam.scope ?? kept.scope;
-      const row = { id: exam.id ?? crypto.randomUUID(), owner_id: ownerId, course_id: courseId, title: exam.title, date: exam.date, topic_ids: exam.topicIds, cramming, scope: scope as unknown as Json };
+      const merged = exam.scope ? mergeScope(kept.scope, exam.scope, { today, examDate: date, now: at.toISOString(), dayOf }) : kept.scope;
+      // A file pick never zeroes a weak spot or an unanchored objective of a topic the exam covers (protectScope).
+      let scope = merged;
+      let note: string | undefined;
+      if (merged?.materialIds?.length) {
+        const state = await courseState(courseId, { detail: "full" });
+        const guarded = protectScope(merged, (state?.objectives ?? []).map((l) => ({ id: l.id, topicId: l.topicId, materialIds: l.materialIds, weak: !NOT_WEAK.has(l.status as ObjectiveStatus) })));
+        scope = guarded.scope;
+        if (guarded.raised.length) note = `Kept ${guarded.raised.length} objective(s) at weight 1: weak spots or objectives no file teaches, in topics the exam covers, aren't excluded by the file pick (${guarded.raised.join(", ")}).`;
+      }
+      // Every change to the scope or budget is logged on it, with who made it.
+      scope = withHistory(kept.scope, scope, "claude", at.toISOString(), { before: kept.date, after: date });
+      const row = { id: exam.id ?? crypto.randomUUID(), owner_id: ownerId, course_id: courseId, title, date, topic_ids: topicIds, cramming, scope: scope as unknown as Json };
       const { error } = await db.from("exams").upsert(row);
       if (error) throw new Error(`Couldn't save the exam: ${error.message}`);
-      const at = now();
-      const today = dayKeyIn((await db.from("profiles").select("timezone").eq("owner_id", ownerId).maybeSingle()).data?.timezone ?? "UTC")(at.toISOString());
+      if (cramming) {
+        // One cram per course (owner, 2026-11-22): cram mode filters the course by one exam, so the others stop.
+        const { error: others } = await db.from("exams").update({ cramming: false }).eq("owner_id", ownerId).eq("course_id", courseId).neq("id", row.id).eq("cramming", true);
+        if (others) throw new Error(`Couldn't stop the course's other cram: ${others.message}`);
+      }
+      // The milestone (2026-11-30): entering or leaving a cram, else the exam set; as the app's store names them.
+      const logged = { source: "connector", provider: "connector", userId: ownerId, courseId, ids: { examId: row.id } } as const;
+      if (cramming && !kept.cramming) logEvent("info", "cram.enter", { ...logged, data: { via: "connector", days: wholeDays(today, date), hoursTotal: scope?.budget?.hours ?? null, materials: scope?.materialIds?.length ?? null } });
+      else if (!cramming && kept.cramming) {
+        const since = kept.scope?.budget?.since;
+        logEvent("info", "cram.stop", { ...logged, data: { via: "connector", daysIn: since ? wholeDays(dayOf(since), today) : null } });
+      } else logEvent("info", "exam.set", { ...logged, data: { via: "connector", cramming, removed: false } });
       const weekOut = new Date(at.getTime() + AGENDA_RULES.examWindowDays * 86_400_000).toISOString().slice(0, 10);
-      return { id: row.id, title: row.title, date: row.date, topicIds: row.topic_ids, cramming, scope, mode: examMode({ date: row.date, cramming }, today, weekOut) };
+      return { id: row.id, title: row.title, date: row.date, topicIds: row.topic_ids, cramming: cramming && row.date >= today, scope, mode: examMode({ date: row.date, cramming: cramming && row.date >= today }, today, weekOut), ...(note ? { note } : {}) };
     },
   };
+  return tools;
 }

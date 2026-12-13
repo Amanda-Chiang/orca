@@ -8,10 +8,15 @@ import { startUploadJob } from "./jobs/start";
 import type { Outcome } from "./materials";
 import { reply } from "./student";
 
-export async function uploadReply(db: OrcaSupabase, ownerId: string, outcome: Outcome): Promise<Response> {
+/** The stable reason code for a refused upload step, by its HTTP status. */
+export function uploadRefusal(status: number): string {
+  return status === 404 ? "no-course" : status === 409 ? "conflict" : status === 413 ? "too-large" : status === 415 ? "unsupported-type" : status === 422 ? "unreadable" : status === 429 ? "rate-limited" : status === 400 ? "invalid" : "error";
+}
+
+export async function uploadReply(db: OrcaSupabase, ownerId: string, outcome: Outcome, admissionId?: string): Promise<Response> {
   const { status, body } = outcome;
   if (status !== 200) return reply(status, body);
   const materialId = "duplicate" in body ? body.duplicate.id : "pages" in body ? body.material.id : null;
   if (!materialId) return reply(status, body);
-  return reply(status, { ...body, generation: await startUploadJob(db, ownerId, materialId) });
+  return reply(status, { ...body, generation: await startUploadJob(db, ownerId, materialId, admissionId) });
 }

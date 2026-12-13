@@ -4,15 +4,16 @@ import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { motion } from "motion/react";
 import { type CourseSchedule, type ReviewConfig, NO_SCHEDULE } from "@/lib/data";
-import { useOrca } from "@/lib/store";
+import { useCramming, useOrca } from "@/lib/store";
 import { BackButton } from "@/components/layout/BackButton";
 import { Screen } from "@/components/layout/Screen";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { ConfigRow, REVIEW_LABELS } from "@/components/config/ConfigRow";
 import { NotesForOrca } from "@/components/config/NotesForOrca";
-import { ClassMeetings, meetingProblem } from "@/components/config/ClassMeetings";
+import { ClassMeetings, FromGoogleCalendar, meetingProblem } from "@/components/config/ClassMeetings";
 import { ReviewDays } from "@/components/config/ReviewDays";
+import { CadenceAdvice } from "@/components/config/CadenceAdvice";
 import { DeleteCourse } from "@/components/config/DeleteCourse";
 import { classCadence } from "@/lib/mastery/review-days";
 import { fadeUp, stagger } from "@/lib/motion";
@@ -34,12 +35,16 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
   const router = useRouter();
   const { courses, configs, configOverrides, courseNotes, schedules, defaultConfig, hydrated, refresh } = useOrca();
   const course = courses.find((item) => item.slug === slug);
+  // Cram mode: every page of a cramming course is dark (owner, 2026-11-22).
+  const cram = useCramming(course?.id);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   /** The student changed the quick review's cadence by hand on this page: class times stop moving it. */
   const [quickSetByHand, setQuickSetByHand] = useState(false);
+  /** The review the student last changed: the pace advice gives the other one. */
+  const [changedKind, setChangedKind] = useState<"quick" | "deep">("quick");
 
   if (!course) {
     return (
@@ -91,7 +96,7 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
   };
 
   return (
-    <Screen bg="ocean" className="overflow-auto">
+    <Screen bg="ocean" className="overflow-auto" data-cram={cram ? "1" : undefined}>
       <header className="flex items-center gap-[12px] px-[24px] pt-[20px]">
         <BackButton href={`/course/${course.slug}`} />
         <div>
@@ -117,6 +122,7 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
                       row={config[key]}
                       onChange={(row) => {
                         if (key === "quick" && row.cadence !== config.quick.cadence) setQuickSetByHand(true);
+                        if (key !== "exam") setChangedKind(key);
                         changeConfig({ ...config, [key]: row });
                       }}
                     />
@@ -140,6 +146,15 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
                   </div>
                 ))}
               </motion.div>
+              <CadenceAdvice
+                courseId={course.id}
+                config={config}
+                changed={changedKind}
+                onUse={(pair) => {
+                  setQuickSetByHand(true);
+                  changeConfig({ ...config, quick: { ...config.quick, cadence: pair.quick }, deep: { ...config.deep, cadence: pair.deep } });
+                }}
+              />
               {!inheritsConfig && <Button size="sm" variant="ghost" className="self-start" onClick={() => change({ config: null })}>Use master review settings</Button>}
             </Card>
           </motion.div>
@@ -156,7 +171,6 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
           <Card className="flex flex-col gap-[8px] px-[20px] py-[20px]" tone="alice" lip={4}>
             <p className="text-[13px] font-bold uppercase tracking-[0.08em] text-wisteria-deep">Course override</p>
             <h2 className="text-[22px] font-bold leading-tight text-prussian">{course.name}</h2>
-            <p className="pt-[4px] text-[14px] font-medium leading-relaxed text-wisteria-deep">Review settings: {inheritsConfig ? "inheriting master settings" : "course override"}. Notes for Orca: {notes.trim() ? "set for this class" : "none for this class"}; your study preferences in Settings apply too.</p>
           </Card>
           <Card className="flex flex-col gap-[12px] px-[20px] pb-[22px] pt-[20px]">
             <div className="flex flex-col gap-[4px]">
@@ -164,6 +178,7 @@ export default function CourseSettingsPage({ params }: PageProps<"/course/[slug]
               <p className="text-[14px] font-medium text-wisteria-deep">When this class meets each week. A twice-a-week or weekly review lands the day before class unless you pick its days in the review settings.</p>
             </div>
             <ClassMeetings meetings={schedule.meetings} onChange={changeMeetings} />
+            <FromGoogleCalendar course={course} meetings={schedule.meetings} onChange={changeMeetings} />
           </Card>
           <DeleteCourse
             course={course}

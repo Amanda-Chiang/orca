@@ -22,11 +22,12 @@ const EDGE: Record<RelationType, { stroke: string; dash?: string; width: number;
   related: { stroke: "var(--color-link-related)", width: 1.5 },
 };
 
-const NODE: Record<TopicStrength, { fill: string; stroke: string; dash?: string; glyph: string }> = {
+const NODE: Record<TopicStrength, { fill: string; stroke: string; glyph: string }> = {
   strong: { fill: "var(--color-good-tint)", stroke: "var(--color-good)", glyph: "var(--color-good-deep)" },
   developing: { fill: "var(--color-warn-tint)", stroke: "var(--color-warn)", glyph: "var(--color-warn-deep)" },
   fragile: { fill: "var(--color-bad-tint)", stroke: "var(--color-bad)", glyph: "var(--color-bad-deep)" },
-  unverified: { fill: "var(--color-parchment)", stroke: "var(--color-periwinkle-deep)", dash: "4 4", glyph: "none" },
+  // Nothing answered or flagged: a calm solid disc, neither good nor bad (owner, 2026-11-24).
+  unverified: { fill: "var(--color-alice)", stroke: "var(--color-periwinkle-deep)", glyph: "none" },
 };
 
 const LABEL_T = [0.75, 0.58, 0.9, 0.42, 0.26, 0.98, 0.1] as const;
@@ -62,7 +63,8 @@ function Glyph({ strength, r }: { strength: TopicStrength; r: number }) {
 
 type View = { x: number; y: number; w: number; h: number };
 
-export function TopicGraph({ graph, onOpen }: { graph: Graph; onOpen: (topicId: string) => void }) {
+/** `muted`: topics not on the exam being crammed for (owner, 2026-11-22), faint until they or a neighbour are hovered. */
+export function TopicGraph({ graph, onOpen, muted = null, raiseZoom = false }: { graph: Graph; onOpen: (topicId: string) => void; muted?: ReadonlySet<string> | null; raiseZoom?: boolean }) {
   const full = useMemo<View>(() => ({ x: 0, y: 0, w: graph.width, h: graph.height }), [graph.width, graph.height]);
   // Starts fitted; the page remounts this (key) when the graph's size changes.
   const [view, setView] = useState<View>(full);
@@ -240,7 +242,7 @@ export function TopicGraph({ graph, onOpen }: { graph: Graph; onOpen: (topicId: 
 
         <motion.g variants={stagger(0.05, 0.03)} initial="hidden" animate="show">
           {nodes.map((n) => (
-            <TopicNode key={n.topic.id} node={n} active={hover === n.topic.id} dim={neighbours !== null && !neighbours.has(n.topic.id)} onHover={setHover} onOpen={openNode} onDragStart={startNodeDrag} />
+            <TopicNode key={n.topic.id} node={n} active={hover === n.topic.id} dim={neighbours !== null && !neighbours.has(n.topic.id)} faint={!!muted?.has(n.topic.id) && !neighbours?.has(n.topic.id)} offExam={!!muted?.has(n.topic.id)} onHover={setHover} onOpen={openNode} onDragStart={startNodeDrag} />
           ))}
         </motion.g>
 
@@ -319,14 +321,15 @@ export function TopicGraph({ graph, onOpen }: { graph: Graph; onOpen: (topicId: 
         </div>
       )}
 
-      <div className="absolute bottom-[20px] right-[20px]">
+      {/* Raised in cram mode, where the page's nav floats at the bottom right. */}
+      <div className={`absolute right-[20px] ${raiseZoom ? "bottom-[96px]" : "bottom-[20px]"}`}>
         <ZoomControls onZoomOut={() => zoom(1.25)} onZoomIn={() => zoom(0.8)} onFit={() => setView(full)} />
       </div>
     </div>
   );
 }
 
-function TopicNode({ node: n, active, dim, onHover, onOpen, onDragStart }: { node: GraphNode; active: boolean; dim: boolean; onHover: (id: string | null) => void; onOpen: (id: string) => void; onDragStart: (node: GraphNode, event: React.PointerEvent<SVGGElement>) => void }) {
+function TopicNode({ node: n, active, dim, faint, offExam, onHover, onOpen, onDragStart }: { node: GraphNode; active: boolean; dim: boolean; faint: boolean; offExam: boolean; onHover: (id: string | null) => void; onOpen: (id: string) => void; onDragStart: (node: GraphNode, event: React.PointerEvent<SVGGElement>) => void }) {
   const style = NODE[n.strength];
   const id = n.topic.id;
   return (
@@ -339,6 +342,7 @@ function TopicNode({ node: n, active, dim, onHover, onOpen, onDragStart }: { nod
       tabIndex={0}
       aria-label={`${n.topic.name}, ${STRENGTH_LABEL[n.strength]}: ${topicSummary(n)}`}
       className="cursor-grab outline-none active:cursor-grabbing"
+      data-off-exam={offExam ? "1" : undefined}
       style={{ opacity: dim ? 0.3 : 1, transition: "opacity 150ms" }}
       onPointerEnter={() => onHover(id)}
       onPointerLeave={() => onHover(null)}
@@ -348,10 +352,11 @@ function TopicNode({ node: n, active, dim, onHover, onOpen, onDragStart }: { nod
       onClick={() => onOpen(id)}
       onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onOpen(id))}
     >
-      <g id={`topic-art-${id}`} transform={`translate(${n.x} ${n.y})`}>
+      {/* Faint on its own group: the entrance animation drives the outer group's opacity. */}
+      <g id={`topic-art-${id}`} transform={`translate(${n.x} ${n.y})`} opacity={faint ? 0.25 : 1} style={{ transition: "opacity 150ms" }}>
         {n.usedIn > 0 && <circle r={n.r + 5} fill={style.fill} opacity={0.6} />}
         {active && <circle r={n.r + 4} fill="none" stroke="var(--color-wisteria-deep)" strokeWidth={2} data-part="topic-ring" />}
-        <circle r={n.r} fill={style.fill} stroke={style.stroke} strokeWidth={2.5} strokeDasharray={style.dash} />
+        <circle r={n.r} fill={style.fill} stroke={style.stroke} strokeWidth={2.5} />
         <Glyph strength={n.strength} r={n.r} />
         <text textAnchor="middle" fontSize={11} fontWeight={n.usedIn > 0 ? 700 : 600} fill="var(--color-prussian)">
           {n.lines.map((line, i) => (

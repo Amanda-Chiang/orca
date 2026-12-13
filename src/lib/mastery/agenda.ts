@@ -72,7 +72,7 @@ export interface AgendaInput {
   /** objectiveId → weight for every objective in `mastery` (see `agendaWeights`). */
   weights: ReadonlyMap<string, number>;
   config: ReviewConfig;
-  /** When the class meets and the student's review days: "Twice a week" and "Weekly" fall on those weekdays (`reviewWeekdays`). */
+  /** When the class meets and the student's review days: "3 times a week", "Twice a week" and "Weekly" fall on those weekdays (`reviewWeekdays`). */
   schedule: CourseSchedule;
   /** Finished sessions (any course; filtered here). */
   results: readonly QuizResult[];
@@ -103,7 +103,7 @@ export function examInWindow(
   currentTopic: (topicId: string) => string = (id) => id,
 ): { topicIds: readonly string[] } | null {
   const next = exams
-    .filter((e) => e.courseId === courseId && (e.cramming || (e.date >= today && addDays(e.date, -AGENDA_RULES.examWindowDays) <= today)))
+    .filter((e) => e.courseId === courseId && e.date >= today && (e.cramming || addDays(e.date, -AGENDA_RULES.examWindowDays) <= today))
     .sort((a, b) => Number(!!b.cramming) - Number(!!a.cramming) || a.date.localeCompare(b.date))[0];
   return next ? { topicIds: [...new Set(next.topicIds.map(currentTopic))] } : null;
 }
@@ -130,7 +130,7 @@ export function agendaWeights(objectiveIds: Iterable<string>, computed: Readonly
 }
 
 /** Without review weekdays, a cadence rolls on this many days from the last review finished. */
-const CADENCE_DAYS = { Daily: 1, "Twice a week": 3, Weekly: 7 } as const;
+const CADENCE_DAYS = { Daily: 1, "3 times a week": 2, "Twice a week": 3, Weekly: 7 } as const;
 
 /** The latest day on or before `day` that falls on one of `weekdays`. */
 function onOrBefore(day: string, weekdays: readonly Weekday[]): string {

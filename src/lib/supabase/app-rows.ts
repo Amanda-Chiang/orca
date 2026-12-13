@@ -49,7 +49,7 @@ const jsonValue = (v: object) => v as NonNullable<Json>;
 
 /* ── Course settings (read and written whole; checked on both sides) ── */
 
-const ReviewRowSchema = z.object({ duration: z.enum(["5 min", "10 min", "15 min", "30 min", "1 hour", "3 hours", "10 hours"]), cadence: z.enum(["Daily", "Twice a week", "Weekly", "1 wk before exam", "Never"]) });
+const ReviewRowSchema = z.object({ duration: z.enum(["5 min", "10 min", "15 min", "30 min", "1 hour", "3 hours", "10 hours"]), cadence: z.enum(["Daily", "3 times a week", "Twice a week", "Weekly", "1 wk before exam", "Never"]) });
 export const ReviewConfigSchema = z.object({ quick: ReviewRowSchema, deep: ReviewRowSchema, exam: ReviewRowSchema });
 
 const WeekdaySchema = z.literal([0, 1, 2, 3, 4, 5, 6]);
@@ -76,7 +76,7 @@ export function defaultsToRow(config: ReviewConfig) {
 
 /* ── Courses ── */
 
-export function courseToRow(c: Course, config: ReviewConfig | null, schedule: CourseSchedule | null): Omit<Row<"courses">, "owner_id" | "created_at" | "orca_notes" | "deleted_at"> {
+export function courseToRow(c: Course, config: ReviewConfig | null, schedule: CourseSchedule | null): Omit<Row<"courses">, "owner_id" | "created_at" | "orca_notes" | "deleted_at" | "structure_revision" | "upload_sequence"> {
   return {
     id: c.id,
     slug: c.slug,
@@ -107,6 +107,8 @@ export function topicToRow(t: Topic, sortOrder: number): StructureRow<"topics"> 
     summary: t.summary ?? null,
     source: jsonValue(t.source ?? []),
     archived_with_material: t.archivedWithMaterial === true,
+    // Only when set: the browser never sends it, so its saves leave the column alone.
+    added_by: t.addedBy ?? null,
   };
 }
 
@@ -122,6 +124,7 @@ export function topicFromRow(r: Row<"topics">): Topic {
     ...(r.summary !== null ? { summary: r.summary } : {}),
     ...(Array.isArray(r.source) && r.source.length ? { source: r.source as unknown as NonNullable<Topic["source"]> } : {}),
     ...(r.archived_with_material ? { archivedWithMaterial: true as const } : {}),
+    ...(r.added_by === "connector" ? { addedBy: "connector" as const } : {}),
   };
 }
 
@@ -140,6 +143,7 @@ export function objectiveToRow(o: Objective): StructureRow<"objectives"> {
     archived_with_material: o.archivedWithMaterial === true,
     uncertain: json(o.uncertain ?? null),
     signals: jsonValue(o.signals),
+    added_by: o.addedBy ?? null,
   };
 }
 
@@ -158,6 +162,7 @@ export function objectiveFromRow(r: Row<"objectives">): Objective {
     ...(r.archived_with_material ? { archivedWithMaterial: true as const } : {}),
     ...(r.uncertain !== null ? { uncertain: r.uncertain as unknown as NonNullable<Objective["uncertain"]> } : {}),
     signals: r.signals as unknown as ObjectiveSignal[],
+    ...(r.added_by === "connector" ? { addedBy: "connector" as const } : {}),
   };
 }
 
@@ -194,11 +199,14 @@ export function questionToRow(q: QuizQuestion, topicId: string, sortOrder: numbe
     exact: q.exact ?? null,
     rubric: json(q.rubric ?? null),
     explanation: q.explanation,
+    option_notes: q.optionNotes ?? null,
+    hints: q.hints ?? null,
     anchor: json(q.anchor ?? null),
     figure: json(q.figure ?? null),
     material_id: q.materialId ?? null,
     deep: q.deep ?? false,
     source: q.source ?? "orca",
+    unanchored: q.unanchored ?? false,
   };
 }
 
@@ -215,17 +223,20 @@ export function questionFromRow(r: Row<"questions">): QuizQuestion {
     ...(r.exact !== null ? { exact: r.exact } : {}),
     ...(r.rubric !== null ? { rubric: r.rubric as unknown as AnswerRubric } : {}),
     explanation: r.explanation,
+    ...(r.option_notes !== null ? { optionNotes: r.option_notes } : {}),
+    ...(r.hints !== null ? { hints: r.hints } : {}),
     ...(r.anchor !== null ? { anchor: r.anchor as unknown as NonNullable<QuizQuestion["anchor"]> } : {}),
     ...(r.figure !== null ? { figure: r.figure as unknown as NonNullable<QuizQuestion["figure"]> } : {}),
     ...(r.material_id !== null ? { materialId: r.material_id } : {}),
     objectiveId: r.objective_id,
     ...(r.deep ? { deep: true } : {}),
     ...(r.source === "claude" ? { source: "claude" as const } : {}),
+    ...(r.unanchored ? { unanchored: true as const } : {}),
   };
 }
 
 /** A finished (or failed) run as the job saves it; its Trigger.dev job id, a top-up's request (objective_ids) and when it was claimed (started_at) are left as they are. */
-export function runToRow(r: PipelineRun): Omit<StructureRow<"pipeline_runs">, "job_id" | "objective_ids" | "started_at" | "deep_minutes"> {
+export function runToRow(r: PipelineRun): Omit<StructureRow<"pipeline_runs">, "job_id" | "objective_ids" | "started_at" | "deep_minutes" | "phase" | "execution_token" | "protocol_version" | "structure_committed_at"> {
   return {
     id: r.id,
     material_id: r.materialId,
@@ -248,6 +259,9 @@ export function runToRow(r: PipelineRun): Omit<StructureRow<"pipeline_runs">, "j
 
 export function runFromRow(r: Row<"pipeline_runs">): PipelineRun {
   return {
+    ...(r.protocol_version ? { protocolVersion: r.protocol_version } : {}),
+    ...(r.structure_committed_at ? { structureCommittedAt: r.structure_committed_at } : {}),
+    ...(r.phase ? { phase: r.phase } : {}),
     id: r.id,
     kind: r.kind as NonNullable<PipelineRun["kind"]>,
     courseId: r.course_id,
@@ -284,7 +298,7 @@ type SavedRow<K extends keyof Tables> = StructureRow<K> | (Partial<StructureRow<
 
 export interface StructureRows {
   /** Only the server's jobs save runs (students can't write them). */
-  runs?: Omit<StructureRow<"pipeline_runs">, "job_id" | "objective_ids" | "started_at" | "deep_minutes">[];
+  runs?: Omit<StructureRow<"pipeline_runs">, "job_id" | "objective_ids" | "started_at" | "deep_minutes" | "phase" | "execution_token" | "protocol_version" | "structure_committed_at">[];
   topics?: SavedRow<"topics">[];
   objectives?: SavedRow<"objectives">[];
   relations?: SavedRow<"relations">[];

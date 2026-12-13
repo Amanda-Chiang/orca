@@ -18,6 +18,20 @@ links), **Next** (the next step), **Notes** (only explanations or decisions the 
 A few bullets each; no restating the plan, no long background, no option surveys. Answer a
 question directly first, then stop.
 
+## Staged upload processing (opt-in 2026-11-10; on in production since 2026-11-29)
+
+`ORCA_UPLOAD_PIPELINE=staged` routes uploads through parallel preparation → per-course ordered
+structure → parallel coordinated questions. The code's default is still legacy; **production runs
+staged since 2026-11-29** (the database gate `pipeline_control.enabled` on, and the flag set on
+Vercel Production and Trigger.dev Prod). The three must agree: the 2026-11-25/29 mismatches stalled
+queues (a staged worker skips legacy runs) or failed uploads ("Staged pipeline is not enabled",
+"Legacy worker disabled after staged cutover"); a Vercel flag change needs a redeploy. Read `docs/UPLOAD-PIPELINE.md`
+for the call path, durable-state rationale, test commands, explicit backfill/enable procedure and
+rollback constraints before changing workers or enabling it. Core code is `src/lib/server/staged/`;
+folder and Canvas ingestion share manifest ordering. Never send protocol-2 runs to legacy workers.
+Tests use disposable schema-only databases (`test:uploads:db`, `test:uploads:integration`), not a
+reset of the owner's local stack. No measured production speedup is implied.
+
 ## Start here (handoff, updated 2026-11-04)
 
 **Who it's for.** A college student who wants to actually master their classes, not cram. They
@@ -33,8 +47,11 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   gate below; merging into `main` is the deploy (Deploy, below). Never commit straight to `main`.
   `phase-4` was the shared working branch until then (PRs #1–#7 came from it); others may still push
   there, so never force-move it, and don't base new work on it (it carries unrelated commits).
-  `backend-implementation` is the **production branch** Vercel (project `orca`,
-  https://orca.us.com since 2026-11-10; the vercel.app address still serves) builds; only the Deploy workflow pushes it. **Commit as whoever is running you**
+  `backend-implementation` is the **production branch**: the Deploy workflow pushes it (nobody else
+  does) and deploys it to Vercel (project `orca`,
+  https://orca.us.com since 2026-11-10) with the
+  Vercel CLI. Since 2026-11-22 the repository is `Amanda-Chiang/orca` and the Vercel project has no
+  Git connection, so Vercel builds nothing by itself and there are no branch previews. **Commit as whoever is running you**
   (the machine's git config; never pass `-c user.name/user.email`). Vercel refuses to build a
   commit whose author email isn't on the owner's GitHub account, but it only checks the commit at
   the top of `backend-implementation`, and the Deploy workflow authors that merge commit as the
@@ -69,8 +86,11 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
     `src/lib/server/notes.ts`); jobs screen them again when they load them.
   - **Exams** have their own table (each course's exams, dates, optional topics), edited with
     "Edit Exams" on the course page; they show on the calendar and drive the exam cadences.
-  - Homework reflection is a text box on the upload page; the calendar shows scheduled reviews,
-    has a course filter and expanding weeks.
+  - Homework reflection is a text box on the upload page; the calendar (2026-11-24, owner) has
+    Week and Month views, colour = course (`src/lib/course/colors.ts`, shared with /progress) and
+    shape = type (exam solid, homework outlined, quick review a dot, dive a ring), a day pop-up for
+    "+n more", and a Filter pop-up by course and type combined (`src/lib/course/calendar-view.ts`;
+    view and filter kept in the URL).
 - **Since 2026-10-18** (details in `docs/BACKEND-ROADMAP.md` §2 and the plan docs): handwritten
   and scanned PDF pages read from their images, figures on typed slides described; thumbs up/down
   on questions (a thumbs down skips and replaces it, its note feeds question writing); unfinished
@@ -112,9 +132,156 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   `src/components/ui/MathText.tsx`); question validation refuses math that doesn't render, and exact
   answers stay plain text.
 - **Since 2026-11-10: cram mode** (contract `docs/superpowers/specs/2026-11-10-cram-mode-contracts.md`; branch
-  `cram-mode`): an exam is *cramming* (a flag, from the exam card or `set_exam`) or within the 7-day window; Claude
+  `cram-mode`): an exam is *cramming* (a flag, from Enter cram mode or `set_exam`) or within the 7-day window; Claude
   writes and grades during a cram, Orca stores, counts and schedules (connector v0.4, rules v4, migration
   `20261110130000`); past and practice exams are held back for a practice test. Details under "What exists".
+- **Since 2026-11-22: Orca as the tutor's memory and exam map** (plan
+  `docs/superpowers/plans/2026-11-22-tutor-memory-and-exam-map.md`; owner: Claude teaches, Orca makes sure it knows
+  what's on the exam, where the student is and what happened last time; connector-first, the app is setup and a
+  dashboard). Phase 1 is built (connector v0.5, twelve tools, no migration): `vault_material` gives the student's
+  Claude a held-back exam's pages for planning, marked do-not-reveal (hidden from the student isn't hidden from the
+  tutor; `src/lib/server/connector/vault-material.ts`); `scope.reservedMaterialId` keeps one exam unread even by
+  Claude until it's sat timed (`forMock`); `scope.problemTypes` is the exam map Claude writes (the kinds of problem
+  the past exams ask, each with its objectives and the exams it's on; `src/lib/course/exam-map.ts` orders them by
+  recurrence and marks fewer than three exams uncertain); `scope.rules` holds the exam's rules. The cram page shows
+  them ("What the exam asks", `cram-exam-map`) and a Reserve toggle per vault file. Phase 2 is built too: the
+  session record (`study_sessions`, migration `20261122090000`, server-write only; tool `log_session`, thirteen tools;
+  `course_state.lastSession`; `GET /api/study-log`; the cram page's "Where you left off", `cram-last-session`): a
+  sitting's minutes count as study (the larger of what Claude logged and the estimate from its evidence, per day)
+  and its bookmark and ordered next steps open the next chat. Phase 3 is built: readiness by kind of problem
+  (`problem_attempts`, migration `20261122100000`; tool `log_problem`, fourteen tools; `course_state.readiness`,
+  `src/lib/course/readiness.ts`: ready only after a cold solve, `measured` from the reserved exam's sitting); once
+  an exam has a map the cram plan's units are its kinds of problem (`plan.unit`, `typePlanTopics`). Phase 4 is
+  built: the tutor playbook (`PLAYBOOK`, the last part of the connector's `INSTRUCTIONS`; the owner's corrections
+  as standing rules for the student's Claude). Small fixes built alongside: exact answers with units graded by
+  value and unit (`quantityOf`), "I don't know" as a miss on choice and exact questions (`isDontKnow`),
+  `course_state` `detail: "weak"`, and `scope.history` (who changed the scope or budget, and what;
+  `src/lib/course/scope-history.ts`). The plan lists what wasn't built and why.
+- **Since 2026-11-25: courses and preferences from the chat** (owner; connector v0.6, sixteen tools, no migration):
+  `set_course` creates a course (no `courseId`; same slug, island look and map spot as the app, review settings
+  inherited; a live course with the same name is refused with its id) or changes its name (the slug stays), schedule
+  (class times and review days; a part left out keeps the stored one, null clears) and Notes for Orca. No delete from
+  the chat. Claude confirms the name before creating and never creates one unasked. `set_preferences` sets the
+  account's Notes for Orca and marker description (`profiles.orca_notes`, `marker_notes`); `course_state` with no
+  course returns them as `preferences`. `course_state` for a course always carries `notes` (account and course, the
+  course's winning), which the instructions tell Claude to follow. Every note is screened as Settings screens it
+  (`screenNotes` in `src/lib/server/notes.ts`, shared with the routes) and again when read. Server code
+  `src/lib/server/connector/set-course.ts`, `preferences.ts`; `createCourse` in `src/lib/server/courses.ts` is
+  shared with the Canvas import.
+- **Since 2026-12-11: weak spots, review settings and the calendar from the chat** (owner; connector v0.7,
+  eighteen tools; plan `docs/superpowers/plans/2026-12-11-connector-weak-spots-and-settings.md`): `add_weak_spots`
+  adds a weak spot the course has no objective for, on the AI's own (no confirm), under an existing topic or a new one
+  made with it (`planWeakSpots` in `src/lib/course/weak-spots.ts`: matched by name, a live match is flagged instead, a
+  rejected one refused), stored proposed, inferred and `added_by = 'connector'` (topics and objectives, migration
+  `20261211090000`), then flagged (struggled by default); at most 20 a course a day (`LIMITS.weakSpotsPerDay`). No material teaches them, so Claude writes their questions (`add_questions`, unanchored): Orca starts no top-up for an objective no readable material teaches (`flag_check` says so, `next_questions` answers `needsQuestions`). Review
+  lists them under "From your AI chats" (`pendingReview().fromChat`, `data-part="from-chat"`, rows `chat-spot`) with Keep
+  (`keepChatSpot`) and Delete (`deleteChatSpot`, the rejection); the Objectives page labels them "From your AI chat".
+  `set_preferences.reviewDefaults` and `set_course.review` (null inherits) set review settings; `course_state` returns
+  `review { config, inherited }` and, with no course, `preferences.reviewDefaults`. `calendar` reads every course's
+  exams, due dates, class meetings and review and dive days (following each course's cadence, as the agenda does) for a range (default today + 30 days, at most 92;
+  `src/lib/calendar/days.ts`, `src/lib/server/connector/calendar.ts`). Assumptions in `docs/TO-DISCUSS.md`.
+- **Since 2026-12-12: review, topics and the study timer from the chat** (owner; connector v0.8, twenty-one tools):
+  `edit_topics` (confirm, reject, restore, rename, merge) and `edit_objectives` (confirm, reject, restore, merge) apply
+  the app's own review operations through `applyTopicEdits` (`src/lib/course/topic-edits.ts`; a chat weak spot is kept or
+  deleted as Review does), in order and all or nothing, saved through `save_structure`
+  (`src/lib/server/connector/edit-structure.ts`). `course_state` carries `toReview` (`reviewList` in
+  `src/lib/course/review.ts`: new topics, possible duplicates, weak spots from chats) and `timer` (the running study timer
+  with its minutes). `study_timer` (start, stop, discard, status) is the app's timer: `timerAction` in
+  `src/lib/server/study-timer.ts` serves both it and `POST /api/study-timer`. The instructions have Claude change
+  structure only as the student decides (a merge or reject confirmed first) and offer the timer once when a sitting starts.
+- **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
+  while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
+  so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its
+  pages (Path, List, Atlas, the cram page, uploads & review, objectives, settings) are dark below the light top bar (`AppShell cram`, or `data-cram` on the cram page's Screen; `[data-cram]` in
+  `globals.css` redefines the light tokens), the due sidebar goes (`AppShell sidebar={false}`), the course's to-do
+  cards drop out everywhere (`useTodos`; the home count and the calendar's reviews too), the warm-up and the
+  course-wide Dive in pill hide (topic dives stay, exam topics only), Path has a Weak spots / Exam / All switch (`path-cram-view`, Exam by default), Path and List show the exam's topics ("Show N
+  other topics": faint, `data-off-exam`, not playable), the Atlas draws the others faint until a neighbour is
+  hovered (`TopicGraph muted`), the red (`cram` token) CRAM MODE banner (`CramBanner`, `data-part="cram-banner"`) sits on top, the nav (calendar, add material, the course's settings) floats at the bottom right, the top bar over those pages is the blue of cram mode's path rims (`alice-deep` under its tokens), the logo's orca keeps its colours (`orca-body`, `orca-belly`), the dive covers the whole window, the home island (the rim of a not-started topic on cram mode's path, a purple ring inside it and a dark centre, `Island cram`) and its name take the dark look with the path's pulsing halo behind (`island-halo`, the spot `data-cramming`), the sidebar opens with a red cram card per cramming course (`CramCards`, `data-part="cram-card"`: the course, the exam, days left, % of its objectives verified, to the cram page), and the calendar marks the crammed exam red, with a Cramming key and "· cramming" in the filter. One exam per course crams at a time
+  (the store's `updateExam` and the connector's `set_exam`). Assumptions in `docs/TO-DISCUSS.md`; e2e
+  `e2e/cram-immersive.spec.ts`.
+- **Leaving cram mode and the day's welcome** (2026-11-25, owner; branch `cram-exit-results`): Stop cramming (banner or
+  cram page) opens the cram's results, `/course/<slug>/cram?ended=<examId>&at=<stop time>` (`cram-results`, still
+  dark, the top bar too: `CramResults` + `useCramResults` cover only the cram, from `budget.since` to `at`: time
+  studied against the hours planned through that day, % ready and objectives verified at the start and at Stop
+  (mastery replayed from the evidence log at each end; readiness from the attempts before each), what moved per
+  topic, the days, and "Since the cram started" by source (`useStudyDays` `until`); then "What the exam asks"), which save `cramming: false` on arrival, only when reached through Stop
+  (`src/lib/cram-exit.ts`), so a reload or bookmark can't end a cram. Leaving them (Back, `cram-results-back`) plays the
+  dive back up and the bubbles on the next page with an `AppShell` (`CramCurtain arrive`). The first time the cram page
+  shows the plan on a day it opens on the day's welcome (`cram-welcome`: "Welcome to your cram" / "Welcome back", day N
+  of M, `plan.line`, Start study timer (`cram-welcome-timer`) and See the full plan (`cram-welcome-go`, opens the tabs)
+  beside the heading, the Today card as "Today's focus" beside "Cram with Claude, track it here"
+  (`cram-welcome-claude`: Connect Claude until a token exists, See your progress), then the schedule); seen-for-the-day is kept in this browser (`orca.cramWelcome.<courseId>`). e2e students have it off unless
+  `test.use({ cramWelcome: true })`. Assumptions in `docs/TO-DISCUSS.md`.
+- **List view History** (2026-11-25, owner; branch `list-history`): each List row's History opens `TopicHistory`, the
+  topic's attempts per objective, newest first (Orca questions, connector answers, Claude's work), with result, date,
+  the display percent before → after (`objectiveHistory` in `src/lib/mastery/history.ts`, replayed from the evidence),
+  and flags, marks and signals as marker rows; a row opens to the question, the student's answer, the key and the
+  rubric grader's note. App answers now send `response` (and for rubric answers `graderNote` and `errorType`) to
+  `POST /api/evidence`; `evidence_events.grader_note` (migration `20261125090000`) holds the note, never folded.
+- **Flags in List and Review** (2026-12-13, owner; branch `flag-topics`): the List view's tabs became a drop-down
+  (`list-view`: All topics, every topic flagged or not; All weak spots; Current weak spots; Previous), each row has a
+  flag (`FlagButton`, `src/components/course/FlagButton.tsx`, `IconFlag`) and "N objectives" opening them under the row
+  with a flag and Reject each; Review's new topics, their objectives and the AI chats' weak spots have the same flag.
+  A topic's flag is filled when all its objectives are weak spots (`isWeakSpot`), half-filled when some are; tapping an
+  empty or half-filled one flags the rest (`manual` flags), a filled one asks first, then un-flags its weak spots: an `unflag` evidence event
+  (mastery rules v6, `applyUnflag`: out of rotation, credit kept; migration `20261213100000`, `POST /api/evidence`).
+  Assumptions in `docs/TO-DISCUSS.md`.
+- **After a wrong answer** (2026-11-22, owner; `src/lib/quiz/after-miss.ts`, `src/components/quiz/AfterMiss.tsx`): the
+  miss is recorded at once, then the solution waits: a second try (practice only, nothing recorded; `retry-prompt`,
+  `show-solution`), then "What went wrong?" chips beside the key (shown against the grader's `errorType`, not saved;
+  `spot-mistake`, `spot-skip`), then the Feedback card. A miss also slots another question on the same objective 3
+  questions later, which counts. e2e specs pass a miss with `pastMiss(page)`. Assumptions in `docs/TO-DISCUSS.md`.
+- **Notes on wrong options** (2026-11-29, owner; branch `option-notes`): choice questions carry `optionNotes`, one per
+  option in the options' order (`""` for the right one): to a student who picked that wrong option, the belief behind it
+  and the fact that corrects it (`questions.option_notes`, migration `20261129090000`, a check keeps it aligned with
+  `options` and off short answers). After a miss the Feedback card leads with the note of each wrong option the student
+  submitted (`feedback-pick-note`; a second-try tap left by Show solution isn't one), the List view's History shows it
+  ("About your pick"), and the connector's key lists them and `check_answer`'s feedback ends with the picked one's.
+  Notes move with their options when shuffled (`shuffleChoices`). Written by the generate step (`QUIZ_RUBRIC` and
+  `docs/QUIZ-RUBRIC.md` #10–11: the explanation names the step that connects the givens to the answer) and by Claude
+  (`add_questions`); validated like every generated string (`optionNoteFields` in `src/lib/pipeline/run.ts`). A
+  malformed set costs only the notes in the pipeline (`pipeline.option-notes-dropped` log line; not the run's dropped
+  list, which the upload card shows as "left out") and is refused with its reason from Claude. Older questions have none.
+- **Hints** (2026-12-01, owner): questions carry up to three `hints` (`questions.hints`, migration `20261201090000`),
+  written in the same call as the question (the formula or rule to start from, then the next step, the last close to the
+  answer). The quiz's Hint button (`QuestionHints`, `data-part="hint"`) opens them one at a time before answering, and
+  the answer after any of them is sent as `help: "hint"` (half credit under rules v4; no rules change). A bad set costs
+  only the hints in the pipeline (`hintsProblem`, `pipeline.hints-dropped`) and is refused from Claude (`add_questions`).
+  Older questions get hints, and choice questions their wrong-option notes, from `npm run backfill:question-help`
+  (`src/lib/pipeline/backfill-help.ts`, one call per 10 questions of a course, metered as `top-up` / step
+  `backfill-help`; counts only unless `--apply`; fills only empty columns, so it can be rerun). Run it against
+  production once the migration is deployed (hosted env vars as in the script's header).
+- **Your progress and the study timer** (2026-11-22, branch `study-time`): `/progress` (nav item "Your progress", a link in
+  the home stats popover) adds up every minute studied: finished sessions in Orca, Claude's connector stretches and
+  logged sittings, and the study timer, counted once where they overlap in a course (`src/lib/course/study-time.ts`);
+  tiles, the last two weeks stacked by course color (`study-*` tokens in `globals.css`), sources, and each exam's time
+  since the exam before it. The timer (`study_timers`, migration `20261123090000`, server-write only through
+  `POST /api/study-timer`; `GET /api/study-time`) runs one at a time, counts at most 4 hours, and floats as a pill
+  (`src/components/study/StudyTime.tsx`); a course page has Start study session. The cram plan counts the same minutes
+  (`useStudyDays` scoped to the course from the cram's start, a running timer included), and the cram page's Your
+  Progress uses the same tiles, source colors and timer (`src/components/study/StudyParts.tsx`); the connector's
+  `course_state` still counts only Orca and Claude time.
+- **Uploads, 2026-11-24 (owner; branch `upload-improvements`):** no daily upload limit (the 20 files a day of decision 10
+  is gone, migration `20261124140000`; pages and tokens a day still bound model work) and **no duplicate check for
+  files** (every file is a new copy: the add-material page sends `again: true`; pasted text, web and Canvas still
+  skip what's already there; the duplicate UI is commented out). Uploads can be renamed (the part before the
+  extension; `PATCH /api/materials/:id`, screened like notes, `src/lib/material/rename.ts`), deleted from any card
+  state behind one pop-up (`DeleteUploadDialog`), and each finished card lists what it added (`WhatItAdded`, reject
+  topics/objectives there). Card actions sit top right; Stop acts at once; Try again/Stop/Pause/Resume follow the run
+  live. Staged fixes: `pipeline_snapshot` is ordered (topic positions followed heap order; migration
+  `20261124120000`), waiting says "held by other calls" vs "used up" (`20261124130000`), a file uploaded again after
+  its copy was deleted gets its own run (`20261124150000`), one inline loop per student with back-off and workers
+  that stop on a stale lease (`src/lib/server/staged/schedule.ts`, `run.ts`), and a smaller per-image token
+  reservation (`IMAGE_TOKEN_BOUND`, `src/lib/llm-server.ts`); the last 4 provider slots are kept for grading
+  (other calls stop at `ORCA_MODEL_CONCURRENCY` - 4; migration `20261124160000`). The branch's `staged_upload_limits` migration was
+  renumbered `20261124105000` (it clashed with main's `.docx` one).
+- **Recommended pace** (2026-12-01, owner): a course's settings show, under the review rows, a highlighted
+  quick review + dive cadence for the next exam (`CadenceAdvice`, `data-part="cadence-advice"`), with Use this; the two
+  are linked (change one, the line gives the other as a range). Pure model in `src/lib/mastery/cadence.ts` (need in
+  mastery credit over the weeks before the exam's window, rates from the student's last 28 days or labelled defaults);
+  inside the window it defers to the cram plan. A "3 times a week" cadence came with it (on weekdays like
+  Twice a week, `PER_WEEK` in `review-days.ts`). Assumptions in `docs/TO-DISCUSS.md`.
 - **Upload toasts** (2026-11-08, `src/components/layout/UploadToasts.tsx`, mounted in `providers.tsx`): an upload
   that finishes (done or failed) while the app is open, from any tab or device, pops a toast unless the student is on
   that course's uploads; uploads of one course finishing while its toast is up share it. One upload's toast opens
@@ -134,6 +301,62 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   unless a spec says `test.use({ tips: true })`. A new feature worth pointing out gets a tip there. Built from
   reusable pieces: `ui/AnchoredBubble` (a popover pointing at an element, placed by `src/lib/anchor-geometry.ts`),
   `ui/Spotlight`, `ui/Kbd`, `ui/InlineConfirm`, `Button size="xs"`, `useElementBox`.
+- **Feedback and activity** (2026-11-25, owner: before Orca goes public): a small inline prompt
+  (`src/components/feedback/FeedbackPrompt.tsx`: one line, a thumb, an optional note, X) on the
+  built upload card opened from a toast, under a practice test's timed score,
+  and always in Settings → Feedback (`FeedbackCard`). Answers and dismissals go to `app_feedback`
+  (migration `20261125110000`, server-only; `POST /api/feedback`, `GET /api/feedback` says where each
+  spot stands; a spot stops asking once answered or dismissed `LIMITS.feedbackDismissals` times).
+  `FeedbackButton` opens that same form in the existing `SetupDialog`: left of the bottom-right
+  navigation icons and beside “Leave feedback for Orca?” on every quiz/dive end screen (`QuizEnd`).
+  It uses the Figma chat-bubble asset (`IconChat`). Explicit buttons stay available after prior
+  answers or dismissals; navigation uses the existing `settings` spot, session ends `session-end`.
+  The heartbeat also marks the UTC day in `activity_days` (`touch_activity`, backfilled from older
+  rows); `/admin/feedback` lists what students said with active / came back / dropped off counts
+  (`admin_activity_summary`), and each account's admin page shows its 90-day strip and gaps
+  (`src/lib/admin/activity.ts`). `database.types.ts` covers its tables and functions (regenerated 2026-11-27).
+- **Feedback from the chat** (2026-12-13, owner; branch `connector-feedback`): the connector's `send_feedback` (`note`, 1-1000
+  characters in the student's words, screened like other chat text; optional `rating` up/down) stores a row in `app_feedback` with
+  the new spot `chat` (migration `20261213120000`; `FEEDBACK_SPOTS` has it, `POST /api/feedback` keeps `APP_FEEDBACK_SPOTS`, so only
+  the connector writes it; `/admin/feedback` labels it "From chat"), under the `feedback` rate limit
+  (`src/lib/server/connector/send-feedback.ts`, log line `connector.feedback` with the note's length, never its words). The
+  instructions have the AI mention, in its first reply of a chat that uses Orca, that the student can give feedback any time.
+
+- **Integrations without OAuth** (2026-11-25, owner: as many ways in as possible; the Google and Notion
+  sign-in flows wait for the owner's credentials). **Calendar feed:** Settings → Connections → "Google or
+  Apple Calendar" mints a secret subscription link (`profiles.calendar_feed_token`, server-set, migration
+  `20261125120000`; `/api/calendar-feed`), and `GET /api/calendar/feed/<token>.ics` answers exams, due
+  dates, class meetings and review days as iCalendar (`src/lib/calendar/ics.ts`, pure). **Google Docs,
+  Slides, Sheets and Drive links** pasted in Add material's link field (`src/lib/google-link.ts`) are
+  fetched as files (a PDF export, or the Drive file) through `POST /api/materials/google`, the upload
+  path; only "anyone with the link" sharing works and the route says so. **Notion:** Settings → Notion
+  takes an internal-integration secret (`notion_connections`, encrypted like the Canvas token;
+  `/api/notion`), `/import/notion` lists the pages shared with it (`/api/notion/pages`) and imports the
+  ticked ones as text material named after the page (`/api/notion/import`, `src/lib/notion/api.ts` turns
+  blocks into text; `notion_links` keeps importing again from duplicating). GoodNotes has no API: the
+  upload page says to export as PDF. New rate limits: `calendarFeed`, `google`, `notionConnect`,
+  `notionPages`, `notionImport`. The new tables and column are in `database.types.ts`.
+- **Google Calendar and Drive sign-in** (2026-11-27): OAuth (web client, PKCE, offline) from Settings → Connections →
+  Google, one feature at a time (`src/lib/google/oauth.ts`: `calendar.events.readonly` + `calendar.calendarlist.readonly`,
+  `drive.file`). The refresh token is encrypted in `google_connections` (migration `20261127090000`, service-role only;
+  `src/lib/server/google.ts`). **Calendar is read only** (owner, 2026-11-28: Orca reads the student's calendars; the
+  writer that kept an "Orca" calendar in Google is gone, and the subscription feed puts Orca's dates in their calendar
+  app): `GET /api/google/calendar/events` reads the shown days' events from every calendar they show in Google (not
+  one named "Orca", the feed), never stored, and the calendar page draws them dashed (`src/lib/google/events.ts`). Since
+  2026-11-28 (owner) they also plan (`src/lib/google/planning.ts`, read through `src/lib/google/client.ts`): cram
+  setup shows each day's free hours (8:00–23:00 minus Busy events) and "Use my free time" (`cram-from-google`) fills the
+  rows with half of it, at most 6 h; a course's settings has "Fill from Google Calendar" (`class-times-from-google`),
+  which adds the weekly slots of events named after the course (name or short name) seen on two days in the next three
+  weeks. Both only suggest; the student edits and saves. While a cram plan runs, the connector's `course_state` carries
+  `calendarToday` (the Busy events still ahead today, `src/lib/server/connector/calendar-today.ts`; absent without
+  Calendar), and the instructions have Claude ask plainly, one line each, "You have <title> from <start> to <end>. Are
+  you attending?" before laying out the day (owner's wording); the answers aren't recorded.
+  The `calendar_*` columns of `google_connections` are unused since. Public `/privacy` and `/terms` (for Google's
+  Branding) must match the scopes. Drive: Add material's "Google Drive" opens Google's picker on My Drive's folders
+  (select a folder's files; `drive.file` can't read a picked folder) (`src/lib/google-picker.ts`, a `drive.file` token from
+  `/api/google/picker-token`) and `POST /api/materials/google-drive` downloads each pick (Google formats as PDF)
+  through `addFetchedFile` (`src/lib/server/fetched-file.ts`, shared with share links). Env vars and the Google Cloud
+  steps: `docs/SETUP-HOSTED.md` §11. Not tested against Google itself in CI.
 - **Two hosted Supabase projects.** Production is `fbbimuspcsytjhbqlzzc` (the live site's; its
   keys are Vercel's Production env vars). `mtztzsxgcopohlokragm` is a second hosted project Amanda
   uses for development. `.env` may point at either (it has pointed at each at different times):
@@ -201,7 +424,11 @@ them silently; list what you assumed.
   `.env.local`; template in `.env.example`), `npm run db:reset` (re-applies `supabase/migrations/`),
   `npm run test:db` (pgTAP files in `supabase/tests/`), `npm run check:evidence` (starts its own
   `next dev` on a free port against the local stack and drives `/api/evidence` and `/api/state`
-  over HTTP; `ORCA_URL=…` uses a running server instead), `npm run check:isolation` (two throwaway
+  over HTTP; `ORCA_URL=…` uses a running server instead), `npm run check:routes` (`scripts/check-routes.ts`: every API route nothing else calls directly, over HTTP
+  with two throwaway students and the fake model; shared helpers in `scripts/support/http-check.ts`),
+  `npm run check:connector` (`scripts/check-connector.ts`: the MCP connector in flows: a course built from the chat,
+  another student's link, a ChatGPT-style client),
+  `npm run check:isolation` (two throwaway
   accounts over the real HTTP API; pass `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and
   `SUPABASE_SECRET_KEY` to run it against a hosted project), `npm run db:types`, `npm run db:stop`.
   After changing a migration, `npm run db:reset`, then `npm run db:types` to refresh
@@ -212,7 +439,7 @@ them silently; list what you assumed.
   pulls; if it answers 429, wait and retry.
 - **Anything that resets or writes the local database, or binds ports 3100/3101, goes through the
   stack lock:** `npm run locked -- npm run test:e2e` (also `test:db`, `check:isolation`,
-  `check:evidence`, `db:types`). It takes `/tmp/orca-supabase-stack.lock`, runs `db:reset` from your
+  `check:evidence`, `check:routes`, `check:connector`, `db:types`). It takes `/tmp/orca-supabase-stack.lock`, runs `db:reset` from your
   worktree first, then the command (`scripts/stack-lock.sh`; rules in
   `docs/superpowers/plans/2026-10-05-orca-phase4-execution.md`, section D). `tsc`, lint and
   `npm test` run freely. Migrations added by parallel work use per-workstream timestamp blocks.
@@ -240,7 +467,7 @@ them silently; list what you assumed.
 - The superpowers skills named below may not be installed in every session; if they aren't,
   follow the same flow by hand (plan doc first, then task-by-task commits with tests).
 
-**Map of the docs.** `docs/BACKEND-ROADMAP.md` (decisions + phases, what's done), `docs/MASTERY-PLAN.md`
+**Map of the docs.** `docs/TESTING.md` (what test to write, where, and when to stop), `docs/BACKEND-ROADMAP.md` (decisions + phases, what's done), `docs/MASTERY-PLAN.md`
 (learner model), `docs/TO-DISCUSS.md` (open questions), `docs/superpowers/plans/` (per-phase and
 per-feature plans with status notes), `docs/superpowers/specs/` (designs agreed in brainstorming),
 `docs/QUIZ-RUBRIC.md` (what makes a good question), `docs/OBJECTIVES-ALD.md`
@@ -327,7 +554,8 @@ model), `docs/TO-DISCUSS.md` (open questions). In short:
   (`src/lib/store.tsx`): `supabase/` holds `config.toml`, the
   migrations (profiles, courses, materials and their pages, pipeline runs, topics, objectives,
   relations, questions, finished sessions, calendar entries, the evidence log, the `materials`
-  Storage bucket, `save_structure`, the `objective_state` snapshots with `record_evidence`,
+  Storage bucket, the `thumbnails` bucket (slide previews drawn while an upload is processed, read by
+  "Which slides were hard?"; `src/lib/server/thumbnails.ts`, 2026-11-24), `save_structure`, the `objective_state` snapshots with `record_evidence`,
   `save_snapshot` and their stale-mark triggers, and the consistent reads `course_structure` and
   `my_data`) and the pgTAP tests; generated types are in
   `src/lib/supabase/database.types.ts`; env variables are listed in `.env.example`. Every table is
@@ -457,8 +685,17 @@ All 11 Figma screens are built. Where things live:
   a held-back or removed material, `heldBack` counts the skipped ones; `src/lib/server/connector/material-for.ts`),
   `add_questions` (questions Claude wrote, checked like generated ones in `src/lib/connector/question-check.ts`: the
   pipeline's structural rules, `isExpressionAnswer`, the math check, the sanitiser, anchor pages that exist; refused per
-  item with a reason; stored `source: "claude"`, `tier: null`), `add_material` (pasted text through
-  `src/lib/server/text-material.ts`, shared with `POST /api/materials/text`, `holdBack` defaulting by type; or
+  item with a reason; stored `source: "claude"`, `tier: null`; since 2026-11-10 an objective no live, non-held-back
+  material teaches takes a question without an anchor, stored `unanchored` (`questions.unanchored`, migration
+  `20261110170000`, the one way past the database's anchor check) and shown as not course-specific like an inferred
+  objective's, the result's `note` saying so), `add_material` (pasted text through
+  `src/lib/server/text-material.ts`, shared with `POST /api/materials/text`, `holdBack` defaulting by type; since
+  2026-12-13 also `pages: [{ n, text }]` for material with pages of its own, stored page for page under the student's
+  numbers so places and anchors cite them (text is cut every 12,000 characters, so a deck's "Page 3" headings named
+  pages Orca didn't have; numbers may skip, each page at most `LIMITS.pageChars`, and a range across a gap counts
+  when both ends exist, `locatorInPages`); text with two or more page or slide headings followed by text is refused
+  with how to resend it as pages (`pagedText`, `src/lib/material/paged-text.ts`); each refusal's code is the
+  `connector.tool-fail` line's reason, and `upload.finish` carries `missingPages`; or
   `file: true` for an upload link to `/add-material?course=…&type=…&holdBack=1`, which the page reads) and
   `log_evidence` (a `work` event: a problem Claude set and judged, with `basis`, `outcome`, `help`; or a `signal`:
   `got-it` opens a check, `lost` is a struggled flag, `asked-answer` / `asked-harder` are read only; only the server
@@ -470,14 +707,38 @@ All 11 Figma screens are built. Where things live:
   pipeline maps a held-back material's objectives but writes no questions and no warm-up from it; top-ups and dives
   skip it (`sourceFor`); "Keep hidden for a practice test" (`data-part="hold-back"`) on Add material and per batch
   row, a "Held back" badge (`data-part="held-back"`) on the upload card. **Cramming** (`exams.cramming`,
-  `exams.scope`): the exam card (`src/components/course/ExamCard.tsx`, `data-part="exam-card"`) on the course page
-  shows the soonest exam, days left, scope size and verified share; Cram for this exam (`cram-start`) opens the setup
-  (the professor's words as `professor` evidence, Add material held back, worries as manual struggled flags, Confirm
-  sets `cramming`); while cramming: the plan line, Study with Claude (`/settings#connector` until a token exists),
-  Edit scope, Stop cramming (`cram-stop`); the Exams modal has a Cramming switch per exam. Inside the window the agenda
-  weighs objectives by course × scope weight (`useAgenda`). The rubric grader names an `errorType` from the fixed list
-  (`src/lib/grading.ts`). The token is minted in Settings → Claude connector (`/api/connector`; only its sha256 is
-  stored, `connector_tokens`, migration `20261104090000`) and pasted into Claude as a custom connector with no sign-in:
+  `exams.scope`): Enter cram mode (`data-part="enter-cram"`, top right of the course page, in place of the old Dive in
+  pill; since 2026-11-22 there is no exam card and no Cramming switch in the Exams modal) opens the cram page's setup
+  for the next exam (the professor's words as `professor` evidence, the files, worries, hours a day; Confirm sets
+  `cramming`); while cramming the CRAM MODE banner has Open plan, Study with Claude (`/settings#connector` until a
+  token exists) and Stop cramming (`cram-stop`); Edit scope is on the cram page. Inside the window the agenda
+  weighs objectives by course × scope weight (`useAgenda`). **Since 2026-11-10 (branch `cram-scope`, after the step 8
+  deploy):** the setup picks the files the exam covers (`cram-materials`, one `cram-material[data-id]` per non-removed
+  material, lectures and notes ticked, held-back files tickable) and asks hours a day (`cram-hours-pick[data-hours]`,
+  `cram-hours`, the total line `cram-hours-total`; `scope.budget.hours` still stores the total), so `scopeFromSetup`
+  weighs objectives taught only in unpicked files 0 with a `professor` "not in the files the exam covers" note and
+  stores `scope.materialIds`; `course_state` detail full lists `materials` and each objective's `materialIds`, detail
+  summary replaces each exam's `scope` with `scopeSummary` (`inScope`, `excluded`, `sources`, `budget`), and a cramming
+  exam without a budget gets a `plan` from 2 hours a study day with `plan.defaulted: true`. **Since 2026-11-10 (branch
+  `cram-per-day`):** the time budget is entered per day (`CramBudget.perDay`, half-hour steps, 0 = a day off; `hours` and
+  `daysOut` derived; `src/lib/mastery/cram-budget.ts`; the setup shows a row per remaining day, `cram-day[data-day]` +
+  `cram-day-hours`, and "Same for every day", `cram-hours`), the plan uses each day's own hours with spent minutes split
+  at today, and `set_exam`'s `scope.budget` merges over the exam's (`perDay`, `today`, or the older `hours`; objectives
+  and sources left out keep the scope), per the contract's per-day addendum. **Since 2026-11-10 (branch `cram-schedule`):**
+  the plan carries `days`, a schedule from the start of the cram to the day before the exam (today = today's split; later
+  days walk through the remaining need, 60 nominal minutes per unverified objective at its weight scaled to the hours
+  ahead, weak spots first then the heaviest, one topic after another; past days recomputed and marked met or short from
+  `spentByDay`), and each topic a `covered` state (untouched / in-progress from `touchedObjectiveIds`, evidence since
+  `budget.since` / done); the page shows them as a column per day (`cram-schedule` > `cram-day-col[data-day]`) and a chip
+  on each topic row (`cram-topic[data-covered]`), per the contract's schedule addendum. The rubric grader names an `errorType` from the fixed list
+  (`src/lib/grading.ts`). Tokens are minted in Settings → AI connector (`/api/connector`; only their sha256 is
+  stored, `connector_tokens`, migration `20261104090000`) and pasted into Claude or ChatGPT as a custom connector with no sign-in.
+  **Since 2026-11-30 (owner; spec `docs/superpowers/specs/2026-11-30-connector-links-design.md`, branch `connector-links`):**
+  any number of links per student, each named by the student (1–40 characters, unique among their active links, case
+  ignored; links made before are "Unnamed"), listed by name in the tile (it scrolls inside), renamed or disconnected one
+  at a time (`/api/connector/[id]`; `src/lib/server/connector/links.ts`). Disconnect is a soft delete
+  (`disconnected_at`, migration `20261130090000`): a disconnected hash never signs in, the row stays. The MCP route logs
+  `connector.call` with the link's id. Rolling the code back past that migration is unsafe (roll forward). Either way,
   the URL is the secret, so the proper OAuth route is still to do (`docs/SETUP-HOSTED.md` §8). The protocol module is
   pure and tested with a fake `ConnectorTools` (`tests/connector/`); the Supabase-backed tools only read and write the
   token's student. Open cram-mode questions are in `docs/TO-DISCUSS.md` (2026-11-10).
@@ -498,6 +759,7 @@ All 11 Figma screens are built. Where things live:
   (`api.ts`: classification, file picking, Link pagination; `client.ts`: bearer client with injectable fetch, downloads
   follow the signed redirect without the token) is tested in `tests/canvas/`; migration `20261104100000`, pgTAP 16.
   Token auth only; OAuth needs a developer key from the university's Canvas admins (`docs/SETUP-HOSTED.md` §9).
+- `src/lib/logs/`, `src/lib/server/log.ts` + `log-sink.ts`, `src/app/admin/logs/` — **the app's log** (2026-11-30, owner): warn and error lines and milestones are stored in `app_logs` and read in the admin view's Logs tab (`/admin/logs`) and "Recent logs" on `/admin/users/[id]`.
 - `src/lib/server/admin.ts` + `admin-queries.ts`, `src/app/admin/`, `src/app/api/admin/*` — **the admin view**
   (2026-11-10, owner-only, read-only): `/admin` (tiles and the users table), `/admin/users` (sortable by spend and
   last active), `/admin/users/[id]` (courses, uploads with run status and cost, spend by step and by day, sessions,
@@ -517,10 +779,11 @@ All 11 Figma screens are built. Where things live:
 - `src/lib/jobs/` + `src/lib/server/jobs/` + `src/trigger/` — upload and top-up jobs (`ORCA_JOBS=inline|trigger`). A queued
   upload can be **paused** from the Uploads tab (`POST /api/runs/pause`, one run or a whole course's; run status `paused`,
   uploads only, migration `20261031100000`): it leaves the queue (nothing waits behind it, never taken for dead) and
-  Resume puts it back in line by upload time; re-uploading a paused file resumes its run instead of starting a second.
+  Resume puts it back in line by upload time. Since 2026-11-24 a file uploaded again from the add-material page is a
+  new copy with its own run (no duplicate check), even if an earlier copy is paused or failed.
   A running upload can be **stopped** (`POST /api/runs/stop`, `stopRun`: failed with `STOPPED_ERROR`, the queue moves
-  on; a job still alive can't revive it, its final save checks the run is still running). A retried upload (Try again,
-  or the file uploaded again after a failure) keeps the failed run's `at`, so it goes back to its place in line.
+  on; a job still alive can't revive it, its final save checks the run is still running). A retried upload (Try again)
+  keeps the failed run's `at`, so it goes back to its place in line.
   Settings' Disconnect buttons (Canvas, Claude connector) ask first (2026-11-07). Material can be **removed**
   from a course (`DELETE /api/materials/:id`, `removeMaterial`): file, pages and calendar entry go, the row stays with
   status `removed` (not loaded; hash cleared so the file can be uploaded again), the objectives only it taught and a
@@ -530,7 +793,7 @@ All 11 Figma screens are built. Where things live:
 - `src/lib/server/` — route helpers, model step caller (`model.ts`), grading, usage metering, rate limits.
 - `src/lib/model-config.ts`, `llm-server.ts`, `pricing.ts`, `limits.ts` — provider choice, model calls, prices, every limit.
 - `src/lib/untrusted/` — sanitising, prompt data blocks, injection screen, output validation.
-- `src/lib/material/read-pdf.ts`, `read-pptx.ts` (+ `unzip.ts`, `kind.ts`), `src/lib/uploads.ts` — PDFs and .pptx decks to
+- `src/lib/material/read-pdf.ts`, `read-pptx.ts`, `read-docx.ts` (+ `ooxml.ts`, `unzip.ts`, `kind.ts`), `src/lib/uploads.ts` — PDFs, .pptx decks and .docx documents (2026-11-24; how a .docx is cut into pages: `docs/TO-DISCUSS.md`) to
   Storage, read on the server into `material_pages`. The upload page takes several files or a whole folder at once
   (`filesFromDataTransfer` walks dropped folders; `src/components/upload/BatchList.tsx` is the per-file list with
   type and dates prefilled from the page's shared defaults; files are sent one after another, each row showing where
@@ -551,7 +814,13 @@ All 11 Figma screens are built. Where things live:
   switch, a notes app's PDF, or a page with no text) are marked `needs-vision` and read from their images by the
   `transcribe` step at the start of the upload job; typed slides that draw a figure (an image 100 px+ or 25+ paths,
   template artwork ignored) are marked `needs-figure` and the `describe` step appends "[Figures: …]" to their text
-  (`src/lib/pipeline/transcribe.ts`; plan in `docs/superpowers/plans/2026-10-18-handwritten-notes.md`).
+  (`src/lib/pipeline/transcribe.ts`; plan in `docs/superpowers/plans/2026-10-18-handwritten-notes.md`). **Drawing
+  pages (2026-11-29, PRs #107–#109):** the pages read from their images and the slide previews are drawn by PDFium
+  (`@hyzyla/pdfium`, WebAssembly) and encoded by sharp (`src/lib/material/render-page.ts`); question figures, which
+  paint sentences over using pdf.js's text positions, stay on pdf.js (`render-slide.ts` `openPdf`). Each file is
+  opened once per job and drawn one page at a time (`src/lib/server/figures.ts`), and previews come after the reading.
+  Why: notes-app handwriting (millions of pen-stroke paths per page) and photo scans took pdf.js 450–600 MB a file and
+  killed the 0.5 GB Trigger.dev workers out of memory; PDFium draws the same images in about 170 MB.
 - `src/components/` — `ui/` primitives (AnchoredBubble, Spotlight, InlineConfirm, Kbd among them), `onboarding/` (OnboardingTips, TipBubble), `layout/` (TopBar, AppShell, LoadingScreen: the shared full-screen wait, NavBar: on a course page its
   gear opens that course's settings), `quiz/` (QuizRunner, DeepReviewSetup, DiveModal, QuizEnd,
   RateQuestion, ShortAnswer, TruthTable), `config/` (ClassMeetings, ReviewDays, ConfigRow,
@@ -575,16 +844,17 @@ All 11 Figma screens are built. Where things live:
   the two secrets it needs for migrations). Production env vars (Vercel → Settings →
   Environments → Production): the Supabase three, `SITE_URL`, `ORCA_JOBS=trigger` with
   `TRIGGER_SECRET_KEY`, and the model key (`OPENAI_API_KEY`, or `ANTHROPIC_API_KEY`) with
-  `ORCA_MODEL` if not the default; without a key the upload page says "No AI connected". Changing an env var needs a new deploy (an empty
-  commit by the owner pushed to `backend-implementation`, or Redeploy on the deployment's page).
+  `ORCA_MODEL` if not the default; without a key the upload page says "No AI connected". Changing an env var needs a new deploy (Actions →
+  Deploy → Run workflow, or Redeploy on the deployment's page).
   Jobs run on Trigger.dev in production (since 2026-11-05; `TRIGGER_SECRET_KEY` is a Prod key of
   Amanda's project `proj_cafvbqanvngbcfvnpmqv`, also the default ref in `trigger.config.ts`). The
   Deploy workflow deploys `src/trigger/` there on every merge to `main` (the `TRIGGER_ACCESS_TOKEN`
   and `TRIGGER_PROJECT_REF` repository secrets are set since 2026-11-07). The tasks read their own
   env vars from Trigger.dev's Prod environment, not Vercel's (`docs/SETUP-HOSTED.md` §2 step 4,
   including `ORCA_JOBS=trigger`, without which a finishing job can't start the student's next one);
-  `trigger.config.ts` installs `pdfjs-dist` and `@napi-rs/canvas` in the image (`build.external`),
-  or handwritten pages can't be drawn. The first jobs failed
+  `trigger.config.ts` installs `pdfjs-dist`, `@napi-rs/canvas`, `@hyzyla/pdfium` (its `.wasm`) and `sharp` in the
+  image (`build.external`), or pages can't be drawn. The tasks run on the default machine (0.5 GB; the owner won't
+  pay for larger, 2026-11-29): keep page drawing one page at a time. The first jobs failed
   with "No matching branch env" until the SDK was told to send no preview branch
   (`src/lib/server/jobs/start.ts`; `docs/SETUP-HOSTED.md` §2).
 
@@ -609,10 +879,14 @@ now, so that part needs rethinking before it's planned.
   and island level are computed from events and the clock. Never store or write mastery directly.
 - Exposure is not mastery. Uploads, reading and connector signals may raise priority; only scored
   answers count toward mastery, and self-marked answers count half. A grading failure records nothing.
+  The one exception (owner, 2026-11-22): the student marking a weak spot mastered in the List view
+  (a `mark` event, rules v5) masters it at once, shown as marked by them, with a spaced check later.
 - Check exactly when the domain allows (bit strings, numbers, Boolean expressions by truth table).
   Use a model grader only with a structured rubric.
 - Course-specific questions carry a source anchor into the course material. Questions for inferred
-  objectives have no anchor and must not present themselves as course-specific.
+  objectives have no anchor and must not present themselves as course-specific. The one exception
+  (2026-11-10): an objective no live, non-held-back material teaches may take a connector question
+  without an anchor, stored `unanchored` and shown exactly like an inferred objective's.
 - No silent placeholders: a fallback or unknown value must never look like a computed one. Throw, or
   show an explicit empty or unknown state. This applies to existing code you touch.
 - When live credentials exist (Supabase, Anthropic), run the live check. A typecheck around a live
@@ -637,15 +911,63 @@ now, so that part needs rethinking before it's planned.
 ## Conventions
 
 - Keep screens thin: data from `useOrca()`, visuals from components, timing from `motion.ts`.
+- **UI text stays minimal (owner, 2026-11-24).** Pages should be clean and explain themselves
+  through layout, labels and controls. Don't add subtitles under headings, blurbs restating
+  what a section is for, "how this works" paragraphs, or cheerful filler. A short label or a
+  state the student needs to act on (an error, an empty state, a confirmation) is fine. When
+  something really needs explaining, put it behind an info icon beside its label: a tooltip of one
+  or two sentences on hover or focus (`ui/InfoTip`, built on `ui/AnchoredBubble`).
+  When in doubt, leave the explanation out.
+- **Main pages fit the window (owner, 2026-11-27).** Calendar, Add course, Settings (Preferences,
+  Connections), Your progress and Add material don't scroll in a 1280×800 laptop's window (about
+  1280×680 after the browser's bar): titles are 32 px, explanations sit behind `InfoTip`, Connections
+  are 2×2 tiles whose setup opens in a pop-up (`settings/ConnectionTile.tsx`), and Add material picks
+  File, Link, Text or AI chat by tab. Only growing lists scroll inside their card (an upload's file
+  list, Your progress's courses, a busy day in Week view).
 - Pixel values from Figma are fine inline (`text-[22px]`, `rounded-[20px]`); colors must be tokens.
 - **Fix mode (the default for bug fixes and small changes).** Make the narrowest fix, then run
   only `npx tsc --noEmit`, `npx eslint` on the changed files, and the one unit test file covering
   the change (add a test only for mastery rules, security or data loss). Check UI changes by hand
   in `npm run dev` or with one e2e spec, not the whole suite. Run `npm run test:db` only when a
   migration changed. No plan doc, no subagents or reviews, no worktrees. Update docs only when
-  setup or a decision changed. Commit messages are one or two lines.
+  setup or a decision changed. Commit messages are one or two lines. If the path you fix has no
+  log line for the failure you were chasing, add it (Errors and logs, below).
+- **Errors and logs (owner, 2026-11-29).** Every new feature ships with its log lines, and any
+  existing path found without them gets them when it's touched. Server routes and jobs write one
+  structured line per request or job step through `src/lib/server/log.ts` (`requestLog`: a
+  "canonical log line", Stripe's pattern; `logLine` for one-off events), with `end()` reached on
+  every path, the thrown one too (`src/app/api/evidence/route.ts` is the model). Each line carries:
+  - who and what: `event` (`area.action`, e.g. `evidence.record`), `studentId` and the ids it acted
+    on (course, objective, question, run, material);
+  - the outcome: `status`, and for every refusal or failure a short stable `reason` code (`no-course`,
+    `conflict-structure`, `error`), so one cause can be counted across students; a thrown error adds
+    `errorFields(e)` (class, message and stack, whole (owner, 2026-11-30));
+  - where the time went: `ms` total and `log.step("name", …)` around each awaited database, Storage,
+    model or network call (`ms_<name>`).
+  Levels: `info` success, `warn` an expected refusal (4xx, a deferral), `error` a 5xx or a failure
+  nobody sees (an `after()` task, a job step, a swallowed catch: a `catch` that doesn't rethrow
+  always logs). Never log what the student wrote (answers, notes, reflections, file or page text),
+  tokens, keys, cookies or emails: ids and codes only (OWASP Logging Cheat Sheet). A route test
+  asserts the line's `reason` on one refusal and that the student's words aren't in it
+  (`tests/server/evidence-route.test.ts`). Errors shown to the student say what happened and what to
+  do; the log line says why.
+  Since 2026-11-30 a line worth keeping is also a row in `app_logs` (spec
+  `docs/superpowers/specs/2026-11-30-admin-logs-design.md`): every `warn` and `error`, and the
+  milestones in `src/lib/logs/events.ts` (`MILESTONES`). `forStudent(request, { event, route }, …)`
+  and `forAdmin` open the line, so a route names its event and pattern there and calls
+  `log.milestone(event, data)` on success; jobs and one-off events use `logEvent`. `data` and `ids`
+  are typed per event and hold ids, codes and counts only; error messages and stacks are kept whole
+  (owner, 2026-11-30: the one exception to "never what the student wrote"). The browser reports
+  crashes, failed saves and the milestones it saves itself through `POST /api/client-log`. Rows are
+  read in the admin view's Logs tab (`/admin/logs`) and kept forever.
+- **Tests: read `docs/TESTING.md` before writing one.** In short: pick the lowest layer that sees the bug
+  (unit, pgTAP, `check:routes`/`check:connector`, Playwright); add a step to the flow the change belongs
+  to instead of a one-off test; cover signed out, another student, one bad input, doing it twice and the
+  limit where they apply, and no more; fake only the model and setup rows students can't write; break
+  the code once to see a security or data-loss test fail.
 - **Merge or deploy gate (once, not per change).** Before merging a branch or deploying: `npm test`,
-  `npm run test:db`, `npm run test:e2e`, `npm run check:isolation`, `npm run check:evidence`.
+  `npm run test:db`, `npm run test:e2e`, `npm run check:isolation`, `npm run check:evidence`,
+  `npm run check:routes`, `npm run check:connector`.
 - **Phase work** (a new roadmap phase or a large feature) still uses the plan doc and task-by-task
   flow described above, with Fix mode's checks per commit.
 - `npm run dev` for the preview.

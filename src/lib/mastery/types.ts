@@ -45,6 +45,15 @@ export interface AnswerEvent {
   confidence?: 1 | 2 | 3;
   /** The kind of mistake, when one was named. */
   errorType?: ErrorType;
+  /** What the rubric grader said about a prose answer (shown in the List view's History; never read by the fold). */
+  graderNote?: GraderNote;
+}
+
+/** The rubric grader's verdict as the student saw it: its sentence, the required ideas it found, a misconception it named. Any part may be missing. */
+export interface GraderNote {
+  feedback?: string;
+  satisfied: string[];
+  misconception: string | null;
 }
 
 /**
@@ -92,6 +101,37 @@ export interface SignalEvent {
   sessionId: string;
 }
 
+/**
+ * The student marked a weak spot mastered by hand (the course's List view; owner, 2026-11-22:
+ * "trust the student"). Mastered at once, shown as marked by them, with a spaced check
+ * MASTERY_RULES.markedCheckDays later; the next answer or flag takes over as usual. Never credit.
+ */
+export interface MarkEvent {
+  kind: "mark";
+  id: string;
+  /** ISO timestamp. */
+  at: string;
+  courseId: string;
+  topicId: string;
+  objectiveId: string;
+}
+
+/**
+ * The student took a weak spot off their list (the List view's or Review's filled flag, confirmed;
+ * owner, 2026-12-13). Out of rotation at once: unseen, or verified if Orca once saw it answered fully
+ * right, and never due until the next miss or flag. Nothing else changes (credit and FSRS's memory
+ * estimate stay as history). Never credit.
+ */
+export interface UnflagEvent {
+  kind: "unflag";
+  id: string;
+  /** ISO timestamp. */
+  at: string;
+  courseId: string;
+  topicId: string;
+  objectiveId: string;
+}
+
 /** Where a struggle flag came from (`evidence_events.flag_source`). */
 export type FlagSource = "homework" | "handwritten-marker" | "connector" | "connector-struggled" | "slide" | "manual";
 
@@ -121,7 +161,7 @@ export interface ConfusionEvent {
 }
 
 /** The append-only learner log. Every learner-facing state is computed from it. */
-export type EvidenceEvent = AnswerEvent | ConfusionEvent | WorkEvent | SignalEvent;
+export type EvidenceEvent = AnswerEvent | ConfusionEvent | WorkEvent | SignalEvent | MarkEvent | UnflagEvent;
 
 /** The part of an objective the mastery code reads. */
 export type ObjectiveInfo = Pick<Objective, "id" | "topicId" | "name" | "review" | "mergedInto">;
@@ -149,4 +189,6 @@ export interface ObjectiveState {
   /** FSRS's predicted chance of recalling it right now (0–1); null before any answer. */
   recall: number | null;
   lastEvidenceAt: string | null;
+  /** Mastered because the student marked it so (a MarkEvent), with no answer or flag since. */
+  markedByStudent: boolean;
 }
