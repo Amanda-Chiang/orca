@@ -76,7 +76,7 @@ function SettingsBody() {
   return (
     <div className="flex min-h-0 flex-1 gap-[20px] overflow-hidden px-[24px] pb-[20px] pt-[16px]">
       <SectionRail current={section.key} />
-      <main aria-label={section.label} className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-[14px]", section.key === "account" || section.key === "feedback" ? "max-w-[720px]" : "max-w-[1000px]")} data-part="settings-section" data-section={section.key}>
+      <main aria-label={section.label} className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-[14px]", section.key === "account" || section.key === "feedback" ? "max-w-[720px]" : section.key === "preferences" ? "max-w-[1000px]" : "")} data-part="settings-section" data-section={section.key}>
         {/* No section heading: the rail beside it names the section. */}
         {/* Each column scrolls independently; padding leaves room for the cards' lips. */}
         <div className="-mx-[8px] flex min-h-0 flex-1 flex-col">
@@ -96,7 +96,7 @@ function SettingsBody() {
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-[14px] overflow-y-auto overscroll-contain px-[8px] pb-[12px] [&>*]:shrink-0" data-part="settings-scroll">
                   {section.key === "connections" && (
                     // A shared list; expand a connection to see its details and actions.
-                    <Card radius={24} lip={5} className="w-full max-w-[720px] p-[4px]" data-part="connections-list">
+                    <Card radius={24} lip={5} className="w-full p-[4px]" data-part="connections-list">
                       <ClaudeConnectorCard />
                       <CanvasConnectionCard />
                       <GoogleConnectionCard />
