@@ -181,7 +181,7 @@ test("send_feedback records the chat spot through record_app_feedback and logs n
     assert.equal(recorded.body.p_note, words);
     assert.equal(recorded.body.p_rating, "down");
     assert.equal(recorded.body.p_dismissed, false);
-    assert.ok(rpcs.some((r) => r.name === "hit_rate_limit" && r.body.action === "feedback"), "under the feedback rate limit");
+    assert.ok(!rpcs.some((r) => r.name === "hit_rate_limit"), "feedback has no rate limit (LIMITS.rate.feedback is null)");
     const entry = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((e) => e.event === "connector.feedback");
     assert.ok(entry, "one connector.feedback line");
     assert.equal(entry.linkId, linkId);
