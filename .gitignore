@@ -54,3 +54,6 @@ docs/samples/ald/
 
 # Agent worktrees (another session's checkout, never part of the repo)
 .claude/worktrees/
+
+# Browser PDF worker copied from the installed pdfjs-dist before dev/build
+/public/pdfjs/

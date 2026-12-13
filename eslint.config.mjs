@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Copied third-party PDF.js worker, generated before dev/build.
+    "public/pdfjs/**",
     // Agent worktrees and Trigger.dev build output are other checkouts, not this one.
     ".claude/**",
     ".trigger/**",

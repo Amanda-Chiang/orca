@@ -26,7 +26,8 @@ export async function makeThumbnails(db: OrcaSupabase, ownerId: string, material
   try {
     const { data: m, error } = await db.from("materials").select("storage_path, content_hash, mime, filename").eq("owner_id", ownerId).eq("id", materialId).maybeSingle();
     if (error) throw new Error(error.message);
-    const pdf = m?.mime === "application/pdf" || m?.filename.toLowerCase().endsWith(".pdf");
+    // The detected MIME wins over the filename: a Word document may be named notes.pdf.
+    const pdf = m?.mime ? m.mime === "application/pdf" : m?.filename.toLowerCase().endsWith(".pdf");
     if (!m?.storage_path || !m.content_hash || !pdf) return;
     const { count, error: countError } = await db.from("material_pages").select("n", { count: "exact", head: true }).eq("owner_id", ownerId).eq("material_id", materialId);
     if (countError) throw new Error(countError.message);

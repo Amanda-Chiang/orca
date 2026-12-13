@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
+import { browserLifetime, test } from "./lifecycle";
 
 /**
  * Accounts against the local Supabase stack, which captures every email in Mailpit: sign up, confirm
@@ -46,7 +47,8 @@ async function logRows(event: string, since: string, userId?: string) {
 }
 
 const created: string[] = [];
-test.afterEach(async () => {
+test.afterEach(async ({ finishBrowser }) => {
+  await finishBrowser();
   const db = admin();
   for (const id of created.splice(0)) await db.auth.admin.deleteUser(id);
 });
@@ -94,7 +96,9 @@ test.describe("sign up", () => {
     await page.goto("/settings");
     await expect(page).toHaveURL(/\/sign-in/);
 
+    const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === "/rest/v1/rpc/my_data" && r.ok());
     await page.goto(await emailedLink(email));
+    await (await loaded).finished();
     await page.goto("/settings?section=account");
     // The Account section edits contacts in place (e427e9c); the timezone is in Preferences.
     await expect(page.locator("[data-part=account-email]")).toHaveValue(email);
@@ -175,7 +179,9 @@ test.describe("resend the confirmation email", () => {
     await expect(resend.getByRole("button", { name: /resend it in \d+ s/ })).toBeDisabled();
 
     // Confirmed from that link, the account signs in and the offer is gone.
+    const loaded = page.waitForResponse((r) => new URL(r.url()).pathname === "/rest/v1/rpc/my_data" && r.ok());
     await page.goto(await emailedLink(email));
+    await (await loaded).finished();
     await page.goto("/settings?section=account");
     await expect(page.locator("[data-part=account-email]")).toHaveValue(email);
 
@@ -261,23 +267,26 @@ test("a token-hash link (hosted email templates) signs you in from any browser; 
   expect(magic.error).toBeNull();
   // A browser that never asked for the link.
   const other = await browser.newContext();
+  const finishOther = await browserLifetime(other);
   const page = await other.newPage();
   await page.goto(`${baseURL}/auth/callback?token_hash=${magic.data.properties!.hashed_token}&type=magiclink&next=/settings?section=account`);
   await expect(page).toHaveURL(/\/settings\?section=account$/);
   await expect(page.locator("[data-part=account-email]")).toHaveValue(email);
-  await other.close();
+  await finishOther();
 
   const recovery = await admin().auth.admin.generateLink({ type: "recovery", email });
   const third = await browser.newContext();
+  const finishThird = await browserLifetime(third);
   const page3 = await third.newPage();
   await page3.goto(`${baseURL}/auth/callback?token_hash=${recovery.data.properties!.hashed_token}&type=recovery&next=/`);
   await expect(page3).toHaveURL(/\/reset-password$/);
-  await third.close();
+  await finishThird();
 
   // A bad or reused hash goes to sign-in with the link notice, signed out.
   const fourth = await browser.newContext();
+  const finishFourth = await browserLifetime(fourth);
   const page4 = await fourth.newPage();
   await page4.goto(`${baseURL}/auth/callback?token_hash=${magic.data.properties!.hashed_token}&type=magiclink`);
   await expect(page4).toHaveURL(/\/sign-in\?notice=link$/);
-  await fourth.close();
+  await finishFourth();
 });
