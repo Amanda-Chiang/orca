@@ -9,8 +9,10 @@ import { MASTERY_LABEL } from "@/components/review/parts";
 import type { QuizQuestion } from "@/lib/data";
 import type { CourseMastery } from "@/lib/mastery/course-mastery";
 import { objectiveHistory, type HistoryEntry } from "@/lib/mastery/history";
-import { masteryPercent } from "@/lib/mastery/percent";
-import type { EvidenceEvent, EvidenceSource, FlagSource, ObjectiveInfo, Outcome } from "@/lib/mastery/types";
+import { masteryPercent, progressNote } from "@/lib/mastery/percent";
+import type { AssessmentPayload, EvidenceEvent, EvidenceSource, FlagSource, ObjectiveInfo, Outcome } from "@/lib/mastery/types";
+
+type AssessmentJudgmentVerdict = AssessmentPayload["judgments"][number]["verdict"];
 import { pickOption } from "@/lib/grading";
 import { ERROR_LABEL } from "@/lib/quiz/after-miss";
 import { overlayFade, popIn } from "@/lib/motion";
@@ -123,6 +125,7 @@ export function TopicHistory({
                       </h3>
                       <p className="shrink-0 text-[13px] font-semibold text-wisteria-deep">
                         {MASTERY_LABEL[s.state.status]} · {masteryPercent(s.state)}%
+                        {progressNote(s.state) && <span data-part="history-progress-note"> · {progressNote(s.state)}</span>}
                       </p>
                     </div>
                     <ul className="mt-[6px] flex flex-col">
@@ -146,14 +149,7 @@ const isWeak = (s: string) => s !== "unseen" && s !== "verified";
 function HistoryRow({ entry, questions }: { entry: HistoryEntry; questions: ReadonlyMap<string, QuizQuestion> }) {
   const e = entry.event;
   const [open, setOpen] = useState(false);
-  // Expanded assessment presentation is built with the History task; retain the evidence meanwhile.
-  if (e.kind === "assessment") return (
-    <li className="border-b border-alice/70 py-[9px] text-[14px]" data-part="history-assessment">
-      <p className="font-semibold">{shortDate(e.at)} · Understanding assessment · {entry.before}% → {entry.after}%</p>
-      <p className="whitespace-pre-wrap">{e.assessment.rationale}</p>
-      {e.assessment.evidence.map((quote) => <blockquote key={quote.id} className="whitespace-pre-wrap">{quote.quote}</blockquote>)}
-    </li>
-  );
+  if (e.kind === "assessment") return <AssessmentRow entry={entry} event={e} />;
   if (e.kind === "confusion" || e.kind === "mark" || e.kind === "unflag" || e.kind === "signal") {
     return (
       <li className="flex items-center gap-[12px] py-[6px] text-[13px] text-wisteria-deep" data-part="history-marker" data-kind={e.kind}>
@@ -254,6 +250,100 @@ function HistoryRow({ entry, questions }: { entry: HistoryEntry; questions: Read
               </p>
             </div>
           )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+const VERDICT: Record<AssessmentJudgmentVerdict, { label: string; look: string }> = {
+  demonstrated: { label: "Shown", look: "bg-good-tint text-good-deep" },
+  partial: { label: "Partly shown", look: "bg-warn-tint text-warn-text" },
+  "not-demonstrated": { label: "Not shown", look: "bg-bad-tint text-bad-text" },
+  unknown: { label: "Not enough to tell", look: "bg-alice text-wisteria-deep" },
+};
+const HELP_LABEL = { none: "on their own", hint: "after a hint", shown: "after seeing the answer" } as const;
+
+/**
+ * One saved judgment of the whole objective: who judged it (the student's AI in a chat, or Orca's
+ * grader on an app answer), the student's own words it rests on, each part of the objective with its
+ * verdict, what's still missing, the judge's reasoning (attributed to it, not to Orca), and Orca's
+ * reason for the change. Replayed from the saved event; nothing is judged again here.
+ */
+function AssessmentRow({ entry, event }: { entry: HistoryEntry; event: Extract<EvidenceEvent, { kind: "assessment" }> }) {
+  const [open, setOpen] = useState(false);
+  const a = event.assessment;
+  const byAi = event.source === "connector";
+  const judge = byAi ? "Your AI" : "Orca's grader";
+  const reason = a.confirmed
+    ? "Mastered: every required part was shown without help."
+    : entry.confirmationPendingAfter
+      ? "100% · Confirmation needed: every part was shown, but not yet on their own."
+      : entry.after > entry.before
+        ? "Progress: new parts of the objective were shown."
+        : entry.after < entry.before
+          ? "Lower: this evidence showed a gap."
+          : a.targetProgress === null
+            ? "No change: not enough to judge yet."
+            : "No change: nothing new was shown.";
+  return (
+    <li className="border-b border-alice/70 last:border-b-0" data-part="history-assessment" data-confirmed={a.confirmed ? "true" : "false"}>
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex w-full cursor-pointer items-center gap-[12px] py-[9px] text-left">
+        <span className="w-[56px] shrink-0 text-[13px] font-semibold text-wisteria-deep">{shortDate(event.at)}</span>
+        <span className={cn("flex h-[26px] shrink-0 items-center justify-center rounded-full px-[8px] text-[12px] font-bold", a.confirmed ? "bg-good-tint text-good-deep" : "bg-alice text-wisteria-deep")}>
+          {a.confirmed ? "Confirmed" : "Assessed"}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-1 text-[15px] font-semibold" data-part="history-assessment-reason">{reason}</span>
+          <span className="text-[12px] text-wisteria-deep">{byAi ? "Assessed by your AI in a chat" : "Assessed by Orca's grader"}</span>
+        </span>
+        <Change entry={entry} />
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className={cn("shrink-0 text-wisteria-deep transition-transform", open && "rotate-180")}>
+          <path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div className="mb-[12px] ml-[68px] flex flex-col gap-[10px] rounded-[16px] bg-alice/60 px-[16px] py-[12px] text-[14px] leading-relaxed" data-part="history-assessment-detail">
+          {a.evidence.length === 0 ? (
+            <p className="italic text-wisteria-deep">No quote saved</p>
+          ) : (
+            a.evidence.map((ev) => (
+              <div key={ev.id} data-part="history-evidence">
+                <Label>Asked</Label>
+                <p className="whitespace-pre-wrap"><MathText text={ev.prompt} /></p>
+                <Label>You said, {HELP_LABEL[ev.help]}</Label>
+                <blockquote className="whitespace-pre-wrap border-l-4 border-wisteria pl-[10px]" data-part="history-quote"><MathText text={ev.quote} /></blockquote>
+                {ev.reassessmentReason && <p className="text-[13px] text-wisteria-deep">Why it counts despite the original grade: {ev.reassessmentReason}</p>}
+              </div>
+            ))
+          )}
+          <div data-part="history-criteria">
+            <Label>Parts of the objective</Label>
+            <ul className="flex flex-col gap-[6px]">
+              {a.rubric.criteria.map((c) => {
+                const j = a.judgments.find((x) => x.criterionId === c.id);
+                const v = VERDICT[j?.verdict ?? "unknown"];
+                return (
+                  <li key={c.id} data-part="history-criterion" data-verdict={j?.verdict ?? "unknown"}>
+                    <span className={cn("mr-[8px] rounded-pill px-[8px] py-[1px] text-[12px] font-bold", v.look)}>{v.label}</span>
+                    <span className="font-semibold"><MathText text={c.description} /></span>
+                    {!c.required && <span className="text-[12px] text-wisteria-deep"> (optional)</span>}
+                    {j?.explanation && <p className="text-[13px] text-wisteria-deep">{j.explanation}</p>}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          {a.gaps.length > 0 && (
+            <div data-part="history-gaps">
+              <Label>Still missing</Label>
+              <ul className="list-disc pl-[18px]">{a.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
+            </div>
+          )}
+          <div data-part="history-rationale">
+            <Label>{judge}&apos;s reasoning</Label>
+            <p className="whitespace-pre-wrap">{a.rationale}</p>
+          </div>
         </div>
       )}
     </li>

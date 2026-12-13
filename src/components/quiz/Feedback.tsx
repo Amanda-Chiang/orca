@@ -28,6 +28,8 @@ export interface FeedbackProps {
   before: number;
   after: number;
   reviewLine: string;
+  /** "Confirmation needed" at 100% not yet shown unaided, or "Assessment pending"; null otherwise. */
+  progressNote?: string | null;
   suggested?: { course: string; title: string; detail?: string | null; href: string; kind: string } | null;
 }
 
@@ -35,7 +37,7 @@ function Divider() {
   return <div className="h-[2px] w-full bg-alice" />;
 }
 
-export function Feedback({ question: q, outcome, grade, objectiveName, wrongPicks = [], before, after, reviewLine, suggested }: FeedbackProps) {
+export function Feedback({ question: q, outcome, grade, objectiveName, wrongPicks = [], before, after, reviewLine, progressNote = null, suggested }: FeedbackProps) {
   // Each distinct wrong pick's own note (optionNotes, owner 2026-11-29), first try first; none on older questions.
   const pickNotes = [...new Set(wrongPicks)].flatMap((i) => (i !== q.answer && q.optionNotes?.[i] ? [{ option: q.options[i], note: q.optionNotes[i] }] : []));
   const delta = after - before;
@@ -114,7 +116,7 @@ export function Feedback({ question: q, outcome, grade, objectiveName, wrongPick
           )}
         </div>
         <p className="text-[15px] font-medium text-[#4a5578]">
-          {before}% → {after}% mastered · {reviewLine}
+          {before}% → {after}%{progressNote ? <span data-part="progress-note"> · {progressNote}</span> : " mastered"} · {reviewLine}
         </p>
       </div>
 

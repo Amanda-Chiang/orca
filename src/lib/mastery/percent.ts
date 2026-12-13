@@ -29,6 +29,13 @@ export function masteryPercent(state: ObjectiveState | undefined): number {
   return Math.round(progress * cap);
 }
 
+/** What the percent alone doesn't say: 100% isn't mastery until an unaided demonstration confirms it, and a dropped assessment is pending. */
+export function progressNote(state: ObjectiveState | undefined): "Confirmation needed" | "Assessment pending" | null {
+  if (state?.assessmentPending) return "Assessment pending";
+  if (state?.confirmationPending && state.learningProgress === 100) return "Confirmation needed";
+  return null;
+}
+
 /** "back in review tomorrow" / "in 3 days", from the next spaced check; a weak point not mastered, or due now, waits for the next quick review (never the same day); unflagged objectives aren't scheduled. */
 export function reviewPhrase(state: ObjectiveState | undefined, now: Date, dayKey: (iso: string) => string): string {
   // Weak points first: only objectives in rotation are scheduled.

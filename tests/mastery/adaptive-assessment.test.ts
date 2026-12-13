@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { validateAssessment } from "../../src/lib/mastery/assessment.ts";
 import { EMPTY_ACCUMULATOR, applyAnswer, applyAssessment, applyConfusion, applyMark, applyUnflag, replayObjective, stateAt } from "../../src/lib/mastery/objective-state.ts";
-import { masteryPercent } from "../../src/lib/mastery/percent.ts";
+import { masteryPercent, progressNote } from "../../src/lib/mastery/percent.ts";
+import { objectiveHistory } from "../../src/lib/mastery/history.ts";
 import { topicProgress } from "../../src/lib/mastery/progress.ts";
 import type { AnswerEvent, AssessmentEvent, AssessmentPayload, ConfusionEvent, EvidenceEvent } from "../../src/lib/mastery/types.ts";
 
@@ -254,4 +255,16 @@ test("a stored rubric read back with its keys in another order still counts as u
   acc = JSON.parse(JSON.stringify(acc, (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).reverse()) : v)));
   acc = applyAssessment(acc, { ...assessment(2, { confirmed: false, idempotencyKey: "same" }), id: "assessment-2b" });
   assert.equal(stateAt("o", acc, new Date(at(2))).status, "mastered");
+});
+
+test("History and the progress note tell 100% unconfirmed from mastered, and say a dropped assessment is pending", () => {
+  const helped = assessment(1, { confirmed: false, evidence: [{ ...payload().evidence[0], help: "hint" }] });
+  const proof = assessment(2, { idempotencyKey: "two", expectedRevision: 1, evidence: [{ ...payload().evidence[0], id: "proof-2", quote: "Current is C dv/dt, so a step in v needs infinite current." }], judgments: [{ ...payload().judgments[0], evidenceIds: ["proof-2"] }] });
+  const h = objectiveHistory("o", [helped, proof], options);
+  assert.deepEqual(h.map((x) => [x.before, x.after, x.confirmationPendingAfter]), [[0, 100, true], [100, 100, false]]);
+  const pending = stateAt("o", replayObjective("o", [helped], options), new Date(at(3)));
+  assert.equal(progressNote(pending), "Confirmation needed");
+  assert.equal(progressNote(stateAt("o", replayObjective("o", [helped, proof], options), new Date(at(3)))), null);
+  assert.equal(progressNote(stateAt("o", replayObjective("o", [answer(1, { grader: "rubric" })], options), new Date(at(3)))), "Assessment pending");
+  assert.equal(progressNote(undefined), null);
 });

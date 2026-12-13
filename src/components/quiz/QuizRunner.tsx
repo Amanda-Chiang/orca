@@ -11,7 +11,7 @@ import type { EvidenceSource, Grader, Outcome } from "@/lib/mastery/types";
 import { useDayKey, useMasteryByCourse, useOrca, useStreak, useTodos } from "@/lib/store";
 import { useNow } from "@/hooks/useNow";
 import { isInRotation } from "@/lib/mastery/flags";
-import { masteryPercent, reviewPhrase } from "@/lib/mastery/percent";
+import { masteryPercent, progressNote, reviewPhrase } from "@/lib/mastery/percent";
 import { todoHref } from "@/components/layout/Sidebar";
 import { Feedback } from "@/components/quiz/Feedback";
 import { ResultBanner } from "@/components/quiz/ResultBanner";
@@ -753,6 +753,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
                   before={before}
                   after={masteryPercent(objectiveState)}
                   reviewLine={reviewPhrase(objectiveState, new Date(nowMs), dayKey)}
+                  progressNote={progressNote(objectiveState)}
                   suggested={suggested}
                 />
               )}

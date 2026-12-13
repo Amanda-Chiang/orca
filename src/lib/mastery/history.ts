@@ -16,6 +16,8 @@ export interface HistoryEntry {
   after: number;
   statusBefore: ObjectiveStatus;
   statusAfter: ObjectiveStatus;
+  /** After it: understanding shown in full but not yet confirmed unaided ("100% · Confirmation needed"). */
+  confirmationPendingAfter: boolean;
   /**
    * Set when a choice/exact answer moved progress by the fixed rule rather than an assessment
    * (rules v8): "first" (the first different question right) or "confirmed" (two different ones).
@@ -38,7 +40,7 @@ export function objectiveHistory(objectiveId: string, events: readonly EvidenceE
     acc = applyEvidence(acc, e, options);
     const now = stateAt(objectiveId, acc, at);
     const ruled = e.kind === "answer" && acc.adaptive?.progressBasis === "rule" && (before?.progress !== acc.adaptive.progress || before?.confirmed !== acc.adaptive.confirmed || before?.progressBasis !== "rule");
-    out.push({ event: e, before: masteryPercent(was), after: masteryPercent(now), statusBefore: was.status, statusAfter: now.status, ...(ruled ? { rule: acc.adaptive!.confirmed ? "confirmed" as const : "first" as const } : {}) });
+    out.push({ event: e, before: masteryPercent(was), after: masteryPercent(now), statusBefore: was.status, statusAfter: now.status, confirmationPendingAfter: now.confirmationPending === true && now.learningProgress === 100, ...(ruled ? { rule: acc.adaptive!.confirmed ? "confirmed" as const : "first" as const } : {}) });
   }
   return out;
 }

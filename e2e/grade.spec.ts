@@ -98,7 +98,48 @@ test("a prose answer in the app is assessed in the same grading call: after a re
   await row.locator("[data-part=weak-row-history]").click();
   const assessed = page.locator(`[data-part=history-objective][data-objective="${F.convert}"] [data-part=history-assessment]`);
   await expect(assessed).toContainText("0% → 100%");
-  await expect(assessed).toContainText("Invert every bit, then add one.");
+  await expect(assessed).toHaveAttribute("data-confirmed", "true");
+  await expect(assessed.locator("[data-part=history-assessment-reason]")).toContainText("Mastered");
+  await expect(assessed).toContainText("Assessed by Orca's grader");
+  // The quote, each part of the objective and the grader's reasoning open with the row.
+  await assessed.locator("button").first().click();
+  await expect(assessed.locator("[data-part=history-quote]")).toHaveText("Invert every bit, then add one.");
+  await expect(assessed.locator("[data-part=history-criterion]").first()).toHaveAttribute("data-verdict", "demonstrated");
+  await expect(assessed.locator("[data-part=history-rationale]")).toContainText("Orca's grader's reasoning");
+});
+
+test("History shows a chat assessment at 100% with help as Confirmation needed, quoting the student and naming the AI", async ({ page, student }) => {
+  const A = ids("assessment");
+  const at = daysAgo(1);
+  await seedState(student, {
+    ...STATE,
+    evidence: [
+      struggled(F.course, F.twosComplement, F.convert, daysAgo(2)),
+      {
+        kind: "assessment", id: A.assessment, at, courseId: F.course, topicId: F.twosComplement, objectiveId: F.convert, source: "connector", sessionId: "chat-e2e", policyVersion: 2,
+        assessment: {
+          idempotencyKey: "e2e-helped", expectedRevision: 1, targetProgress: 100, confirmed: false, guideVersion: "1", gaps: [],
+          rubric: { version: "chat-1", objective: "Convert to two's complement", criteria: [{ id: "steps", description: "Invert the bits and add one", required: true }] },
+          judgments: [{ criterionId: "steps", verdict: "demonstrated", evidenceIds: ["e1"], explanation: "Named both steps after the hint." }],
+          evidence: [{ id: "e1", prompt: "How do you negate 0101?", quote: "Flip them all to 1010 and add one: 1011.", help: "hint", basis: "known-answer" }],
+          rationale: "Every part shown, but only after a hint.",
+        },
+      },
+    ],
+  });
+  await page.goto(`/course/logic-e2e/list`);
+  // Not confirmed, so still a weak spot: in the default view.
+  await page.locator("[data-part=weak-row]").first().locator("[data-part=weak-row-history]").click();
+  const section = page.locator(`[data-part=history-objective][data-objective="${F.convert}"]`);
+  await expect(section.locator("[data-part=history-progress-note]")).toHaveText(" · Confirmation needed");
+  const row = section.locator("[data-part=history-assessment]");
+  await expect(row).toHaveAttribute("data-confirmed", "false");
+  await expect(row.locator("[data-part=history-assessment-reason]")).toContainText("100% · Confirmation needed");
+  await expect(row).toContainText("Assessed by your AI in a chat");
+  await row.locator("button").first().click();
+  await expect(row.locator("[data-part=history-quote]")).toHaveText("Flip them all to 1010 and add one: 1011.");
+  await expect(row).toContainText("after a hint");
+  await expect(row.locator("[data-part=history-rationale]")).toContainText("Your AI's reasoning");
 });
 
 test("when grading fails nothing is recorded, and the student is told it wasn't counted", async ({ page, student }) => {
