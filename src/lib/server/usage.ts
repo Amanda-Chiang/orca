@@ -1,13 +1,11 @@
 import { stagedPipeline, pipelineRpc } from "@/lib/server/staged/db";
 /**
- * Metering and the daily budgets (Phase 4 plan, decision 10). Every model call made with Orca's
- * key records its tokens and estimated cost in `model_usage` (through `completeJson`'s `onUsage`,
- * wired in `src/lib/server/model.ts`); the budgets sum that table for the student's current day (in
- * their timezone) and for everyone today (UTC). The decisions are pure (`src/lib/jobs/budget.ts`).
+ * Every model call records its tokens and estimated cost in `model_usage`. Per-student daily sums
+ * are informational; only the service-wide daily spend ceiling can hold a job.
  * Service-role client only; every student query names the owner.
  */
 import { type BudgetVerdict, type UsageToday, dayStartIn, judgeBudget } from "@/lib/jobs/budget";
-import { LIMITS, globalDailyBudgetUsd } from "@/lib/limits";
+import { globalDailyBudgetUsd } from "@/lib/limits";
 import { type TokenUsage, costUsd, priceOf } from "@/lib/pricing";
 import type { ModelCtx } from "@/lib/server/model";
 import type { OrcaSupabase } from "@/lib/supabase/server";
@@ -95,5 +93,7 @@ export async function usageToday(db: OrcaSupabase, ownerId: string, now = new Da
 
 /** Whether a job that would send `pages` more pages (0 for a top-up, a reflection or a grade) may run now. */
 export async function checkBudget(db: OrcaSupabase, ownerId: string, pages: number, now = new Date()): Promise<BudgetVerdict> {
-  return judgeBudget(await usageToday(db, ownerId, now), pages, { pagesPerDay: LIMITS.pagesPerDay, tokensPerDay: LIMITS.tokensPerDay, globalUsdPerDay: globalDailyBudgetUsd() });
+  const globalUsdPerDay = globalDailyBudgetUsd();
+  if (globalUsdPerDay === null) return { ok: true };
+  return judgeBudget(await usageToday(db, ownerId, now), pages, { globalUsdPerDay });
 }

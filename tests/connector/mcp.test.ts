@@ -916,7 +916,6 @@ test("add_weak_spots passes cleaned spots through, defaults to struggled, and re
   for (const bad of [
     { courseId: COURSE },
     { courseId: COURSE, spots: [] },
-    { courseId: COURSE, spots: Array(6).fill(spot) },
     { courseId: "ALD", spots: [spot] },
     { courseId: COURSE, spots: [{ objective: "", topicId: TOPIC, said: "x" }] },
     { courseId: COURSE, spots: [{ objective: "x".repeat(161), topicId: TOPIC, said: "x" }] },

@@ -1,5 +1,5 @@
 /**
- * Per-student rate limits (Phase 4 plan, decision 10), counted in Postgres by `hit_rate_limit`:
+ * Background polling and telemetry rate limits, counted in Postgres by `hit_rate_limit`:
  * one statement checks and bumps a fixed window per student and action, so a burst can't slip
  * through between a read and a write and no other service is needed. The limits themselves are in
  * `LIMITS.rate`. A route that's over answers 429 with `retry-after`.
@@ -43,9 +43,11 @@ function spell(seconds: number): string {
   return `${seconds} second${seconds === 1 ? "" : "s"}`;
 }
 
-/** Count one `action` for the student and say whether it's within the limit. */
+/** User actions are unrestricted; background actions use an atomic fixed-window counter. */
 export async function rateLimit(db: OrcaSupabase, ownerId: string, action: RateAction): Promise<RateVerdict> {
-  const { max, windowSeconds } = LIMITS.rate[action];
+  const limit = LIMITS.rate[action];
+  if (limit === null) return { ok: true, count: 0 };
+  const { max, windowSeconds } = limit;
   const { data, error } = await db.rpc("hit_rate_limit", { owner: ownerId, action, window_seconds: windowSeconds, max_hits: max });
   if (error) throw new Error(`Couldn't check the rate limit: ${error.message}`);
   const out = data as { allowed: boolean; count: number; retry_after_seconds: number };

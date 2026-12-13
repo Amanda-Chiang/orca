@@ -20,7 +20,7 @@
  *    twice, read, stopped and recorded (under a minute dropped).
  * 3. Another student's link reaches nothing of this course, read or write.
  * 4. A ChatGPT-style client: an older protocol version, tool schemas a strict client accepts, a batch
- *    refused, and the per-link rate limit.
+ *    refused.
  *
  * The e2e spec (e2e/connector.spec.ts) covers the graders, cram mode and the exam map on a seeded
  * course; this suite covers what spans the chat and the rest of Orca.
@@ -417,21 +417,6 @@ async function weakSpotsAndSettings(A: Student, link: string, courseId: string) 
   const back = await tool(link, "add_weak_spots", { courseId, spots: [{ ...spots[1], newTopic: undefined, topicId: topic.id }] });
   check("a weak spot the student deleted is refused", !back.isError && back.value.spots?.[0]?.status === "refused" && /deleted/.test(back.value.spots[0].reason), back.value);
 
-  // The daily cap: 20 new weak spots a course in 24 hours, a call over it refused whole.
-  const sofar = (await rows(`objectives?course_id=eq.${courseId}&added_by=eq.connector&select=id`)).length;
-  await seed("objectives", Array.from({ length: 19 - sofar }, (_, i) => ({ id: randomUUID(), owner_id: A.id, course_id: courseId, topic_id: topic.id, name: `Seeded chat spot ${i}`, description: "", origin: "inferred", review: "proposed", added_by: "connector" })));
-  const capSpot = (n: number) => ({ objective: `Cap spot ${n}`, topicId: topic.id, said: "x" });
-  const rowsBefore = (await rows(`objectives?course_id=eq.${courseId}&select=id`)).length;
-  const over = await tool(link, "add_weak_spots", { courseId, spots: [capSpot(1), capSpot(2)] });
-  check("a call that would pass 20 a day is refused", over.isError && /at most 20/.test(String(over.value.error)), over.value);
-  check("and adds nothing", (await rows(`objectives?course_id=eq.${courseId}&select=id`)).length === rowsBefore, "");
-  const last = await tool(link, "add_weak_spots", { courseId, spots: [capSpot(1)] });
-  check("the 20th is added", !last.isError && last.value.spots?.[0]?.status === "created", last.value);
-  const oneMore = await tool(link, "add_weak_spots", { courseId, spots: [capSpot(3)] });
-  check("the 21st is refused", oneMore.isError, oneMore.value);
-  const stillFlags = await tool(link, "add_weak_spots", { courseId, spots: [{ ...spots[0] }] });
-  check("at the cap, a spot that already exists is still flagged", !stillFlags.isError && stillFlags.value.spots?.[0]?.status === "existing", stillFlags.value);
-
   // Review settings: the account's default, then the course's own, then back to inheriting.
   const config = { quick: { duration: "10 min", cadence: "Daily" }, deep: { duration: "30 min", cadence: "Weekly" }, exam: { duration: "1 hour", cadence: "1 wk before exam" } };
   // jsonb keeps its own key order: compare settings row by row.
@@ -492,7 +477,7 @@ async function reviewAndTimer(A: Student, link: string, courseId: string) {
   const [still] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
   check("a list with one change that can't be made changes nothing", refused.isError && /change 2/.test(String(refused.value.error)) && still?.name === "Boolean algebra basics", { reply: refused.value, still });
 
-  // A second topic to merge (as an upload would leave one; the chat's daily cap is spent by 2b).
+  // A second topic to merge (as an upload would leave one).
   const topicId = randomUUID();
   const objectiveId = randomUUID();
   await seed("topics", { id: topicId, owner_id: A.id, course_id: courseId, name: "Multiplexers", review: "proposed", pos_x: 0, pos_y: 0, sort_order: 99 });
@@ -596,14 +581,6 @@ async function chatgptStyleClient(C: Student) {
   check("tools/list names the student's courses in course_state (a pasted problem finds its course)", relisted.find((t) => t.name === "course_state")?.description.includes('"Empty course"') === true, relisted.find((t) => t.name === "course_state")?.description.slice(0, 200));
   const nothing = await tool(link, "next_questions", { courseId: empty, write: false });
   check("next_questions on a course with nothing says why, never an empty list alone", !nothing.isError && (nothing.value.questions ?? []).length === 0 && typeof (nothing.value.reason ?? nothing.value.pending?.reason) === "string", nothing.value);
-
-  // The link is the only credential, so a leaked one is bounded: 120 calls a minute.
-  let limited: Reply | null = null;
-  for (let i = 0; i < 125 && !limited; i++) {
-    const r = await rpc(link, "ping");
-    if (r.status === 429) limited = r;
-  }
-  check("past 120 calls a minute: 429 with retry-after", limited !== null && Number(limited.headers.get("retry-after")) > 0, limited);
 }
 
 async function main() {

@@ -596,7 +596,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     logEvidence: (courseId, objectiveId, entry, sessionId) => logEvidence(db, ownerId, courseId, objectiveId, entry, sessionId),
     logSession: (courseId, entry) => logSession(db, ownerId, courseId, entry, now),
     logProblem: (courseId, examId, attempt) => logProblem(db, ownerId, courseId, examId, attempt, now),
-    addWeakSpots: (courseId, spots, strength) => addWeakSpots(db, ownerId, courseId, spots, strength, (c, ids, said, s) => tools.flagCheck(c, ids, said, s), now()),
+    addWeakSpots: (courseId, spots, strength) => addWeakSpots(db, ownerId, courseId, spots, strength, (c, ids, said, s) => tools.flagCheck(c, ids, said, s)),
     calendar: (range) => calendar(db, ownerId, range, now()),
     editStructure: (courseId, kind, edits) => editStructure(db, ownerId, courseId, kind, edits),
     studyTimer: (action, target) => studyTimer(db, ownerId, action, target, now()),

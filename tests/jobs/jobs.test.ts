@@ -329,13 +329,13 @@ test("a save that landed but whose reply was lost leaves the run done, so a re-u
 });
 
 test("an upload over the daily budget is held: the run goes to waiting with why, the model is never called, nothing is saved", async () => {
-  const held: BudgetVerdict = { ok: false, reason: "daily-pages", message: "Daily limit reached: processing resumes tomorrow." };
+  const held: BudgetVerdict = { ok: false, reason: "global-budget", message: "Daily limit reached: processing resumes tomorrow." };
   const m = memoryStore({ run: queued(), pages: { m1: [{ n: 1, text: "x + xy = x" }, { n: 2, text: "more" }] }, budget: held });
   const model = honestModel();
   const out = await processMaterial({ store: m.store, call: model.call, newId: () => "id" }, { runId: "run1", materialId: "m1" });
-  assert.deepEqual(out, { status: "waiting", reason: "daily-pages" });
+  assert.deepEqual(out, { status: "waiting", reason: "global-budget" });
   assert.equal(m.state.status, "waiting");
-  assert.deepEqual(m.state.progress, { stage: "waiting", reason: "daily-pages", message: held.message });
+  assert.deepEqual(m.state.progress, { stage: "waiting", reason: "global-budget", message: held.message });
   assert.deepEqual(m.budgetAsked, [2], "asked with the pages this upload would add");
   assert.deepEqual(model.steps, []);
   assert.deepEqual(m.saves, []);

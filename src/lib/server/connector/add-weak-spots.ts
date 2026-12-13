@@ -10,7 +10,6 @@ import { randomUUID } from "node:crypto";
 import type { AddWeakSpotsResult, FlagCheckResult } from "@/lib/connector/mcp";
 import type { FlagStrength } from "@/lib/mastery/types";
 import { planWeakSpots, type WeakSpotInput } from "@/lib/course/weak-spots";
-import { LIMITS } from "@/lib/limits";
 import { supabaseJobStore } from "@/lib/server/job-store";
 import { logEvent } from "@/lib/server/log";
 import { structureRows } from "@/lib/supabase/app-rows";
@@ -18,7 +17,7 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
 
 type Flag = (courseId: string, objectiveIds: string[], said: string, strength: FlagStrength) => Promise<FlagCheckResult | { error: string }>;
 
-export async function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: string, spots: Array<WeakSpotInput & { said: string }>, strength: FlagStrength, flag: Flag, now: Date): Promise<AddWeakSpotsResult | { error: string }> {
+export async function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: string, spots: Array<WeakSpotInput & { said: string }>, strength: FlagStrength, flag: Flag): Promise<AddWeakSpotsResult | { error: string }> {
   const store = supabaseJobStore(db, ownerId);
   const loaded = await store.course(courseId);
   if (!loaded) return { error: "No such course." };
@@ -28,14 +27,6 @@ export async function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: 
   const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
 
   if (created > 0) {
-    // A bound on what one chat can add to a course in a day: each is a row the student has to review.
-    const since = new Date(now.getTime() - 86_400_000).toISOString();
-    const { count, error } = await db.from("objectives").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("course_id", courseId).eq("added_by", "connector").gte("created_at", since);
-    if (error) throw new Error(`Couldn't count the weak spots: ${error.message}`);
-    if ((count ?? 0) + created > LIMITS.weakSpotsPerDay) {
-      logEvent("warn", "connector.weak-spots", { ...logged, reason: "daily-cap", data: { created, today: count ?? 0 } });
-      return { error: `Orca takes at most ${LIMITS.weakSpotsPerDay} new weak spots a day for one course from the chat (${count ?? 0} so far). Flag existing objectives with flag_check instead, or add the rest tomorrow.` };
-    }
     await store.save(courseId, structureRows(before, { ...before, topics: after.topics, objectives: after.objectives }));
   }
 
