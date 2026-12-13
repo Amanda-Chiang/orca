@@ -1,9 +1,4 @@
-/**
- * The daily budgets (Phase 4 plan, decision 10), decided here from numbers the server reads:
- * what the student has already put through the model today (pages and tokens), what everyone
- * has spent today, and what this job would add. Over a limit, a job's run waits instead of
- * running (jobs.ts) and the screen says why. Pure; loads under plain Node.
- */
+/** Daily usage is metered per student; only the service-wide spend ceiling can hold a job. */
 
 export interface UsageToday {
   /** Pages of material this student's uploads put through the model today. */
@@ -15,33 +10,21 @@ export interface UsageToday {
 }
 
 export interface BudgetLimits {
-  pagesPerDay: number;
-  tokensPerDay: number;
   /** The whole service's ceiling for one day; null when none is set. */
   globalUsdPerDay: number | null;
 }
 
-export type BudgetReason = "daily-pages" | "daily-tokens" | "global-budget";
+export type BudgetReason = "global-budget";
 
 export type BudgetVerdict = { ok: true } | { ok: false; reason: BudgetReason; message: string };
 
 export const BUDGET_MESSAGES: Record<BudgetReason, string> = {
-  "daily-pages": "Daily limit reached: processing resumes tomorrow.",
-  "daily-tokens": "Daily limit reached: processing resumes tomorrow.",
   "global-budget": "Orca's model budget for today is used up: processing resumes tomorrow.",
 };
 
-/**
- * Whether a job that would send `pages` more pages may start. The page limit is checked with what
- * the job adds (so one big deck can't slip past a nearly spent day); the token limit and the
- * global ceiling are checked on what was already spent, since a job's tokens aren't known before it
- * runs. A student already over either is held; a job starting under them may overshoot by one job,
- * which per-step max_tokens and the page cap bound.
- */
-export function judgeBudget(used: UsageToday, pages: number, limits: BudgetLimits): BudgetVerdict {
+/** Pages and tokens are measured, without a per-student allowance. */
+export function judgeBudget(used: UsageToday, _pages: number, limits: BudgetLimits): BudgetVerdict {
   if (limits.globalUsdPerDay !== null && used.globalUsd >= limits.globalUsdPerDay) return { ok: false, reason: "global-budget", message: BUDGET_MESSAGES["global-budget"] };
-  if (used.tokens >= limits.tokensPerDay) return { ok: false, reason: "daily-tokens", message: BUDGET_MESSAGES["daily-tokens"] };
-  if (pages > 0 && used.pages + pages > limits.pagesPerDay) return { ok: false, reason: "daily-pages", message: BUDGET_MESSAGES["daily-pages"] };
   return { ok: true };
 }
 

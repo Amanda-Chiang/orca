@@ -48,7 +48,8 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   `phase-4` was the shared working branch until then (PRs #1–#7 came from it); others may still push
   there, so never force-move it, and don't base new work on it (it carries unrelated commits).
   `backend-implementation` is the **production branch**: the Deploy workflow pushes it (nobody else
-  does) and deploys it to Vercel (project `orca`, https://orca-lake-omega.vercel.app) with the
+  does) and deploys it to Vercel (project `orca`,
+  https://orca.us.com since 2026-11-10) with the
   Vercel CLI. Since 2026-11-22 the repository is `Amanda-Chiang/orca` and the Vercel project has no
   Git connection, so Vercel builds nothing by itself and there are no branch previews. **Commit as whoever is running you**
   (the machine's git config; never pass `-c user.name/user.email`). Vercel refuses to build a
@@ -314,6 +315,13 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   rows); `/admin/feedback` lists what students said with active / came back / dropped off counts
   (`admin_activity_summary`), and each account's admin page shows its 90-day strip and gaps
   (`src/lib/admin/activity.ts`). `database.types.ts` covers its tables and functions (regenerated 2026-11-27).
+- **Feedback from the chat** (2026-12-13, owner; branch `connector-feedback`): the connector's `send_feedback` (`note`, 1-1000
+  characters in the student's words, screened like other chat text; optional `rating` up/down) stores a row in `app_feedback` with
+  the new spot `chat` (migration `20261213120000`; `FEEDBACK_SPOTS` has it, `POST /api/feedback` keeps `APP_FEEDBACK_SPOTS`, so only
+  the connector writes it; `/admin/feedback` labels it "From chat"), with no rate limit since #145
+  (`src/lib/server/connector/send-feedback.ts`, log line `connector.feedback` with the note's length, never its words). The
+  instructions have the AI mention, in its first reply of a chat that uses Orca, that the student can give feedback any time.
+
 - **Integrations without OAuth** (2026-11-25, owner: as many ways in as possible; the Google and Notion
   sign-in flows wait for the owner's credentials). **Calendar feed:** Settings → Connections → "Google or
   Apple Calendar" mints a secret subscription link (`profiles.calendar_feed_token`, server-set, migration
@@ -829,8 +837,8 @@ All 11 Figma screens are built. Where things live:
 - `docs/samples/ald/` — the real ALD decks for the extraction scorer, **not committed** (gitignored; removed from the
   history 2026-10-27 before the repo went public: course material isn't ours to publish; `docs/samples/README.md`).
   Tests use the generated stand-in deck `makeDeck()` in `tests/fixtures/pdf.ts`. `docs/OBJECTIVES-ALD.md` is the benchmark.
-- Deploy: Vercel (https://orca-lake-omega.vercel.app) serves `backend-implementation` (Production),
-  deployed by the Deploy workflow with the Vercel CLI (no Git connection, so no Preview deploys). **Nobody pushes there by hand any more:**
+- Deploy: Vercel (https://orca.us.com, the GoDaddy domain added 2026-11-10; https://orca-lake-omega.vercel.app still serves) builds `backend-implementation` (Production);
+  pushes to other branches get Preview deploys at most. **Nobody pushes there by hand any more:**
   `.github/workflows/deploy.yml` merges `main` into it (after pushing new migrations) whenever CI
   on `main` is green, so merging a PR into `main` is the deploy (`docs/SETUP-HOSTED.md` §5 lists
   the two secrets it needs for migrations). Production env vars (Vercel → Settings →

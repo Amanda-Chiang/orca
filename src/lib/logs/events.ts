@@ -11,7 +11,7 @@ export type Level = "info" | "warn" | "error";
 export type Source = "api" | "job" | "connector" | "browser" | "cron" | "server";
 export const PROVIDERS = ["canvas", "notion", "google", "connector", "calendar-feed", "openai", "anthropic"] as const;
 export type Provider = (typeof PROVIDERS)[number];
-export const ID_KEYS = ["materialId", "topicId", "objectiveId", "questionId", "examId", "sessionId", "linkId"] as const;
+export const ID_KEYS = ["materialId", "topicId", "objectiveId", "questionId", "examId", "sessionId", "linkId", "feedbackId"] as const;
 export type LogIds = Partial<Record<(typeof ID_KEYS)[number], string>>;
 
 type Via = "app" | "canvas" | "connector";
@@ -108,6 +108,7 @@ export interface EventData {
   "connector.tools-list": { step: "initialize" | "tools/list" };
   "connector.review-unreadable": Record<string, never>;
   "connector.edit-structure": { kind: "topics" | "objectives"; actions: string; index?: number };
+  "connector.feedback": { rating: "up" | "down" | null; chars: number };
   "connector.weak-spots": { created: number; newTopics?: number; existing?: number; refused?: number; flagErrors?: number; today?: number };
   "calendar-feed.fetch": Record<string, never>;
   "calendar-feed.fail": Record<string, never>;
@@ -129,11 +130,11 @@ export const MILESTONES: ReadonlySet<EventName> = new Set<EventName>([
   "topup.finish", "dive.start", "dive.finish", "relink.finish", "cron.runs",
   "session.finish", "cram.enter", "cram.stop", "exam.set",
   "integration.connect", "integration.disconnect", "integration.token-replaced", "integration.import", "integration.session",
-  "connector.weak-spots", "connector.edit-structure",
+  "connector.weak-spots", "connector.edit-structure", "connector.feedback",
 ]);
 
 /** The connector's real tool names; anything else a caller names is logged as "unknown". */
-export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_weak_spots", "calendar", "check_answer", "course_state", "edit_objectives", "edit_topics", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "questions_for", "record_answer", "set_course", "set_exam", "set_preferences", "study_timer", "vault_material"] as const;
+export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_weak_spots", "calendar", "check_answer", "course_state", "edit_objectives", "edit_topics", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "questions_for", "record_answer", "send_feedback", "set_course", "set_exam", "set_preferences", "study_timer", "vault_material"] as const;
 
 /** The MCP client's self-reported name, mapped to a code (it is caller-supplied, so never stored as given). */
 export function connectorClient(name: unknown): ConnectorClient {

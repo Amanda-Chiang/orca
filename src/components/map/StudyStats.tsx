@@ -13,8 +13,8 @@ import { useMasteryByCourse, useStreak } from "@/lib/store";
 /**
  * The home page's stats strip (owner, 2026-11-10: metrics moved off Settings): the streak, weak spots
  * mastered across every course (the same count as each course's header), and the past week's study
- * time. Clicking it opens the full breakdown and today's reading allowance; with `usage`, the
- * allowance also shows above the strip when it matters (DailyUsage's floating placement).
+ * time. Clicking it opens the full breakdown and today's AI usage; service budget holds also
+ * show above the strip (DailyUsage's floating placement).
  */
 export function StudyStats({ usage }: { usage: boolean }) {
   const streak = useStreak();

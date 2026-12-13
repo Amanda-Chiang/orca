@@ -912,6 +912,8 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
+            slide_flags_context: { Args: { owner: string; course: string; material: string; event_ids: string[] }; Returns: Json },
+            commit_slide_flags: { Args: { owner: string; course: string; material: string; revision: number; structure: Json; writes: Json }; Returns: undefined },
             "add_material_with_pages":
 { Args: { "material": Json,"pages": Json }; Returns: {
               "assigned": string | null,
@@ -948,6 +950,7 @@ isOneToOne: false
 { Args: { "p_limit": number,"p_offset": number }; Returns: Json
                            },
 "admin_feedback":
+
 { Args: { "down_only"?: boolean,"lim"?: number,"off"?: number,"owner"?: string,"reason"?: string }; Returns: Json
                            },
 "admin_feedback_counts":

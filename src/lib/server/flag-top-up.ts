@@ -13,8 +13,13 @@ export type FlagTopUpState = TopUpStart["state"] | "has-questions" | "rate-limit
  * without questions (src/lib/jobs/jobs.ts), so a skip here is caught up. Never throws.
  */
 export async function topUpAfterFlag(db: OrcaSupabase, ownerId: string, courseId: string, objectiveIds: readonly string[]): Promise<FlagTopUpState> {
+  return (await topUpAfterFlagJob(db, ownerId, courseId, objectiveIds)).state;
+}
+
+/** Also return the run ID so a batch Save can follow one job without a second browser request. */
+export async function topUpAfterFlagJob(db: OrcaSupabase, ownerId: string, courseId: string, objectiveIds: readonly string[]): Promise<{ state: FlagTopUpState; runId?: string }> {
   try {
-    if (!objectiveIds.length) return "has-questions";
+    if (!objectiveIds.length) return { state: "has-questions" };
     const [objectives, questions] = await Promise.all([
       db.from("objectives").select("id, merged_into").eq("owner_id", ownerId).eq("course_id", courseId),
       db.from("questions").select("objective_id").eq("owner_id", ownerId).eq("course_id", courseId).eq("deep", false),
@@ -28,18 +33,18 @@ export async function topUpAfterFlag(db: OrcaSupabase, ownerId: string, courseId
     };
     const asked = new Set(questions.data.flatMap((q) => (q.objective_id ? [survivor(q.objective_id)] : [])));
     const missing = objectiveIds.filter((id) => !asked.has(id));
-    if (!missing.length) return "has-questions";
+    if (!missing.length) return { state: "has-questions" };
     // A top-up of the course already in flight writes for these too (every top-up catches up flagged
     // objectives without questions, and queues a follow-up for flags that arrive while it runs), so
     // don't spend a rate-limit hit on a second request (the browser and the server both ask, 2026-11-10).
     const live = await db.from("pipeline_runs").select("id").eq("owner_id", ownerId).eq("course_id", courseId).eq("kind", "top-up").in("status", ["queued", "waiting", "running"]).limit(1);
     if (live.error) throw new Error(live.error.message);
-    if (live.data.length) return "busy";
-    if (!(await rateLimit(db, ownerId, "topUp")).ok) return "rate-limited";
-    return (await startFlagTopUpJob(db, ownerId, { courseId, objectiveIds: [...missing] })).state;
+    if (live.data.length) return { state: "busy", runId: live.data[0].id };
+    if (!(await rateLimit(db, ownerId, "topUp")).ok) return { state: "rate-limited" };
+    return await startFlagTopUpJob(db, ownerId, { courseId, objectiveIds: [...missing] });
   } catch (e) {
     logEvent("error", "topup.fail", { source: "api", userId: ownerId, courseId, reason: "start-failed", error: e, data: { trigger: "flag", step: null } });
-    return "error";
+    return { state: "error" };
   }
 }
 

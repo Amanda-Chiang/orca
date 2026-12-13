@@ -11,8 +11,7 @@
  * strong check in the last `REPEAT_OFFENDER.days` days has model grading turned off (403
  * `graded: "self"`) until the owner clears the events; `/api/llm/status` says so, and the quiz
  * self-marks. Weak hits (phrasing honest answers also use) are logged and never counted.
- * Decision 10: at most `LIMITS.rate.grade` answers a minute per student (429), and the student's
- * and Orca's daily budgets apply (429).
+ * Only Orca's service-wide daily budget can hold grading (429); students have no usage quota.
  *
  * Cram mode (2026-11-10): the reply also names the kind of mistake (`errorType`, from the fixed
  * list, or null), kept to the list by `validateGrade`; the connector's check_answer returns it.
