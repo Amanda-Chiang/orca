@@ -8,10 +8,13 @@
 import { LIMITS } from "@/lib/limits";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
-export const FEEDBACK_SPOTS = ["session-end", "upload-done", "practice-test", "settings"] as const;
+/** Where the app itself asks (what `POST /api/feedback` accepts). */
+export const APP_FEEDBACK_SPOTS = ["session-end", "upload-done", "practice-test", "settings"] as const;
+/** Every spot a row can have: also "chat", written only by the connector's `send_feedback` (2026-12-13). */
+export const FEEDBACK_SPOTS = [...APP_FEEDBACK_SPOTS, "chat"] as const;
 export type FeedbackSpot = (typeof FEEDBACK_SPOTS)[number];
 
-export const FEEDBACK_NOTE_MAX = 1000;
+export const FEEDBACK_NOTE_MAX = LIMITS.feedbackNoteChars;
 export const FEEDBACK_PAGE_MAX = 200;
 
 export interface FeedbackInput {

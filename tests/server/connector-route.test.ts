@@ -140,3 +140,59 @@ test("the MCP route refuses a malformed link with 401 and logs bad-token, never 
     Object.assign(process.env, saved);
   }
 });
+
+/**
+ * send_feedback's database side (2026-12-13): the call goes to `record_app_feedback` with spot "chat" and the
+ * student's note, the line it logs carries the note's length and ids, never the words.
+ */
+test("send_feedback records the chat spot through record_app_feedback and logs no note text", async () => {
+  const saved = { ...process.env };
+  const fetchWas = globalThis.fetch;
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "http://supabase.test", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SECRET_KEY: "sb_secret_test" });
+  const student = "10000000-0000-4000-8000-000000000003";
+  const linkId = "c0000000-0000-4000-8000-000000000003";
+  const feedbackId = "fb000000-0000-4000-8000-000000000003";
+  const rpcs: Array<{ name: string; body: Record<string, unknown> }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const rpc = /\/rest\/v1\/rpc\/(\w+)$/.exec(url);
+    if (!rpc) throw new Error(`Unexpected request: ${url}`);
+    rpcs.push({ name: rpc[1], body: JSON.parse(String(init?.body ?? "{}")) });
+    if (rpc[1] === "hit_rate_limit") return Response.json({ allowed: true, count: 1, retry_after_seconds: 0 });
+    if (rpc[1] === "record_app_feedback") return Response.json(feedbackId);
+    throw new Error(`Unexpected rpc: ${rpc[1]}`);
+  }) as typeof fetch;
+  const lines: string[] = [];
+  const logWas = console.log;
+  const warnWas = console.warn;
+  console.log = (line: string) => void lines.push(line);
+  console.warn = (line: string) => void lines.push(line);
+  try {
+    const { adminClient } = await import("../../src/lib/supabase/server.ts");
+    const { connectorTools } = await import("../../src/lib/server/connector.ts");
+    const tools = connectorTools(adminClient(), student, undefined, linkId);
+    const words = "The orange hints give the answer away purple-monkey-dishwasher";
+    const sent = await tools.sendFeedback({ note: words, rating: "down" });
+    assert.deepEqual(sent, { recorded: true, id: feedbackId });
+    const recorded = rpcs.find((r) => r.name === "record_app_feedback");
+    assert.ok(recorded, "record_app_feedback was called");
+    assert.equal(recorded.body.p_spot, "chat");
+    assert.equal(recorded.body.p_owner, student);
+    assert.equal(recorded.body.p_note, words);
+    assert.equal(recorded.body.p_rating, "down");
+    assert.equal(recorded.body.p_dismissed, false);
+    assert.ok(rpcs.some((r) => r.name === "hit_rate_limit" && r.body.action === "feedback"), "under the feedback rate limit");
+    const entry = lines.map((l) => JSON.parse(l) as Record<string, unknown>).find((e) => e.event === "connector.feedback");
+    assert.ok(entry, "one connector.feedback line");
+    assert.equal(entry.linkId, linkId);
+    assert.equal(entry.feedbackId, feedbackId);
+    assert.deepEqual(entry.data, { rating: "down", chars: words.length });
+    assert.ok(!lines.some((l) => l.includes("purple-monkey")), "the log never holds the student's words");
+  } finally {
+    console.log = logWas;
+    console.warn = warnWas;
+    globalThis.fetch = fetchWas;
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});

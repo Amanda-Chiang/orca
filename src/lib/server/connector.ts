@@ -7,6 +7,7 @@ import type { AnswerKey, AnswerReport, CheckedAnswer, ConnectorTools, CourseMode
 import { addMaterial } from "@/lib/server/connector/add-material";
 import { addQuestions } from "@/lib/server/connector/add-questions";
 import { setCourse } from "@/lib/server/connector/set-course";
+import { sendFeedback } from "@/lib/server/connector/send-feedback";
 import { readReview, reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
 import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
 import { editStructure } from "@/lib/server/connector/edit-structure";
@@ -145,7 +146,7 @@ function wholeDays(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
 }
 
-export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Date = () => new Date()): ConnectorTools {
+export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Date = () => new Date(), linkId: string | null = null): ConnectorTools {
   const owns = async (courseId: string) => {
     const { data, error } = await db.from("courses").select("id, name, orca_notes, review_config").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
     if (error) throw new Error(`Couldn't read the course: ${error.message}`);
@@ -395,6 +396,8 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     },
 
     setPreferences: (change) => setPreferences(db, ownerId, change),
+
+    sendFeedback: (input) => sendFeedback(db, ownerId, linkId, input),
 
     async courses() {
       const { data, error } = await db.from("courses").select("id, name").eq("owner_id", ownerId).is("deleted_at", null).order("created_at");
