@@ -25,7 +25,6 @@ const row = (table: string, rowId: string, columns: string[], before: Record<str
   after,
   at: "2026-12-13T10:00:00.000Z",
   tool: null,
-  requestId: null,
   ...over,
 });
 const names = new Map([
@@ -75,7 +74,7 @@ test("changeLabel names course and account changes", () => {
 test("changeLabel: an unknown column says the table and column; the name falls back to (removed); a tool rides along", () => {
   assert.equal(changeLabel(row("topics", TOPIC, ["summary"]), names), "Changed topics (summary)");
   assert.equal(changeLabel(row("exams", "e0000000-0000-4000-8000-000000000009", ["scope"]), names), 'Changed what "(removed)" covers');
-  assert.equal(changeLabel(row("topics", TOPIC, ["name"], { name: "A" }, { name: "B" }, { tool: "edit_topics", requestId: "r1" }), names), 'Renamed topic "A" → "B" (edit_topics)');
+  assert.equal(changeLabel(row("topics", TOPIC, ["name"], { name: "A" }, { name: "B" }, { tool: "edit_topics" }), names), 'Renamed topic "A" → "B" (edit_topics)');
 });
 
 /* ── masteryMove ── */

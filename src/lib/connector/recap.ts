@@ -19,9 +19,8 @@ export interface ChangeRow {
   before: Record<string, unknown>;
   after: Record<string, unknown>;
   at: string;
-  /** The connector tool whose call made it, and that call's request id (for debugging; the label shows the tool). */
+  /** The connector tool whose call made it (the label shows it). */
   tool: string | null;
-  requestId: string | null;
 }
 
 export interface Point {

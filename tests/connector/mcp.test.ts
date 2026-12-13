@@ -269,7 +269,7 @@ test("the study-session-recap prompt is listed and names chat_recap; another pro
 });
 
 test("the instructions carry the chat: chatId on every call, set_chat_course, chat_recap, no tool names to the student", () => {
-  for (const word of ["chatId", "set_chat_course", "chat_recap", "Track it in Orca\\?", "plain words"]) assert.match(INSTRUCTIONS, new RegExp(word));
+  for (const word of ["chatId", "set_chat_course", "chat_recap", "Track it in Orca\\?", "plain words", "ask the student before switching the chat's course"]) assert.match(INSTRUCTIONS, new RegExp(word));
 });
 
 test("a malformed message is a 400; an unknown method is a JSON-RPC error", async () => {

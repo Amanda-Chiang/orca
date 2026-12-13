@@ -80,7 +80,7 @@ export const INSTRUCTIONS =
   "Track it in Orca?') and call set_chat_course with what the student says: the course, another course, or \"none\" " +
   "when they don't want Orca in this chat (then don't call Orca again in this chat unless they ask). With no matching " +
   "course, answer without Orca and don't ask. When Orca refuses a call about the chat (chatId, the chat's course, Orca " +
-  "off), do what the refusal says. Talk to the student in plain words: never show them tool names, ids or field names. " +
+  "off), do what the refusal says; when it's about another course, ask the student before switching the chat's course. Talk to the student in plain words: never show them tool names, ids or field names. " +
   "In your first reply of a chat that uses Orca, add one line saying they can tell you any time if they have feedback on Orca; send it with send_feedback. " +
   "Then, as the work goes: flag_check the objectives touched (asked about means to be " +
   "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +

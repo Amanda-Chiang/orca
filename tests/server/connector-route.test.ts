@@ -365,7 +365,9 @@ test("chatRecap reads the chat's rows, labels its changes and logs connector.rec
       case "exams":
         return Response.json(byChat ? [{ id: exam, title: "Midterm", date: "2026-12-20", course_id: course }] : []);
       case "connector_changes":
-        return Response.json([{ table_name: "topics", row_id: topic, course_id: course, op: "update", columns: ["name"], before: { name: "Caches" }, after: { name: "Cache memory" }, at: "2026-12-13T10:20:00+00:00", tool: "edit_topics", request_id: "r-6" }]);
+        // Only the kept values the labels read, as aliased json paths (never the jsonb in full).
+        assert.ok(!/(^|,)(before|after)(,|$)/.test(q.get("select") ?? ""), "connector_changes' before/after aren't read whole");
+        return Response.json([{ table_name: "topics", row_id: topic, course_id: course, op: "update", columns: ["name"], before_name: "Caches", before_title: null, after_name: "Cache memory", after_title: null, after_date: null, after_cramming: null, after_review: null, after_merged_into: null, after_topic_id: null, at: "2026-12-13T10:20:00+00:00", tool: "edit_topics" }]);
       case "courses":
         return Response.json(byChat ? [] : [{ id: course, name: "Computer Systems" }]);
       case "topics":
@@ -417,6 +419,63 @@ test("chatRecap reads the chat's rows, labels its changes and logs connector.rec
 
     failEvidence = true;
     await assert.rejects(tools.chatRecap(chatId), /Couldn't read the chat's evidence: db down/);
+  } finally {
+    console.log = logWas;
+    globalThis.fetch = fetchWas;
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});
+
+/**
+ * chat_recap past PostgREST's max_rows (1000 a request, supabase/config.toml): a listed table pages to its cap
+ * and counts what's past it into `more`, and a counted table past its cap is counted exactly per course, so
+ * neither a list nor a count is cut silently. The stub answers like PostgREST: at most 1000 rows a request,
+ * honouring offset and limit, and a HEAD with Prefer count=exact gets the total in content-range.
+ */
+test("chatRecap pages past max_rows: lists count the rest into more, counted tables are exact", async () => {
+  const saved = { ...process.env };
+  const fetchWas = globalThis.fetch;
+  Object.assign(process.env, { NEXT_PUBLIC_SUPABASE_URL: "http://supabase.test", NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_test", SUPABASE_SECRET_KEY: "sb_secret_test" });
+  const student = "10000000-0000-4000-8000-000000000007";
+  const chatId = "e0000000-0000-4000-8000-000000000007";
+  const course = "c1000000-0000-4000-8000-000000000007";
+  const hex = (n: number) => n.toString(16).padStart(12, "0");
+  const TOPICS = 1200;
+  const QUESTIONS = 7000;
+  const rows: Record<string, (i: number) => Record<string, unknown>> = {
+    topics: (i) => ({ id: `70000000-0000-4000-8000-${hex(i)}`, name: `Topic ${i}`, course_id: course }),
+    questions: () => ({ course_id: course }),
+  };
+  const totals: Record<string, number> = { topics: TOPICS, questions: QUESTIONS };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const table = url.pathname.replace("/rest/v1/", "");
+    const q = url.searchParams;
+    const byChat = q.get("chat_id") === `eq.${chatId}`;
+    if (table === "connector_chats") return Response.json([{ id: chatId, first_call_at: "2026-12-13T10:00:00+00:00", last_call_at: "2026-12-13T10:30:00+00:00", client: "claude", connector_token_id: null, course_id: course, off_at: null }]);
+    if (table === "courses" && !byChat) return Response.json([{ id: course, name: "Computer Systems" }]);
+    if (table === "rpc/course_structure") return Response.json({ topics: [], objectives: [], questions: [], timezone: "UTC" });
+    const total = byChat ? (totals[table] ?? 0) : 0;
+    if ((init?.method ?? "GET") === "HEAD") return new Response(null, { status: 200, headers: { "content-range": `*/${total}` } });
+    const offset = Number(q.get("offset") ?? 0);
+    const limit = Math.min(1000, Number(q.get("limit") ?? 1000));
+    const make = rows[table];
+    const page = make ? Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, k) => make(offset + k)) : [];
+    return Response.json(page);
+  }) as typeof fetch;
+  const logWas = console.log;
+  console.log = () => {};
+  try {
+    const { adminClient } = await import("../../src/lib/supabase/server.ts");
+    const { connectorTools } = await import("../../src/lib/server/connector.ts");
+    const tools = connectorTools(adminClient(), student, () => new Date("2026-12-13T12:00:00Z"));
+    const recap = await tools.chatRecap(chatId);
+    assert.ok(!("error" in recap), JSON.stringify(recap));
+    const c = recap.courses[0];
+    assert.equal(c.added.topics.length, 50, "the list is cut at its limit");
+    assert.equal(c.added.questions, QUESTIONS, "a counted table past its cap is counted exactly");
+    assert.equal(recap.more, TOPICS - 50, "every topic past the list, the read ones and the unread ones, is in more");
   } finally {
     console.log = logWas;
     globalThis.fetch = fetchWas;

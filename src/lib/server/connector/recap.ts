@@ -21,6 +21,10 @@ const EVIDENCE_CAP = 5000;
 const CHANGES_CAP = 1000;
 /** Entries per list; the cut ones are counted into `more`. */
 const LIST_CAP = 50;
+/** Rows of a listed table read at most (the lists are cut to LIST_CAP per course anyway); past it, counted into `more`. */
+const READ_CAP = 1000;
+/** Course ids of a counted table read at most; past it, each touched course is counted exactly. */
+const COUNTED_CAP = 5000;
 
 type Result<T> = { data: T | null; error: { message: string } | null };
 type Counted = { count: number | null; error: { message: string } | null };
@@ -84,57 +88,84 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
         return q;
       },
     );
-  const objectives = async () => {
-    let q = db.from("objectives").select("id, name, topic_id, course_id, added_by").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("course_id", scope);
-    return must("objectives", await q.order("created_at")) ?? [];
-  };
-  const topics = async () => {
-    let q = db.from("topics").select("id, name, course_id").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("course_id", scope);
-    return must("topics", await q.order("created_at")) ?? [];
-  };
-  const questions = async () => {
-    let q = db.from("questions").select("course_id").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("course_id", scope);
-    return must("questions", await q) ?? [];
-  };
-  const materials = async () => {
-    let q = db.from("materials").select("id, filename, course_id").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("course_id", scope);
-    return must("materials", await q.order("created_at")) ?? [];
-  };
-  const exams = async () => {
-    let q = db.from("exams").select("id, title, date, course_id").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("course_id", scope);
-    return must("exams", await q.order("date")) ?? [];
-  };
-  const sittings = async () => {
-    let q = db.from("study_sessions").select("course_id").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("course_id", scope);
-    return must("sittings", await q) ?? [];
-  };
-  const problems = async () => {
-    let q = db.from("problem_attempts").select("course_id").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("course_id", scope);
-    return must("problem attempts", await q) ?? [];
-  };
-  const timers = async () => {
-    let q = db.from("study_timers").select("id, course_id, exam_id, started_at, ended_at").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("course_id", scope);
-    return must("study timers", await q) ?? [];
-  };
-  const created = async () => {
-    let q = db.from("courses").select("id, name").eq("owner_id", ownerId).eq("chat_id", chatId);
-    if (scope) q = q.eq("id", scope);
-    return must("courses", await q.order("created_at")) ?? [];
-  };
+  /** Keeps a chat-wide query to the recap's course, when it has one. */
+  const inScope = <Q extends { eq(column: "course_id", value: string): Q }>(q: Q): Q => (scope ? q.eq("course_id", scope) : q);
+  // Every read below pages (PostgREST answers at most max_rows = 1000 a request) up to its cap and counts what's past it.
+  const objectives = () =>
+    readCapped(
+      "objectives",
+      READ_CAP,
+      (a, b) => inScope(db.from("objectives").select("id, name, topic_id, course_id, added_by").eq("owner_id", ownerId).eq("chat_id", chatId)).order("created_at").order("id").range(a, b),
+      () => inScope(db.from("objectives").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId)),
+    );
+  const topics = () =>
+    readCapped(
+      "topics",
+      READ_CAP,
+      (a, b) => inScope(db.from("topics").select("id, name, course_id").eq("owner_id", ownerId).eq("chat_id", chatId)).order("created_at").order("id").range(a, b),
+      () => inScope(db.from("topics").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId)),
+    );
+  const materials = () =>
+    readCapped(
+      "materials",
+      READ_CAP,
+      (a, b) => inScope(db.from("materials").select("id, filename, course_id").eq("owner_id", ownerId).eq("chat_id", chatId)).order("created_at").order("id").range(a, b),
+      () => inScope(db.from("materials").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId)),
+    );
+  const exams = () =>
+    readCapped(
+      "exams",
+      READ_CAP,
+      (a, b) => inScope(db.from("exams").select("id, title, date, course_id").eq("owner_id", ownerId).eq("chat_id", chatId)).order("date").order("id").range(a, b),
+      () => inScope(db.from("exams").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId)),
+    );
+  const timers = () =>
+    readCapped(
+      "study timers",
+      READ_CAP,
+      (a, b) => inScope(db.from("study_timers").select("id, course_id, exam_id, started_at, ended_at").eq("owner_id", ownerId).eq("chat_id", chatId)).order("started_at").order("id").range(a, b),
+      () => inScope(db.from("study_timers").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId)),
+    );
+  const created = () =>
+    readCapped(
+      "courses",
+      READ_CAP,
+      (a, b) => {
+        let q = db.from("courses").select("id, name").eq("owner_id", ownerId).eq("chat_id", chatId);
+        if (scope) q = q.eq("id", scope);
+        return q.order("created_at").order("id").range(a, b);
+      },
+      () => {
+        let q = db.from("courses").select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId);
+        if (scope) q = q.eq("id", scope);
+        return q;
+      },
+    );
+  // Counted tables: their course ids (which courses the chat touched), then exact counts per course when the read was cut.
+  const counted = (table: "questions" | "study_sessions" | "problem_attempts", what: string) => ({
+    read: () =>
+      readCapped(
+        what,
+        COUNTED_CAP,
+        (a, b) => inScope(db.from(table).select("course_id").eq("owner_id", ownerId).eq("chat_id", chatId)).order("id").range(a, b),
+        () => inScope(db.from(table).select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId)),
+      ),
+    exact: async (course: string) => {
+      const r = await db.from(table).select("id", { count: "exact", head: true }).eq("owner_id", ownerId).eq("chat_id", chatId).eq("course_id", course);
+      if (r.error) throw new Error(`Couldn't count the chat's ${what}: ${r.error.message}`);
+      if (r.count === null) throw new Error(`Couldn't count the chat's ${what}: no count returned`);
+      return r.count;
+    },
+  });
+  const questions = counted("questions", "questions");
+  const sittings = counted("study_sessions", "sittings");
+  const problems = counted("problem_attempts", "problem attempts");
   const changes = () =>
     readCapped(
       "changes",
       CHANGES_CAP,
       (a, b) => {
-        let q = db.from("connector_changes").select("table_name, row_id, course_id, op, columns, before, after, at, tool, request_id").eq("owner_id", ownerId).eq("chat_id", chatId);
+        let q = db.from("connector_changes").select(CHANGE_COLUMNS).eq("owner_id", ownerId).eq("chat_id", chatId);
         // Account changes (no course) belong to every course's recap of the chat.
         if (scope) q = q.or(`course_id.eq.${scope},course_id.is.null`);
         return q.order("at").order("id").range(a, b);
@@ -146,10 +177,17 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
       },
     );
 
-  const [linkName, ev, objectiveRows, topicRows, questionRows, materialRows, examRows, sittingRows, problemRows, timerRows, createdRows, changeRead] = await Promise.all([
-    link(), evidence(), objectives(), topics(), questions(), materials(), exams(), sittings(), problems(), timers(), created(), changes(),
+  const [linkName, ev, objectiveRead, topicRead, questionRead, materialRead, examRead, sittingRead, problemRead, timerRead, createdRead, changeRead] = await Promise.all([
+    link(), evidence(), objectives(), topics(), questions.read(), materials(), exams(), sittings.read(), problems.read(), timers(), created(), changes(),
   ]);
-  more.n += ev.more + changeRead.more;
+  const { rows: objectiveRows } = objectiveRead;
+  const { rows: topicRows } = topicRead;
+  const { rows: materialRows } = materialRead;
+  const { rows: examRows } = examRead;
+  const { rows: timerRows } = timerRead;
+  const { rows: createdRows } = createdRead;
+  // Rows past a listed read's cap are entries left out; the counted tables are counted exactly below instead.
+  more.n += ev.more + changeRead.more + objectiveRead.more + topicRead.more + materialRead.more + examRead.more + timerRead.more + createdRead.more;
   const chatEvents = ev.rows.map(eventFromRow);
   const changeRows: ChangeRow[] = changeRead.rows.map((r) => ({
     table: r.table_name,
@@ -157,16 +195,15 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
     courseId: r.course_id,
     op: r.op === "delete" ? "delete" : "update",
     columns: r.columns,
-    before: isRecord(r.before) ? r.before : {},
-    after: isRecord(r.after) ? r.after : {},
+    before: present({ name: r.before_name, title: r.before_title }),
+    after: present({ name: r.after_name, title: r.after_title, date: r.after_date, cramming: r.after_cramming, review: r.after_review, merged_into: r.after_merged_into, topic_id: r.after_topic_id }),
     at: r.at,
     tool: r.tool,
-    requestId: r.request_id,
   }));
 
   // Every course the chat touched (or only the chosen one, which is listed even when the chat did nothing there).
   const touched = new Set<string>(scope ? [scope] : []);
-  for (const list of [chatEvents.map((e) => e.courseId), objectiveRows.map((r) => r.course_id), topicRows.map((r) => r.course_id), questionRows.map((r) => r.course_id), materialRows.map((r) => r.course_id), examRows.map((r) => r.course_id), sittingRows.map((r) => r.course_id), problemRows.map((r) => r.course_id), timerRows.map((r) => r.course_id), createdRows.map((r) => r.id), changeRows.flatMap((c) => (c.courseId ? [c.courseId] : []))]) {
+  for (const list of [chatEvents.map((e) => e.courseId), objectiveRows.map((r) => r.course_id), topicRows.map((r) => r.course_id), questionRead.rows.map((r) => r.course_id), materialRows.map((r) => r.course_id), examRows.map((r) => r.course_id), sittingRead.rows.map((r) => r.course_id), problemRead.rows.map((r) => r.course_id), timerRows.map((r) => r.course_id), createdRows.map((r) => r.id), changeRows.flatMap((c) => (c.courseId ? [c.courseId] : []))]) {
     for (const id of list) touched.add(id);
   }
 
@@ -179,6 +216,14 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
       per.set(course, { view: read?.view ?? null, log: needsLog ? await supabaseSnapshotStore(db, ownerId, course).log() : [] });
     }),
   );
+
+  // A counted table read in full counts from its rows; one cut at its cap is counted per course exactly.
+  const tally = async (read: { rows: Array<{ course_id: string }>; more: number }, exact: (course: string) => Promise<number>) => {
+    const by = new Map<string, number>();
+    await Promise.all([...touched].map(async (course) => by.set(course, read.more > 0 ? await exact(course) : read.rows.filter((r) => r.course_id === course).length)));
+    return by;
+  };
+  const [questionCounts, sittingCounts, problemCounts] = await Promise.all([tally(questionRead, questions.exact), tally(sittingRead, sittings.exact), tally(problemRead, problems.exact)]);
 
   const names = await nameRows(db, ownerId, touched, objectiveRows, changeRows, per);
 
@@ -225,12 +270,12 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
       weakSpots: { added: cut(added, more), flagged: cut(flagged, more) },
       mastery,
       added: {
-        questions: questionRows.filter((r) => r.course_id === course).length,
+        questions: questionCounts.get(course)!,
         materials: cut(materialRows.filter((r) => r.course_id === course).map((r) => ({ id: r.id, name: r.filename })), more),
         topics: cut(topicRows.filter((r) => r.course_id === course).map((r) => ({ id: r.id, name: r.name })), more),
         exams: cut(examRows.filter((r) => r.course_id === course).map((r) => ({ id: r.id, title: r.title, date: r.date })), more),
-        sittings: sittingRows.filter((r) => r.course_id === course).length,
-        problems: problemRows.filter((r) => r.course_id === course).length,
+        sittings: sittingCounts.get(course)!,
+        problems: problemCounts.get(course)!,
         work: events.filter((e) => e.kind === "work").length,
         signals: events.filter((e) => e.kind === "signal").length,
       },
@@ -272,7 +317,11 @@ export async function chatRecap(db: OrcaSupabase, ownerId: string, chatId: strin
   return recap;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** The kept values a change's label reads (src/lib/connector/recap.ts `changeLabel`), not the jsonb in full. */
+const CHANGE_COLUMNS =
+  "table_name, row_id, course_id, op, columns, at, tool, before_name:before->name, before_title:before->title, after_name:after->name, after_title:after->title, after_date:after->date, after_cramming:after->cramming, after_review:after->review, after_merged_into:after->merged_into, after_topic_id:after->topic_id";
+/** The keys a row had: a key the jsonb lacks comes back null, and the labels read a missing key as absent. */
+const present = (values: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(Object.entries(values).filter(([, v]) => v !== null && v !== undefined));
 
 /**
  * Names for the labels: courses, topics, objectives and exams the chat's rows and changes name. Objectives

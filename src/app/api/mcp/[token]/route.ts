@@ -34,8 +34,8 @@ const json = (status: number, body: unknown) => new Response(body === null ? nul
 
 export async function POST(request: Request, context: RouteContext<"/api/mcp/[token]">) {
   const { token } = await context.params;
-  // Joins this call's log line to the connector_changes rows its tools write (the chat's client sends it).
-  // The header is the caller's: kept only when it's a UUID (an id, and what app_logs.request_id stores), else a fresh one.
+  // Joins this call's log line to the connector_changes rows its tools write. Set by src/proxy.ts (its own UUID
+  // on every request); the UUID check is a safety net for direct calls (tests), else a fresh one.
   const sentId = request.headers.get("x-request-id")?.toLowerCase();
   const requestId = isUuid(sentId) ? sentId : crypto.randomUUID();
   // One line per call (src/lib/server/log.ts): the student and link, the method, tool and chat; never the token.
