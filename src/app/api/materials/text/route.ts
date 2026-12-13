@@ -39,7 +39,10 @@ export async function POST(request: Request) {
     }
     if (out.status === 201) log.milestone("upload.start", { kind: "text", via: parsed.data.url ? "web" : "paste", materialType: out.body.material.type, pages: out.body.pages.length, bytes: null, heldBack, handwritten: false }, { materialId: out.body.material.id });
     else if (out.status === 200) log.set({ duplicate: true, materialId: out.body.duplicate.id });
-    else log.set({ reason: out.reason });
+    else {
+      log.set({ reason: out.reason });
+      if (out.cause !== undefined) log.fail(out.cause);
+    }
     return reply(out.status, out.body);
   });
 }

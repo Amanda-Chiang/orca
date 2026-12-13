@@ -18,6 +18,7 @@ import { type Generation, startUploadJob } from "@/lib/server/jobs/start";
 import { fetchPublicPage } from "@/lib/server/public-page";
 import { rateLimit, type RateVerdict } from "@/lib/server/rate-limit";
 import { ownsCourse } from "@/lib/server/student";
+import { addMaterialWithPages } from "@/lib/server/material-insert";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 export interface TextMaterialInput {
@@ -45,9 +46,9 @@ export type TextMaterialOutcome =
   | { status: 200; body: { duplicate: { id: string; filename: string }; generation: Generation } }
   | { status: 429; body: { error: string; retryAfterSeconds: number }; verdict: Extract<RateVerdict, { ok: false }> }
   /** `reason`: the refusal's code for the log line (no-course, chat-pages, pages-order, too-large, ...). */
-  | { status: 400 | 404 | 413 | 422 | 500; body: { error: string }; reason: TextMaterialRefusal };
+  | { status: 400 | 404 | 413 | 422 | 500; body: { error: string }; reason: TextMaterialRefusal; /** A database failure behind a 500, for the log line's error fields. */ cause?: unknown };
 
-export type TextMaterialRefusal = "no-course" | "not-chat-link" | "unreadable" | "too-large" | "chat-pages" | "pages-order" | "page-too-long" | "pages-empty" | "error";
+export type TextMaterialRefusal = "no-course" | "not-chat-link" | "unreadable" | "too-large" | "chat-pages" | "pages-order" | "page-too-long" | "pages-empty" | "save-failed" | "error";
 
 export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: TextMaterialInput): Promise<TextMaterialOutcome> {
   if (!(await ownsCourse(db, ownerId, input.courseId))) return { status: 404, body: { error: "No such course." }, reason: "no-course" };
@@ -98,21 +99,25 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
   if (pages.length > LIMITS.pagesPerFile) return { status: 413, body: { error: `This text is too long to read in one go (${pages.length} pages; Orca reads at most ${LIMITS.pagesPerFile}). Paste it in parts.` }, reason: "too-large" };
   const hash = createHash("sha256").update(text).digest("hex");
   const { data: same, error: sameError } = await db.from("materials").select("id, filename").eq("owner_id", ownerId).eq("course_id", input.courseId).eq("content_hash", hash).order("created_at").limit(1).maybeSingle();
-  if (sameError) return { status: 500, body: { error: "Orca couldn't check that text." }, reason: "error" };
+  if (sameError) return { status: 500, body: { error: "Orca couldn't check that text." }, reason: "error", cause: sameError };
+  // A material left with no pages (before add_material_with_pages, a page insert could fail after the
+  // material's) isn't a copy of anything: the text is added again rather than answered "duplicate".
+  let emptyCopy = false;
   if (same) {
+    const { count, error: pagesError } = await db.from("material_pages").select("n", { count: "exact", head: true }).eq("owner_id", ownerId).eq("material_id", same.id);
+    if (pagesError) return { status: 500, body: { error: "Orca couldn't check that text." }, reason: "error", cause: pagesError };
+    emptyCopy = (count ?? 0) === 0;
+  }
+  if (same && !emptyCopy) {
     const generation = await startUploadJob(db, ownerId, same.id, admissionId);
     attached = true;
     return { status: 200, body: { duplicate: same, generation } };
   }
   const id = crypto.randomUUID();
-  const { data, error } = await db
-    .from("materials")
-    .insert({ id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack })
-    .select()
-    .single();
-  if (error) return { status: 500, body: { error: "Orca couldn't save that text." }, reason: "error" };
-  const saved = await db.from("material_pages").insert(pages.map((p) => ({ owner_id: ownerId, material_id: id, ...p })));
-  if (saved.error) return { status: 500, body: { error: "Orca saved that text but couldn't read it." }, reason: "error" };
+  // The material and its pages in one transaction (2026-12-13): a failed page insert used to leave a "ready"
+  // material with no pages, whose hash then answered every retry "duplicate".
+  const { data, error } = await addMaterialWithPages(db, { id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack }, pages);
+  if (error || !data) return { status: 500, body: { error: "Orca couldn't save that text. Try again." }, reason: "save-failed", cause: error ?? new Error("add_material_with_pages returned no row") };
   const generation = await startUploadJob(db, ownerId, id, admissionId);
   attached = true;
   return { status: 201, body: { material: materialFromRow(data), pages, generation } };

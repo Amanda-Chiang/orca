@@ -1290,7 +1290,7 @@ export const TOOLS = [
               anchor: {
                 type: "object",
                 description: "Where in the material it comes from (from material_for).",
-                properties: { locator: { type: "string", maxLength: 60, description: "e.g. 'slide 14'" }, excerpt: { type: "string", maxLength: SHORT_CHARS }, materialId: UUID },
+                properties: { locator: { type: "string", maxLength: 60, description: "e.g. 'slide 14': the page's n as material_for gives it" }, excerpt: { type: "string", maxLength: SHORT_CHARS }, materialId: UUID },
                 required: ["locator", "excerpt"],
                 additionalProperties: false,
               },

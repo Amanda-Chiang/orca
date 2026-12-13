@@ -19,6 +19,7 @@ import { heldBackByDefault } from "@/lib/material/hold-back";
 import { UPLOAD_MIMES, uploadKind } from "@/lib/material/kind";
 import { cleanCourseName, createCourse } from "@/lib/server/courses";
 import { logEvent } from "@/lib/server/log";
+import { addMaterialWithPages } from "@/lib/server/material-insert";
 import { BUCKET, processUpload, startUpload } from "@/lib/server/materials";
 import { isPublicAddress, publicHop } from "@/lib/server/public-page";
 import { serverSupabaseEnv } from "@/lib/supabase/env";
@@ -273,13 +274,10 @@ async function importSyllabus(db: OrcaSupabase, ownerId: string, courseId: strin
   if (text.length < 80) return false;
   const id = crypto.randomUUID();
   const hash = createHash("sha256").update(`canvas-syllabus:${course.id}:${text}`).digest("hex");
-  const { error } = await db.from("materials").insert({ id, owner_id: ownerId, course_id: courseId, filename: "Syllabus (Canvas)", type: "Syllabus", assigned: null, due: null, reflect: false, status: "ready", content_hash: hash, mime: "text/html" });
-  if (error) {
-    if (error.code === "23505") return false; // the same text is already in the course
-    throw new Error(`Couldn't save the syllabus: ${error.message}`);
-  }
-  const pages = await db.from("material_pages").insert([{ owner_id: ownerId, material_id: id, n: 1, text }]);
-  if (pages.error) throw new Error(`Couldn't store the syllabus: ${pages.error.message}`);
+  // The material and its page in one transaction (2026-12-13): no "ready" syllabus left without its page.
+  const { error } = await addMaterialWithPages(db, { id, owner_id: ownerId, course_id: courseId, filename: "Syllabus (Canvas)", type: "Syllabus", assigned: null, due: null, reflect: false, status: "ready", content_hash: hash, mime: "text/html" }, [{ n: 1, text }]);
+  // Importing again is kept out by canvas_links (linked, above); the hash index isn't unique since 20261107110000.
+  if (error) throw new Error(`Couldn't save the syllabus: ${error.message}`);
   await link(db, ownerId, "syllabus", String(course.id), id);
   await startUploadJob(db, ownerId, id, admissionId);
   return true;
@@ -383,6 +381,7 @@ export async function importCanvasCourse(db: OrcaSupabase, ownerId: string, clie
           }
           await pipelineRpc(db, "canvas_finish", { ownerId, itemId: item.id, token: item.token, outcome: outcome.result });
         } catch (error) {
+          logEvent("error", "upload.start", { source: "job", provider: "canvas", userId: ownerId, courseId: orca.id, reason: "canvas-item-failed", error, data: { kind: null, via: "canvas", materialType: item.metadata.syllabus ? "Syllabus" : "Canvas file", pages: null, bytes: null, heldBack: false, handwritten: false } });
           await pipelineRpc(db, "canvas_finish", { ownerId, itemId: item.id, token: item.token, outcome: "failed", error: error instanceof Error ? error.message : String(error) });
           if (error instanceof CanvasError && error.status === 401) throw error;
         }
