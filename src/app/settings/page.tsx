@@ -19,6 +19,7 @@ import { CalendarFeedCard } from "@/components/settings/CalendarFeed";
 import { GoogleConnectionCard } from "@/components/settings/GoogleConnection";
 import { CanvasConnectionCard } from "@/components/settings/CanvasConnection";
 import { ClaudeConnectorCard } from "@/components/settings/ClaudeConnector";
+import { FeedbackButton } from "@/components/feedback/FeedbackButton";
 import { FeedbackCard } from "@/components/settings/FeedbackCard";
 import { NotionConnectionCard } from "@/components/settings/NotionConnection";
 import { ConnectionsProvider } from "@/components/settings/connections";
@@ -55,9 +56,14 @@ type SectionKey = (typeof SECTIONS)[number]["key"];
 export default function SettingsPage() {
   return (
     <Screen bg="ocean" className="h-screen-below-bar max-h-screen-below-bar">
-      <header className="flex shrink-0 items-center gap-[12px] px-[24px] pt-[18px]">
-        <BackButton />
-        <h1 className="text-[32px] font-bold leading-none text-prussian">Settings</h1>
+      <header className="grid shrink-0 grid-cols-[260px_minmax(0,1fr)] items-center gap-[20px] px-[24px] pt-[18px]">
+        <div className="flex items-center gap-[12px]">
+          <BackButton />
+          <h1 className="text-[32px] font-bold leading-none text-prussian">Settings</h1>
+        </div>
+        <Suspense>
+          <ConnectorRequest />
+        </Suspense>
       </header>
       {/* Connections load as Settings opens, whichever section is shown, so that tab is ready when opened. */}
       <ConnectionsProvider>
@@ -69,6 +75,20 @@ export default function SettingsPage() {
   );
 }
 
+/** Sits above the connections in the existing header, leaving the list aligned with the rail. */
+function ConnectorRequest() {
+  const section = useSearchParams().get("section");
+  if (section !== "connections") return null;
+  return (
+    <div className="flex min-w-0 self-end items-center gap-[12px] px-[4px]" data-part="connector-request">
+      <p className="text-[14px] font-medium text-wisteria-deep">
+        Missing a connector you&apos;d use?{" "}
+        <FeedbackButton variant="text" label="Request a connector" noteTemplate="Request connector for " />
+      </p>
+    </div>
+  );
+}
+
 function SettingsBody() {
   const asked = useSearchParams().get("section");
   const section = SECTIONS.find((s) => s.key === asked) ?? SECTIONS[0];
@@ -76,7 +96,7 @@ function SettingsBody() {
   return (
     <div className="flex min-h-0 flex-1 gap-[20px] overflow-hidden px-[24px] pb-[20px] pt-[16px]">
       <SectionRail current={section.key} />
-      <main aria-label={section.label} className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-[14px]", section.key === "account" || section.key === "feedback" ? "max-w-[720px]" : "max-w-[1000px]")} data-part="settings-section" data-section={section.key}>
+      <main aria-label={section.label} className={cn("flex min-h-0 min-w-0 flex-1 flex-col gap-[14px]", section.key === "account" || section.key === "feedback" ? "max-w-[720px]" : section.key === "preferences" ? "max-w-[1000px]" : "")} data-part="settings-section" data-section={section.key}>
         {/* No section heading: the rail beside it names the section. */}
         {/* Each column scrolls independently; padding leaves room for the cards' lips. */}
         <div className="-mx-[8px] flex min-h-0 flex-1 flex-col">
@@ -95,14 +115,14 @@ function SettingsBody() {
               {section.key !== "preferences" && (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-[14px] overflow-y-auto overscroll-contain px-[8px] pb-[12px] [&>*]:shrink-0" data-part="settings-scroll">
                   {section.key === "connections" && (
-                    // A grid of tiles (2×2, or 3 across once Google is set up); each one's setup opens in a pop-up, so the section fits the window.
-                    <div className="grid grid-cols-2 gap-[14px] has-[>:nth-child(5)]:grid-cols-3" data-part="connections-grid">
+                    // A shared list; expand a connection to see its details and actions.
+                    <Card radius={24} lip={5} className="w-full p-[4px]" data-part="connections-list">
                       <ClaudeConnectorCard />
                       <CanvasConnectionCard />
                       <GoogleConnectionCard />
                       <NotionConnectionCard />
                       <CalendarFeedCard />
-                    </div>
+                    </Card>
                   )}
                   {section.key === "feedback" && <FeedbackCard />}
                   {section.key === "account" && <AccountCard />}

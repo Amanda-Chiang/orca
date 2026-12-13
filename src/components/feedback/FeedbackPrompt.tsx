@@ -40,13 +40,16 @@ async function send(body: Record<string, unknown>): Promise<boolean> {
  * X dismisses it; after the second dismissal, or once answered, it never shows at that spot again.
  * Rendered inline where the moment is (the end of a session, a built upload, a practice test), so
  * it never sits over something the student is trying to use. `always` (Settings) skips the spot
- * check and stays open for another message.
+ * check and stays open for another message. `noteTemplate` prefills a request and requires an edited,
+ * nonempty note; ratings cannot submit it on their own.
  */
-export function FeedbackPrompt({ spot, question = "How was that?", always = false, className }: { spot: Spot; question?: string; always?: boolean; className?: string }) {
+export function FeedbackPrompt({ spot, question = "How was that?", always = false, className, noteTemplate, heading }: { spot: Spot; question?: string; always?: boolean; className?: string; noteTemplate?: string; heading?: string }) {
   const pathname = usePathname();
   const [open, setOpen] = useState<boolean>(always);
   const [rating, setRating] = useState<"up" | "down" | null>(null);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(noteTemplate ?? "");
+  const isUneditedTemplate = noteTemplate !== undefined && note.trim().replace(/\s+/g, " ").toLowerCase() === noteTemplate.trim().replace(/\s+/g, " ").toLowerCase();
+  const needsNote = noteTemplate !== undefined && (!note.trim() || isUneditedTemplate);
   const [state, setState] = useState<"idle" | "sending" | "sent" | "failed">("idle");
 
   useEffect(() => {
@@ -69,12 +72,19 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
 
   const submit = async (r: "up" | "down" | null) => {
     const trimmed = note.trim();
-    if (!r && !trimmed) return;
+    if (needsNote || (!r && !trimmed)) return;
     setState("sending");
     const ok = await send({ spot, rating: r, note: trimmed || null, page: pathname });
     setState(ok ? "sent" : "failed");
     if (ok && !always) spotsPromise = null;
   };
+
+  const ratingControls = (
+    <span className="flex shrink-0 gap-[6px]" data-part="feedback-rating">
+      <Thumb kind="up" picked={rating} onPick={(r) => { setRating(r); if (!note.trim()) void submitQuick(r); }} />
+      <Thumb kind="down" picked={rating} onPick={(r) => setRating(r)} />
+    </span>
+  );
 
   return (
     <AnimatePresence>
@@ -89,8 +99,14 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
           data-part="feedback-prompt"
           data-spot={spot}
           data-state={state}
-          className={cn("relative flex flex-col gap-[8px] rounded-[18px] border-2 border-alice-deep bg-parchment px-[16px] py-[12px] text-prussian lip-3 lip-alice", className)}
+          className={cn("relative flex flex-col text-prussian", heading ? "gap-[16px]" : "gap-[8px] rounded-[18px] border-2 border-alice-deep bg-parchment px-[16px] py-[12px] lip-3 lip-alice", className)}
         >
+          {heading && (
+            <div className="flex flex-wrap items-center gap-[12px] pr-[52px]" data-part="feedback-header">
+              <h2 className="text-[20px] font-bold leading-tight">{heading}</h2>
+              {state !== "sent" && ratingControls}
+            </div>
+          )}
           {!always && state !== "sent" && (
             <button type="button" onClick={dismiss} aria-label="Not now" data-part="feedback-dismiss" className="absolute right-[10px] top-[10px] rounded-pill p-[4px] text-wisteria-deep hover:bg-alice">
               <IconClose size={14} />
@@ -100,33 +116,32 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
             <p className="text-[14px] font-semibold" data-part="feedback-thanks">
               Thanks. That goes straight to us.
               {always && (
-                <button type="button" onClick={() => { setState("idle"); setRating(null); setNote(""); }} className="ml-[8px] font-bold text-wisteria-deep underline underline-offset-2">
+                <button type="button" onClick={() => { setState("idle"); setRating(null); setNote(noteTemplate ?? ""); }} className="ml-[8px] font-bold text-wisteria-deep underline underline-offset-2">
                   Send another
                 </button>
               )}
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap items-center gap-[10px] pr-[24px]">
-                <span className="text-[14px] font-bold">{question}</span>
-                <span className="flex gap-[6px]">
-                  <Thumb kind="up" picked={rating} onPick={(r) => { setRating(r); if (!note.trim()) void submitQuick(r); }} />
-                  <Thumb kind="down" picked={rating} onPick={(r) => setRating(r)} />
-                </span>
-              </div>
-              {(rating === "down" || always || note) && (
+              {!heading && (
+                <div className="flex flex-wrap items-center gap-[10px] pr-[24px]">
+                  {question && <span className="text-[14px] font-bold">{question}</span>}
+                  {ratingControls}
+                </div>
+              )}
+              {(rating === "down" || always || noteTemplate !== undefined || note) && (
                 <>
                   <textarea
                     aria-label="Feedback note"
                     value={note}
                     onChange={(e) => setNote(e.target.value.slice(0, NOTE_MAX))}
-                    rows={2}
+                    rows={heading ? 5 : 2}
                     placeholder={rating === "down" ? "What went wrong? Even one line helps." : "Anything we should know?"}
                     data-part="feedback-note"
-                    className="resize-y rounded-[12px] border-2 border-alice-deep bg-parchment px-[12px] py-[8px] text-[14px] font-medium text-prussian outline-none focus:border-wisteria"
+                    className={cn("w-full resize-y rounded-[12px] border-2 border-alice-deep bg-parchment px-[12px] py-[8px] text-[14px] font-medium text-prussian outline-none focus:border-wisteria", heading && "min-h-[140px]")}
                   />
                   <div className="flex items-center gap-[10px]">
-                    <Button size="xs" onClick={() => void submit(rating)} disabled={state === "sending" || (!rating && !note.trim())} data-part="feedback-send">
+                    <Button size="xs" onClick={() => void submit(rating)} disabled={state === "sending" || needsNote || (!rating && !note.trim())} data-part="feedback-send">
                       {state === "sending" ? "Sending…" : "Send"}
                     </Button>
                     {state === "failed" && <span role="alert" className="text-[13px] font-semibold text-bad-text">Couldn&apos;t send. Try again.</span>}
@@ -142,7 +157,7 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
 
   // A thumbs up with nothing to add sends at once: one tap and it's done.
   async function submitQuick(r: "up" | "down") {
-    if (r !== "up" || always) return;
+    if (r !== "up" || always || noteTemplate !== undefined) return;
     setState("sending");
     const ok = await send({ spot, rating: r, note: null, page: pathname });
     setState(ok ? "sent" : "failed");

@@ -41,6 +41,8 @@ async function call(page: Page, url: string, name: string, args: Record<string, 
 /** Make a named link from Settings → AI connector and read its URL, shown once in the pop-up. */
 async function makeLink(page: Page, name: string): Promise<string> {
   const card = page.locator('[data-part="claude-connector"]');
+  const toggle = card.getByRole("button", { name: /AI chat connector/ });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
   await card.locator('[data-part="connector-create"]').click();
   await page.locator('[data-part="connector-name"]').fill(name);
   await page.locator('[data-part="connector-name-create"]').click();
@@ -61,7 +63,9 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   await seedState(student, { ...FIXTURE_STATE, objectives: { [F.course]: { ...FIXTURE_STATE.objectives[F.course], [id.noq]: noq } }, questionBank: { [F.course]: { ...bank, [F.twosComplement]: [...bank[F.twosComplement], mc, prose] } } });
   await page.goto("/settings?section=connections");
   const card = page.locator('[data-part="claude-connector"]');
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText(/Not connected/);
+  const toggle = card.getByRole("button", { name: /AI chat connector/ });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("0 active links");
   // The name field stops at 40 characters: typing on does nothing.
   await card.locator('[data-part="connector-create"]').click();
   await page.locator('[data-part="connector-name"]').pressSequentially("x".repeat(45));
@@ -71,7 +75,7 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   const url = await makeLink(page, "Claude");
   expect(url).toMatch(/\/api\/mcp\/[A-Za-z0-9_-]{40,}$/);
   const other = await makeLink(page, "ChatGPT");
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 active links");
   await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT", "Claude"]);
   await expect(card).not.toContainText("/api/mcp/");
   // A second link with a name already in use is refused in the pop-up.
@@ -242,7 +246,10 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
 
   // Disconnect one link: it stops working at once, the other keeps working.
   await page.reload();
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 active links");
+  // The connections list opens collapsed after a reload.
+  const reloadedToggle = card.getByRole("button", { name: /AI chat connector/ });
+  if (await reloadedToggle.getAttribute("aria-expanded") === "false") await reloadedToggle.click();
   const claudeRow = card.locator('[data-part="connector-link"]').filter({ hasText: "Claude" });
   await expect(claudeRow).toContainText("Last used");
   await claudeRow.locator('[data-part="connector-revoke"]').click();
@@ -251,11 +258,11 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   await expect(confirm).toContainText("Disconnect Claude?");
   await confirm.locator('[data-part="connector-revoke-cancel"]').click();
   await expect(confirm).toHaveCount(0);
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 active links");
   await claudeRow.locator('[data-part="connector-revoke"]').click();
   await confirm.locator('[data-part="connector-revoke-yes"]').click();
   await expect(confirm).toHaveCount(0);
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText("1 link");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("1 active link");
   await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT work"]);
   expect((await rpc(page, url, "ping")).status).toBe(401);
   expect((await rpc(page, other, "ping")).status).toBe(200);

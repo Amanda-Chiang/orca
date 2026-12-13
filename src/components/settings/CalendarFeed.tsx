@@ -63,6 +63,7 @@ export function CalendarFeedCard() {
         title="Google or Apple Calendar"
         info="Your exams, due dates, class times and review days in the calendar you already check, kept in sync. One link to subscribe to."
         data-part="calendar-feed"
+        summary={status === null ? "Loading…" : status.connected ? "Feed active" : "Not set up"}
         status={
           <span data-part="calendar-feed-status">
             {status === null ? "…" : status.connected ? "Subscribed. Calendar apps refresh every few hours." : "Not set up."}

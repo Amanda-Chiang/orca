@@ -55,6 +55,7 @@ export function NotionConnectionCard() {
         title="Notion"
         info="Keep your notes in Notion? Connect it and pick the pages Orca should read; each becomes material for a course. Share a page with the integration in Notion (··· → Connections) and it shows up on the import page."
         data-part="notion-connection"
+        summary={status === null ? "Loading…" : status.connected ? "Connected" : "Not connected"}
         status={
           <span data-part="notion-status">
             {status === null ? "…" : status.connected ? `Connected${status.workspaceName ? ` to ${status.workspaceName}` : ""}${status.botName ? ` as ${status.botName}` : ""}.` : "Not connected."}

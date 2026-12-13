@@ -81,6 +81,7 @@ export function GoogleConnectionCard() {
       title="Google"
       info="Calendar: your Google events show on Orca's calendar, read only. Drive: pick files or a folder's files on Add material. Each asks only for its own permission."
       data-part="google-connection"
+      summary={status === null ? "Loading…" : status.needsReconnect ? "Reconnect needed" : connected ? [status.calendar.connected && "Calendar", status.drive.connected && "Drive"].filter(Boolean).join(" & ") + " connected" : "Not connected"}
       status={
         status === null ? (
           "…"

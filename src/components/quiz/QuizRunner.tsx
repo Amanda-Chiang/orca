@@ -592,7 +592,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
             <TopUpNote status={topUp.status} />
             <div className="mt-[14px] flex items-center justify-center gap-[12px] text-[14px] font-semibold text-wisteria-deep" data-part="session-feedback">
               <span>Leave feedback for Orca?</span>
-              <FeedbackButton spot="session-end" question="How was this session?" />
+              <FeedbackButton spot="session-end" />
             </div>
           </>
         }
