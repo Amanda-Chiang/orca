@@ -30,7 +30,7 @@ import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow,
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-export const SERVER_INFO = { name: "orca", version: "0.9" } as const;
+export const SERVER_INFO = { name: "orca", version: "0.10" } as const;
 
 /** The one prompt Orca offers: a recap of this chat's study session, through chat_recap. */
 export const RECAP_PROMPT = { name: "study-session-recap", description: "Recap this chat's study session from Orca: weak spots, mastery changes and what changed." } as const;
@@ -67,6 +67,7 @@ export const PLAYBOOK =
   "key, ask which ones they missed and record those: a key handed over with no report teaches Orca nothing.";
 
 export const INSTRUCTIONS =
+  "For questions about Orca's purpose, features, setup or how to use it, call orca_help and explain only the relevant steps; use course_state for the student's actual configuration and progress. " +
   "Orca keeps this student's courses: what each exam covers, every learning objective and how well " +
   "the student can do it, a bank of questions from their course material, and a vault of past and " +
   "practice exams kept for a practice test. Orca stores, counts and schedules; you teach. Run a " +
@@ -677,6 +678,8 @@ export interface FlagCheckResult {
 
 /** What the route implements against the student's data. Every method is scoped to one student. */
 export interface ConnectorTools {
+  /** The shared product guide; reads no student data and changes nothing. */
+  orcaHelp(): Promise<string>;
   courses(): Promise<CourseSummary[]>;
   /** The course in full, or a summary without the objective lines (or only some topics' objectives). Null: no such course. */
   courseState(courseId: string, options?: { detail?: "summary" | "weak" | "full"; topicIds?: string[]; asOf?: string }): Promise<CourseState | null>;
@@ -780,6 +783,15 @@ const MATERIALS_MAX = 200;
 const PAGE_NUMBER_MAX = 100_000;
 
 const TOOL_DEFS = [
+  {
+    name: "orca_help",
+    description:
+      "Read Orca's maintained feature map: what Orca is for, its features, setup and study workflows, " +
+      "connections and boundaries. Call when the student asks what Orca does or needs help using it. " +
+      "This is general product guidance; use course_state for their actual courses, settings and progress.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
   {
     name: "course_state",
     description:
@@ -1923,6 +1935,10 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
   const chatLine = chat ? { chat: { id: chat.id, courseId: chat.courseId, off: chat.off } } : {};
   try {
     switch (name) {
+      case "orca_help": {
+        if ((params.arguments !== undefined && !isObject(params.arguments)) || Object.keys(args).length > 0) return toolText({ error: "orca_help accepts only the optional chatId." }, true);
+        return toolText({ guide: await tools.orcaHelp() });
+      }
       case "course_state": {
         if (args.courseId === undefined) {
           const [courses, preferences] = await Promise.all([tools.courses(), tools.preferences()]);

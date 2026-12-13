@@ -91,12 +91,12 @@ export async function resolveChat(tool: string, args: Record<string, unknown>, m
   return { refuse: code, message: TEXT[code] };
 }
 
-export const OFF_OK: ReadonlySet<string> = new Set(["set_chat_course", "send_feedback", "chat_recap"]);
+export const OFF_OK: ReadonlySet<string> = new Set(["set_chat_course", "send_feedback", "chat_recap", "orca_help"]);
 
 /** Null when the call may go ahead in this chat; else the refusal. */
 export function chatGate(tool: string, args: Record<string, unknown>, chat: ChatRow): { refuse: RefusalCode; message: string } | null {
   const refuse = (code: RefusalCode) => ({ refuse: code, message: TEXT[code] });
-  // Feedback and the chat's recap work even where Orca is off (2026-12-13): neither saves to a course.
+  // Feedback, recap and product help remain available with tracking off; none writes to a course.
   if (OFF_OK.has(tool)) return null;
   if (chat.off) return tool === "course_state" && args.courseId === undefined ? null : refuse("chat-off");
   if (!isWrite(tool, args) || typeof args.courseId !== "string") return null;
