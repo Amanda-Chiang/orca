@@ -1,7 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { fakeModel } from "./fake-model";
 import { type SupabaseClient, createClient } from "@supabase/supabase-js";
-import { test as base, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
+import { test as base } from "./lifecycle";
 import type { BrowserContext, Page } from "@playwright/test";
 import {
   type CalendarEvent,
@@ -76,7 +77,7 @@ export const test = base.extend<{ student: Student; tips: boolean; cramWelcome: 
   /** The cram page's day welcome is off too (the plan's tabs open at once); `test.use({ cramWelcome: true })` leaves it on. */
   cramWelcome: [false, { option: true }],
   student: [
-    async ({ context, baseURL, tips, cramWelcome }, use) => {
+    async ({ context, baseURL, tips, cramWelcome, finishBrowser }, use) => {
       if (!cramWelcome) await context.addInitScript(() => localStorage.setItem("orca.cramWelcome", "off"));
       await fakeModel(); // the fake API's default answers; a test sets its own scenario after this
       const email = `e2e-${crypto.randomUUID()}@example.test`;
@@ -91,22 +92,30 @@ export const test = base.extend<{ student: Student; tips: boolean; cramWelcome: 
       const db = createClient(env().url, env().publishable, noSession);
       const own = await db.auth.signInWithPassword({ email, password });
       if (own.error) throw new Error(`Couldn't sign the test student in: ${own.error.message}`);
-      await use({ id: data.user.id, email, password, db });
-      // Uploaded files aren't removed with the account; remove them first.
-      const files = await admin().from("materials").select("storage_path").eq("owner_id", data.user.id).not("storage_path", "is", null);
-      const paths = (files.data ?? []).map((f) => f.storage_path as string);
-      if (paths.length) await admin().storage.from("materials").remove(paths);
-      await admin().auth.admin.deleteUser(data.user.id);
+      const student = { id: data.user.id, email, password, db };
+      await use(student);
+      try {
+        await finishBrowser();
+        await finishedJobs(student);
+        await assertNoLifecycleErrors(student);
+      } finally {
+        // Uploaded files aren't removed with the account; remove them first.
+        const files = await admin().from("materials").select("storage_path").eq("owner_id", data.user.id).not("storage_path", "is", null);
+        const paths = (files.data ?? []).map((f) => f.storage_path as string);
+        if (paths.length) await admin().storage.from("materials").remove(paths);
+        await admin().auth.admin.deleteUser(data.user.id);
+      }
     },
-    { auto: true },
+    { auto: true, timeout: 120_000 },
   ],
-  page: async ({ page }, provide) => {
+  page: async ({ page, finishBrowser }, provide) => {
     const goto = page.goto.bind(page);
     page.goto = async (url, options) => {
       if (page.url() !== "about:blank") await settled(page);
       return goto(url, options);
     };
     await provide(page);
+    await finishBrowser();
   },
 });
 export { expect };
@@ -117,6 +126,41 @@ export async function stored(page: Page, student: Student): Promise<LoadedState>
   const { data, error } = await student.db.rpc("my_data");
   if (error) throw new Error(`Couldn't read the student's data: ${error.message}`);
   return loadedState(data as MyData);
+}
+
+const seededRuns = new WeakMap<Student, Set<string>>();
+
+/** Wait for actual jobs to leave the server, not just their early terminal database status.
+ * The completion log is written after thumbnails and chained jobs; fake seeded runs have no worker.
+ * Parked runs have no active worker to drain; they can be removed with the fixture.
+ */
+export async function finishedJobs(student: Student): Promise<void> {
+  await expect.poll(async () => {
+    const db = admin();
+    const runs = await db.from("pipeline_runs").select("id,status,started_at").eq("owner_id", student.id);
+    if (runs.error) throw new Error(runs.error.message);
+    const logs = await db.from("app_logs").select("run_id").eq("user_id", student.id).eq("source", "job")
+      .in("event", ["upload.finish", "upload.fail", "topup.finish", "topup.fail", "dive.finish", "dive.fail"]);
+    if (logs.error) throw new Error(logs.error.message);
+    const completed = new Set(logs.data.map((l) => l.run_id));
+    return runs.data.filter((r) => !seededRuns.get(student)?.has(r.id))
+      .filter((r) => r.status === "queued" || r.status === "running" ||
+        (r.started_at && ["done", "failed"].includes(r.status) && !completed.has(r.id)))
+      .map((r) => ({ id: r.id, status: r.status }));
+  }, { timeout: 90_000, message: "Student jobs must finish before their files and account are deleted" }).toEqual([]);
+}
+
+/** These errors are never an expected injected model/save failure: surface teardown races in CI. */
+async function assertNoLifecycleErrors(student: Student) {
+  const { data, error } = await admin().from("app_logs").select("event,reason,metadata")
+    .eq("user_id", student.id).eq("level", "error");
+  if (error) throw new Error(error.message);
+  const unexpected = data.filter((row) => {
+    const message = (row.metadata as { error?: { message?: string } }).error?.message ?? "";
+    return /foreign key constraint|isn't this student's/.test(message) ||
+      row.event === "heartbeat.beat" || (row.event === "job.step-fail" && row.reason === "thumbnails");
+  });
+  expect(unexpected, "Unexpected background lifecycle errors for this test student").toEqual([]);
 }
 
 /* ── Seeding ── */
@@ -147,6 +191,9 @@ const check = (what: string, r: { error: { message: string } | null }) => {
  * first read rebuilds it from the log (GET /api/state), the path a structure change takes too.
  */
 export async function seedState(student: Student, s: SeedState) {
+  const seeded = seededRuns.get(student) ?? new Set<string>();
+  for (const run of s.runs ?? []) seeded.add(run.id);
+  seededRuns.set(student, seeded);
   const db = admin();
   const owner = { owner_id: student.id };
   for (const c of s.courses) check("a course", await db.from("courses").insert({ ...courseToRow(c, s.configs?.[c.id] ?? DEFAULT_CONFIG, s.schedules?.[c.id] ?? null), ...owner }));

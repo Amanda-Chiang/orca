@@ -1,5 +1,5 @@
 import type { AnswerEvent } from "../src/lib/mastery/types";
-import { expect, test, F, FIXTURE_STATE, daysAgo, seedState, stored, struggled } from "./fixture";
+import { expect, test, F, FIXTURE_STATE, daysAgo, seedState, stored, struggled, finishedJobs } from "./fixture";
 import { fakeCalls, fakeModel } from "./fake-model";
 import { DECK_NAME, makeDeck } from "../tests/fixtures/pdf";
 
@@ -53,8 +53,10 @@ test("a homework upload's reflection sends the objectives Orca is sure of back t
   await page.goto(`/course/${COURSE}/objectives`);
   await expect(page.locator('[data-objective="Convert to 2\'s complement"]')).toContainText("Learning");
 
+  await finishedJobs(student);
   const state = await stored(page, student);
   const homework = state.materials.find((m) => m.type === "Homework")!;
+  expect(state.runs.filter((r) => r.materialId === homework.id).map((r) => r.status)).toEqual(["done"]);
   expect(homework.reflect).toBe(true);
   expect(state.evidence.filter((e) => e.kind === "confusion" && e.materialId === homework.id)).toMatchObject([{ objectiveId: F.convert, materialId: homework.id, note: NOTE }]);
   expect(homework.reflection).toMatchObject({ note: NOTE, objectiveIds: [F.convert] });
@@ -71,7 +73,10 @@ test("a reflection Orca can't match is still saved, and says why", async ({ page
   await page.getByRole("button", { name: "Add to course" }).click();
   await expect(page.getByText(/Saved your reflection, but Orca couldn't match it to objectives/)).toBeVisible({ timeout: 30_000 });
 
+  await finishedJobs(student);
   const state = await stored(page, student);
   expect(state.evidence.filter((e) => e.kind === "confusion")).toHaveLength(0);
-  expect(state.materials.find((m) => m.type === "Homework")!.reflection).toMatchObject({ note: NOTE, objectiveIds: [] });
+  const homework = state.materials.find((m) => m.type === "Homework")!;
+  expect(homework.reflection).toMatchObject({ note: NOTE, objectiveIds: [] });
+  expect(state.runs.filter((r) => r.materialId === homework.id).map((r) => r.status)).toEqual(["done"]);
 });

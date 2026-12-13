@@ -18,7 +18,8 @@
  * - reflect: the scenario's `reflect` matches, by objective name.
  *
  * Control (tests run one at a time): POST /__scenario { extract?, perObjective?, fail?, reflect?,
- * delayMs? } replaces the scenario and clears the call log; GET /__calls lists the steps called.
+ * delayMs?, hold? } replaces the scenario and clears the call log; GET /__calls lists the steps called.
+ * POST /__release lets deliberately held calls finish (cancellation tests).
  * Run: node --experimental-strip-types e2e/fake-anthropic.ts [port]
  */
 import { createServer } from "node:http";
@@ -41,6 +42,8 @@ export interface Scenario {
   grade?: { outcome: "correct" | "partial" | "incorrect"; satisfied?: string[]; misconception?: string | null; feedback?: string; errorType?: "arithmetic" | "units" | "sign" | "misread" | "notation" | "concept" | null };
   /** Wait this long before answering each call (to watch progress). */
   delayMs?: number;
+  /** Hold this scenario's calls until POST /__release, without a long real-time timeout. */
+  hold?: boolean;
 }
 
 const STEPS: Array<[string, string]> = [
@@ -58,6 +61,7 @@ const STEPS: Array<[string, string]> = [
 
 let scenario: Scenario = {};
 let calls: Array<{ step: string }> = [];
+const held = new Set<() => void>();
 
 const text = (content: unknown): string =>
   typeof content === "string" ? content : Array.isArray(content) ? content.map((b: { text?: string }) => b.text ?? "").join("\n") : "";
@@ -77,7 +81,7 @@ function blocks(prompt: string, source: string): unknown[] {
   return out;
 }
 
-function answer(step: string, prompt: string): unknown {
+function answer(step: string, prompt: string, scenario: Scenario): unknown {
   switch (step) {
     case "map": {
       const [material] = blocks(prompt, "uploaded_pdf") as Array<{ pages: Array<{ n: number }> }>;
@@ -168,6 +172,12 @@ createServer(async (req, res) => {
     return send(200, { ok: true });
   }
   if (url.pathname === "/__calls") return send(200, calls);
+  if (url.pathname === "/__release" && req.method === "POST") {
+    const count = held.size;
+    for (const release of held) release();
+    held.clear();
+    return send(200, { released: count });
+  }
   if (url.pathname !== "/v1/messages" || req.method !== "POST") return send(404, { type: "error", error: { type: "not_found_error", message: `The fake API has no ${url.pathname}` } });
 
   const body = JSON.parse(raw) as { model: string; stream?: boolean; system?: unknown; messages: Array<{ content: unknown }> };
@@ -175,9 +185,13 @@ createServer(async (req, res) => {
   const step = STEPS.find(([start]) => system.startsWith(start))?.[1];
   if (!step) return send(400, { type: "error", error: { type: "invalid_request_error", message: "The fake API doesn't know this prompt." } });
   calls.push({ step });
-  if (scenario.delayMs) await new Promise((r) => setTimeout(r, scenario.delayMs));
-  if (scenario.fail?.step === step) {
-    const f = scenario.fail;
+  // An in-flight reply belongs to the scenario that accepted it, even if a later request
+  // changes the fake's scenario while this one is delayed or deliberately held.
+  const selected = scenario;
+  if (selected.hold) await new Promise<void>((resolve) => held.add(resolve));
+  if (selected.delayMs) await new Promise((r) => setTimeout(r, selected.delayMs));
+  if (selected.fail?.step === step) {
+    const f = selected.fail;
     if (f.type === "spend-limit") {
       return send(429, {
         type: "error",
@@ -192,7 +206,7 @@ createServer(async (req, res) => {
     return send(f.status ?? 400, { type: "error", error: { type: "invalid_request_error", message: f.message ?? `The fake API refused the ${step} step.` } });
   }
   const prompt = body.messages.map((m) => text(m.content)).join("\n");
-  const reply = JSON.stringify(answer(step, prompt));
+  const reply = JSON.stringify(answer(step, prompt, selected));
   const id = `msg_fake_${calls.length}`;
   const usage = { input_tokens: 100, output_tokens: 100 };
   if (!body.stream) {

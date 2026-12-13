@@ -12,32 +12,51 @@ import { IconClose } from "@/components/icons";
 import { Button } from "@/components/ui/Button";
 import { RoundButton } from "@/components/ui/RoundButton";
 import { cn } from "@/lib/cn";
+import { errorOf, pagePattern, reportClient } from "@/lib/client-log";
 
-type PdfDoc = { numPages: number; getPage: (n: number) => Promise<{ getViewport: (o: { scale: number }) => { width: number; height: number }; render: (o: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: unknown }) => { promise: Promise<void> } }> };
+type PdfDoc = { numPages: number; getPage: (n: number) => Promise<{ getViewport: (o: { scale: number }) => { width: number; height: number }; render: (o: { canvas: HTMLCanvasElement; canvasContext: CanvasRenderingContext2D; viewport: unknown }) => { promise: Promise<void>; cancel: () => void } }> };
 
 /** One page of a PDF drawn in the browser once it scrolls into view (uploads from before slide previews). */
 function Thumb({ doc, n }: { doc: PdfDoc; n: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
     let drawn = false;
+    let active = true;
+    let rendering: { cancel: () => void } | undefined;
     const io = new IntersectionObserver((entries) => {
       if (drawn || !entries.some((e) => e.isIntersecting)) return;
       drawn = true;
-      void doc.getPage(n).then((page) => {
+      void doc.getPage(n).then(async (page) => {
+        if (!active) return;
         const base = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({ scale: 300 / base.width });
         canvas.width = Math.ceil(viewport.width);
         canvas.height = Math.ceil(viewport.height);
         const ctx = canvas.getContext("2d");
-        if (ctx) void page.render({ canvas, canvasContext: ctx, viewport }).promise.catch(() => undefined);
+        if (!ctx) throw new Error("The browser could not create a drawing surface.");
+        const task = page.render({ canvas, canvasContext: ctx, viewport });
+        rendering = task;
+        await task.promise;
+      }).catch((e: unknown) => {
+        if (!active) return;
+        reportClient({ event: "client.load-fail", route: pagePattern(location.pathname), error: errorOf(e), data: { what: "slide-render" } });
+        setError(`Orca couldn't draw slide ${n}. Close this window and try again.`);
       });
     });
     io.observe(canvas);
-    return () => io.disconnect();
+    return () => {
+      active = false;
+      io.disconnect();
+      rendering?.cancel();
+    };
   }, [doc, n]);
-  return <canvas ref={ref} className="block h-auto w-full rounded-[8px] bg-alice" data-part="slide-canvas" aria-hidden />;
+  return <>
+    <canvas ref={ref} className="block h-auto w-full rounded-[8px] bg-alice" data-part="slide-canvas" aria-hidden />
+    {error && <span role="alert" className="text-[13px] font-semibold text-bad-text">{error}</span>}
+  </>;
 }
 
 type Pages = {
@@ -84,10 +103,15 @@ function usePages(material: Material, open: boolean): Pages {
       const { data: blob, error } = await db.storage.from("materials").download(material.storagePath);
       if (error || !blob) throw new Error(error?.message ?? "the file couldn't be downloaded");
       const pdfjs = await import("pdfjs-dist");
-      pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
+      // The predev/prebuild script copies the matching worker without bundling it as server code.
+      pdfjs.GlobalWorkerOptions.workerSrc = `/pdfjs/pdf.worker.${pdfjs.version}.min.mjs`;
       const doc = (await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise) as unknown as PdfDoc;
       if (alive) setState({ thumbs: null, doc, lines: null, count: doc.numPages, error: null });
-    })().catch((e: unknown) => alive && setState((s) => ({ ...s, error: `Orca couldn't open this file: ${e instanceof Error ? e.message : String(e)}` })));
+    })().catch((e: unknown) => {
+      if (!alive) return;
+      reportClient({ event: "client.load-fail", route: pagePattern(location.pathname), error: errorOf(e), data: { what: "slide-pages" } });
+      setState((s) => ({ ...s, error: `Orca couldn't open this file: ${e instanceof Error ? e.message : String(e)}` }));
+    });
     return () => {
       alive = false;
     };

@@ -1,3 +1,4 @@
+import { browserLifetime } from "./lifecycle";
 import type { Page } from "@playwright/test";
 import type { AnswerEvent, EvidenceEvent } from "../src/lib/mastery/types";
 import { expect, test, F, FIXTURE_STATE, fixtureFlags, pastMiss, seedFixtureCourse, seedState, settled, signIn, stored } from "./fixture";
@@ -30,6 +31,7 @@ test("a second browser signed into the same account sees the same courses and pr
   await settled(page);
 
   const other = await browser.newContext({ viewport: { width: 1194, height: 834 } });
+  const finishOther = await browserLifetime(other);
   try {
     await signIn(other, student.email, student.password, baseURL!);
     const second = await other.newPage();
@@ -41,7 +43,7 @@ test("a second browser signed into the same account sees the same courses and pr
     await second.goto("/course/logic-e2e/objectives");
     await expect(second.locator('[data-objective="Simplify an expression"]')).toContainText("Learning");
   } finally {
-    await other.close();
+    await finishOther();
   }
 });
 
