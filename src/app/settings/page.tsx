@@ -96,18 +96,20 @@ function SettingsBody() {
               {section.key !== "preferences" && (
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-[14px] overflow-y-auto overscroll-contain px-[8px] pb-[12px] [&>*]:shrink-0" data-part="settings-scroll">
                   {section.key === "connections" && (
-                    // A shared list; expand a connection to see its details and actions.
-                    <Card radius={24} lip={5} className="w-full p-[4px]" data-part="connections-list">
-                      <div className="flex flex-wrap items-center justify-between gap-[12px] border-b border-alice-deep px-[20px] py-[16px]" data-part="connector-request">
+                    <>
+                      <div className="flex flex-wrap items-center justify-between gap-[12px] px-[4px]" data-part="connector-request">
                         <p className="text-[14px] font-medium text-wisteria-deep">Missing a connector you&apos;d use? Request a connector.</p>
                         <FeedbackButton label="Request a connector" question="Which connector would you use?" noteTemplate="Request connector for " />
                       </div>
-                      <ClaudeConnectorCard />
-                      <CanvasConnectionCard />
-                      <GoogleConnectionCard />
-                      <NotionConnectionCard />
-                      <CalendarFeedCard />
-                    </Card>
+                      {/* A shared list; expand a connection to see its details and actions. */}
+                      <Card radius={24} lip={5} className="w-full p-[4px]" data-part="connections-list">
+                        <ClaudeConnectorCard />
+                        <CanvasConnectionCard />
+                        <GoogleConnectionCard />
+                        <NotionConnectionCard />
+                        <CalendarFeedCard />
+                      </Card>
+                    </>
                   )}
                   {section.key === "feedback" && <FeedbackCard />}
                   {section.key === "account" && <AccountCard />}
