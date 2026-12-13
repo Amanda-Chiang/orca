@@ -14,6 +14,7 @@ import { chatRecap } from "@/lib/server/connector/recap";
 import { readReview, reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
 import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
 import { editStructure } from "@/lib/server/connector/edit-structure";
+import { addTopics } from "@/lib/server/connector/add-topics";
 import { studyTimer } from "@/lib/server/connector/study-timer";
 import { timerLine } from "@/lib/study-timer";
 import { runningTimer } from "@/lib/server/study-timer";
@@ -614,7 +615,8 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     logProblem: (courseId, examId, attempt) => logProblem(db, ownerId, courseId, examId, attempt, now),
     addWeakSpots: (courseId, spots, strength) => addWeakSpots(db, ownerId, courseId, spots, strength, (c, ids, said, s) => tools.flagCheck(c, ids, said, s)),
     calendar: (range) => calendar(db, ownerId, range, now()),
-    editStructure: (courseId, kind, edits) => editStructure(db, ownerId, courseId, kind, edits),
+    editStructure: (courseId, kind, edits, token) => editStructure(db, ownerId, courseId, kind, edits, token),
+    addTopics: (courseId, topics) => addTopics(db, ownerId, courseId, topics),
     studyTimer: (action, target) => studyTimer(db, ownerId, action, target, now()),
 
     async screened(hits) {

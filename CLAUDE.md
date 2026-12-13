@@ -210,6 +210,16 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   before the chat and now, what it added and changed (labelled), timer minutes; every read pages past PostgREST's 1,000
   rows and the rest is counted into `more`. The `study-session-recap` prompt asks for it. `session_id` stays
   `connector:<day>` because the mastery rules read it. Assumptions in `docs/TO-DISCUSS.md`.
+- **Since 2026-12-13: topics built in the chat, and confirmed edits** (owner; connector v0.10, twenty-five tools, no
+  migration): `add_topics` lets the student's Claude build a course's topics and their objectives itself (Orca's model
+  isn't called; `src/lib/server/connector/add-topics.ts`, planned by `planWeakSpots` as `add_weak_spots` is): each new or
+  existing topic with its objectives, proposed, inferred, `added_by = 'connector'`, nothing flagged and no questions
+  written; an objective the course has is reused, one the student rejected is refused, and the reply lists every topic
+  and objective made so Claude tells the student, who has it reject what isn't needed. `edit_topics` and
+  `edit_objectives` now need the student's yes for every change: a call without `confirmToken` changes nothing and
+  returns a preview with a token (an HMAC of the student, course, tool and exact changes,
+  `src/lib/connector/confirm-token.ts`); the same changes with it apply. Log lines `connector.add-topics` and
+  `connector.edit-structure` (`phase` preview or apply, `token-mismatch`).
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
   so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its

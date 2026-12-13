@@ -544,18 +544,31 @@ async function reviewAndTimer(A: Student, link: string, courseId: string) {
   check("course_state lists what waits for review, the chat's weak spots among it", pending?.count > 0 && (pending.fromChat ?? []).length > 0, pending);
   const [topic] = state.value.topics;
   const spot = pending.fromChat[0];
+  // Every edit is confirmed by the student first: a preview, then the same changes with its token.
+  const edit = async (name: "edit_topics" | "edit_objectives", changes: unknown[]) => {
+    const preview = await tool(link, name, { courseId, changes });
+    if (preview.isError) return preview;
+    return tool(link, name, { courseId, changes, confirmToken: preview.value.confirmToken });
+  };
 
-  const kept = await tool(link, "edit_objectives", { courseId, changes: [{ action: "confirm", objectiveId: spot.objectiveId }] });
+  const previewed = await tool(link, "edit_objectives", { courseId, changes: [{ action: "reject", objectiveId: spot.objectiveId }] });
+  const [unchanged] = await rows<{ review: string }>(`objectives?id=eq.${spot.objectiveId}&select=review`);
+  check("an edit without a confirmToken is only a preview: nothing changes", !previewed.isError && previewed.value.preview?.length === 1 && typeof previewed.value.confirmToken === "string" && unchanged?.review === "proposed", { reply: previewed.value, unchanged });
+  const swapped = await tool(link, "edit_objectives", { courseId, changes: [{ action: "confirm", objectiveId: spot.objectiveId }], confirmToken: previewed.value.confirmToken });
+  const [stillProposed] = await rows<{ review: string }>(`objectives?id=eq.${spot.objectiveId}&select=review`);
+  check("a token previewed for other changes is refused and changes nothing", swapped.isError && /isn't for these changes/.test(String(swapped.value.error)) && stillProposed?.review === "proposed", { reply: swapped.value, stillProposed });
+
+  const kept = await edit("edit_objectives", [{ action: "confirm", objectiveId: spot.objectiveId }]);
   const [keptRow] = await rows<{ review: string }>(`objectives?id=eq.${spot.objectiveId}&select=review`);
   check("edit_objectives confirm keeps a weak spot from the chat", !kept.isError && keptRow?.review === "confirmed" && kept.value.toReview === pending.count - 1, { reply: kept.value, keptRow });
-  const toggled = await tool(link, "edit_objectives", { courseId, changes: [{ action: "reject", objectiveId: spot.objectiveId }, { action: "restore", objectiveId: spot.objectiveId }] });
+  const toggled = await edit("edit_objectives", [{ action: "reject", objectiveId: spot.objectiveId }, { action: "restore", objectiveId: spot.objectiveId }]);
   const [toggledRow] = await rows<{ review: string }>(`objectives?id=eq.${spot.objectiveId}&select=review`);
   check("reject then restore in one call leaves it confirmed", !toggled.isError && toggledRow?.review === "confirmed", { reply: toggled.value, toggledRow });
 
-  const renamed = await tool(link, "edit_topics", { courseId, changes: [{ action: "rename", topicId: topic.id, name: "Boolean algebra basics" }] });
+  const renamed = await edit("edit_topics", [{ action: "rename", topicId: topic.id, name: "Boolean algebra basics" }]);
   const [named] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
   check("edit_topics renames a topic", !renamed.isError && named?.name === "Boolean algebra basics", { reply: renamed.value, named });
-  const refused = await tool(link, "edit_topics", { courseId, changes: [{ action: "rename", topicId: topic.id, name: "Half applied" }, { action: "confirm", topicId: randomUUID() }] });
+  const refused = await edit("edit_topics", [{ action: "rename", topicId: topic.id, name: "Half applied" }, { action: "confirm", topicId: randomUUID() }]);
   const [still] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
   check("a list with one change that can't be made changes nothing", refused.isError && /change 2/.test(String(refused.value.error)) && still?.name === "Boolean algebra basics", { reply: refused.value, still });
 
@@ -564,12 +577,28 @@ async function reviewAndTimer(A: Student, link: string, courseId: string) {
   const objectiveId = randomUUID();
   await seed("topics", { id: topicId, owner_id: A.id, course_id: courseId, name: "Multiplexers", review: "proposed", pos_x: 0, pos_y: 0, sort_order: 99 });
   await seed("objectives", { id: objectiveId, owner_id: A.id, course_id: courseId, topic_id: topicId, name: "Draw a mux from its truth table", description: "", origin: "inferred", review: "proposed" });
-  const merged = await tool(link, "edit_topics", { courseId, changes: [{ action: "merge", topicId, intoTopicId: topic.id }] });
+  const merged = await edit("edit_topics", [{ action: "merge", topicId, intoTopicId: topic.id }]);
   const [mergedTopic] = await rows<{ merged_into: string | null; review: string }>(`topics?id=eq.${topicId}&select=merged_into,review`);
   const [moved] = await rows<{ topic_id: string }>(`objectives?id=eq.${objectiveId}&select=topic_id`);
   check("edit_topics merges a topic: archived into the other, its objectives moved", !merged.isError && mergedTopic?.merged_into === topic.id && mergedTopic.review === "archived" && moved?.topic_id === topic.id, { reply: merged.value, mergedTopic, moved });
-  const afterMerge = await tool(link, "edit_topics", { courseId, changes: [{ action: "rename", topicId, name: "Back" }] });
+  const afterMerge = await edit("edit_topics", [{ action: "rename", topicId, name: "Back" }]);
   check("a merged-away topic can't be edited", afterMerge.isError && /merged into/.test(String(afterMerge.value.error)), afterMerge.value);
+
+  // Claude builds topics and their objectives itself: proposed for review, nothing flagged, no questions, no model call.
+  const built = await tool(link, "add_topics", { courseId, topics: [
+    { newTopic: { name: "Flip-flops", summary: "Storing one bit." }, objectives: ["Trace a D flip-flop's output over a clock", "Tell a latch from a flip-flop"] },
+    { topicId: topic.id, objectives: ["Apply De Morgan's laws to a sum of products"] },
+  ] });
+  const madeTopic = built.value?.topics?.[0];
+  const madeIds: string[] = (built.value?.topics ?? []).flatMap((t: { objectives: Array<{ objectiveId?: string; status: string }> }) => t.objectives.filter((o) => o.status === "created").map((o) => o.objectiveId!));
+  const madeRows = await rows<{ review: string; origin: string; added_by: string | null; topic_id: string }>(`objectives?id=in.(${madeIds.join(",")})&select=review,origin,added_by,topic_id`);
+  check("add_topics makes a new topic with its objectives and adds one to an existing topic, all proposed and from the chat", !built.isError && madeTopic?.created === true && madeIds.length === 3 && madeRows.length === 3 && madeRows.every((r) => r.review === "proposed" && r.origin === "inferred" && r.added_by === "connector") && madeRows.filter((r) => r.topic_id === madeTopic.topicId).length === 2, { reply: built.value, madeRows });
+  check("add_topics flags nothing and writes no questions", (await rows(`evidence_events?objective_id=in.(${madeIds.join(",")})&select=id`)).length === 0 && (await rows(`questions?objective_id=in.(${madeIds.join(",")})&select=id`)).length === 0, "");
+  const again = await tool(link, "add_topics", { courseId, topics: [{ newTopic: { name: "Flip-flops", summary: "Storing one bit." }, objectives: ["Trace a D flip-flop's output over a clock"] }] });
+  check("add_topics again reuses what's there instead of duplicating", !again.isError && again.value.topics[0].objectives[0].status === "existing" && (await rows(`topics?course_id=eq.${courseId}&name=eq.Flip-flops&select=id`)).length === 1, again.value);
+  await edit("edit_objectives", [{ action: "reject", objectiveId: madeIds[1] }]);
+  const deleted = await tool(link, "add_topics", { courseId, topics: [{ topicId: madeTopic.topicId, objectives: ["Tell a latch from a flip-flop"] }] });
+  check("an objective the student rejected isn't brought back by add_topics", !deleted.isError && deleted.value.topics[0].objectives[0].status === "refused", deleted.value);
 
   // The study timer: the app's, one at a time.
   const started = await tool(link, "study_timer", { action: "start", courseId });
@@ -758,6 +787,7 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
     ["add_weak_spots", { courseId, spots: [{ objective: "Planted by B", newTopic: { name: "Planted", summary: "Planted." }, said: "help" }] }],
     ["edit_topics", { courseId, changes: [{ action: "rename", topicId: (await rows<{ id: string }>(`topics?course_id=eq.${courseId}&select=id&limit=1`))[0].id, name: "Renamed by B" }] }],
     ["edit_objectives", { courseId, changes: [{ action: "reject", objectiveId }] }],
+    ["add_topics", { courseId, topics: [{ newTopic: { name: "Planted", summary: "Planted." }, objectives: ["Planted by B"] }] }],
     ["study_timer", { action: "start", courseId }],
     ["log_evidence", { courseId, objectiveId, kind: "signal", signal: "lost" }],
     ["add_questions", { courseId, questions: [{ objectiveId, kind: "True or false", prompt: "x + xy = x.", options: ["True", "False"], answer: 0, explanation: "Absorption." }] }],

@@ -33,7 +33,7 @@ import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow,
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-export const SERVER_INFO = { name: "orca", version: "0.11" } as const;
+export const SERVER_INFO = { name: "orca", version: "0.12" } as const;
 
 /** The one prompt Orca offers: a recap of this chat's study session, through chat_recap. */
 export const RECAP_PROMPT = { name: "study-session-recap", description: "Recap this chat's study session from Orca: weak spots, mastery changes and what changed." } as const;
@@ -148,7 +148,7 @@ export const INSTRUCTIONS =
   "student gives you in the chat. When they attach or paste course material (slides, notes, a " +
   "syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: " +
   "the text when you can read all of it (material with pages or slides as pages, each with its own number), else file true for an upload link; a past or practice exam " +
-  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides, and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
+  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Building a course from the chat: when the student shares material (pasted notes, a syllabus, slides you can read) or sets up a course with you and wants Orca to track it, build its topics and objectives yourself with add_topics (read course_state detail full first; every topic with the objectives it teaches; no questions), then list for the student every topic and objective you created and say they can have you remove any. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides: every change needs their yes first (preview without confirmToken, ask, then call again with the token), and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
   "ask what the professor said it covers, whether there's a practice exam or study guide " +
   "(add_material: pasted text or its pages, or file true for an upload link; past and practice exams are held " +
   "back), and what the student is worried about (flag_check with strength struggled); then record " +
@@ -621,10 +621,27 @@ export type ToReview = ReviewList;
 /** A study timer with its minutes (so far, or recorded). */
 export type TimerLine = StudyTimer & { minutes: number };
 
-/** What edit_topics or edit_objectives changed, in order, and what's left to review. */
-export interface EditResult {
-  done: string[];
+/**
+ * What edit_topics or edit_objectives did. Without a confirmToken: nothing, only a preview of the changes and
+ * the token that applies exactly them (the student confirms in between). With it: what changed, in order,
+ * and what's left to review.
+ */
+export type EditResult = { done: string[]; toReview: number } | { preview: string[]; confirmToken: string; note: string };
+
+/** One topic for add_topics: an existing one (topicId) or a new one, with the objectives to add to it. Text arrives cleaned and screened. */
+export type AddTopicsInput = ({ topicId: string } | { newTopic: { name: string; summary: string } }) & { objectives: string[] };
+
+/** What add_topics did, per topic asked for, in order: each objective created, already there (existing), or refused (why). */
+export interface AddTopicsResult {
+  topics: Array<{
+    topicId: string | null;
+    name: string | null;
+    /** A new topic was made. */
+    created: boolean;
+    objectives: Array<{ name: string; status: "created" | "existing"; objectiveId: string } | { name: string; status: "refused"; reason: string }>;
+  }>;
   toReview: number;
+  note: string;
 }
 
 /** The study timer after study_timer: the one running, and the one just recorded (stop). */
@@ -761,7 +778,9 @@ export interface ConnectorTools {
   /** Exams, due dates, class meetings and review and dive days from `from` to `to` (the student's days). */
   calendar(range: { from?: string; to?: string }): Promise<CalendarResult | { error: string }>;
   /** Review topics and objectives (confirm, reject, restore, merge) or rename a topic, as the app does; all or nothing. A new name arrives cleaned and screened. */
-  editStructure(courseId: string, kind: "topics" | "objectives", edits: TopicEdit[]): Promise<EditResult | { error: string }>;
+  editStructure(courseId: string, kind: "topics" | "objectives", edits: TopicEdit[], confirmToken?: string): Promise<EditResult | { error: string }>;
+  /** Topics and their objectives built in the chat: proposed for the student's review, not flagged, no questions written. */
+  addTopics(courseId: string, topics: AddTopicsInput[]): Promise<AddTopicsResult | { error: string }>;
   /** Start (a course, optionally an exam), stop, discard, or read the study timer. */
   studyTimer(action: "start" | "stop" | "discard" | "status", target: { courseId?: string; examId?: string }): Promise<TimerResult | { error: string }>;
   /** What the chat did: weak spots, mastery moves since it started, and what it added or changed (one course, or all it touched). A refusal's `code` is logged, never shown. */
@@ -787,6 +806,9 @@ const REVIEW_CONFIG = {
   additionalProperties: false,
 };
 const WEAK_SPOT_CHARS = 160;
+/** add_topics: at most this many topics a call, each with at most this many objectives. */
+const ADD_TOPICS_MAX = 12;
+const TOPIC_OBJECTIVES_MAX = 15;
 const TOPIC_SUMMARY_CHARS = 300;
 const HELPS = ["none", "hint", "shown"] as const satisfies readonly Help[];
 const ERROR_TYPES = ["arithmetic", "units", "sign", "misread", "notation", "concept"] as const satisfies readonly ErrorType[];
@@ -1239,8 +1261,9 @@ const TOOL_DEFS = [
     description:
       "Review or tidy the course's topics, as the student would in Orca's Review tab: confirm a new topic (its new objectives with it), " +
       "reject one (it and its objectives leave the course; restore brings them back), restore, rename, or merge one into another " +
-      "(its objectives and questions move over; a merge can't be undone). Only when the student asks: name what you'll change and " +
-      "confirm a merge or a reject with them first. Changes apply in order, all or none. course_state's toReview lists what's waiting.",
+      "(its objectives and questions move over; a merge can't be undone). Only when the student asks. Every change is confirmed by the " +
+      "student: call without confirmToken for a preview (nothing changes), tell them the changes and ask, and only on a yes call again " +
+      "with the same changes and the preview's confirmToken. Changes apply in order, all or none. course_state's toReview lists what's waiting.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1261,6 +1284,7 @@ const TOOL_DEFS = [
             additionalProperties: false,
           },
         },
+        confirmToken: { type: "string", maxLength: 64, description: "From the preview of exactly these changes, sent only after the student said yes to them." },
       },
       required: ["courseId", "changes"],
       additionalProperties: false,
@@ -1272,7 +1296,9 @@ const TOOL_DEFS = [
       "Review the course's objectives, as the student would in Orca: confirm one, reject one (it stops coming up, and uploads " +
       "and add_weak_spots won't bring it back; restore undoes it), restore, or merge one into another (a duplicate: its questions and " +
       "answers count for the other). A weak spot added from a chat is kept (confirm) or deleted (reject) with its topic as Review does. " +
-      "Only when the student asks; confirm a reject or merge with them first. Changes apply in order, all or none.",
+      "Only when the student asks. Every change is confirmed by the student: call without confirmToken for a preview (nothing " +
+      "changes), tell them the changes and ask, and only on a yes call again with the same changes and the preview's confirmToken. " +
+      "Changes apply in order, all or none.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1292,8 +1318,49 @@ const TOOL_DEFS = [
             additionalProperties: false,
           },
         },
+        confirmToken: { type: "string", maxLength: 64, description: "From the preview of exactly these changes, sent only after the student said yes to them." },
       },
       required: ["courseId", "changes"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_topics",
+    description:
+      "Build the course's topics and their learning objectives yourself, from material the student shared in this chat or a course " +
+      "you're setting up with them, so Orca doesn't spend its own model on it. Each topic is an existing one (topicId, to add " +
+      "objectives it lacks) or a new one (newTopic: name and a one-line summary), with every objective it teaches (\"can do X\" " +
+      "statements, starting with a verb). Read course_state (detail full) first and don't repeat what's there; an objective the " +
+      "course has is reused, one the student deleted is refused. Nothing is flagged and no questions are written. Everything made " +
+      "goes to the student's Review in Orca: list for the student every topic and objective created, so they can tell you what to " +
+      "reject. Weak spots go to add_weak_spots instead.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        courseId: UUID,
+        topics: {
+          type: "array",
+          minItems: 1,
+          maxItems: ADD_TOPICS_MAX,
+          items: {
+            type: "object",
+            properties: {
+              topicId: { ...UUID, description: "An existing topic to add objectives to (course_state)." },
+              newTopic: {
+                type: "object",
+                description: "A topic to make (when no existing topic fits).",
+                properties: { name: { type: "string", maxLength: COURSE_NAME_MAX }, summary: { type: "string", maxLength: TOPIC_SUMMARY_CHARS, description: "One line: what the topic is." } },
+                required: ["name", "summary"],
+                additionalProperties: false,
+              },
+              objectives: { type: "array", minItems: 1, maxItems: TOPIC_OBJECTIVES_MAX, items: { type: "string", maxLength: WEAK_SPOT_CHARS }, description: "What the student should be able to do, e.g. 'Find the time constant of an RL circuit'." },
+            },
+            required: ["objectives"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["courseId", "topics"],
       additionalProperties: false,
     },
   },
@@ -2231,7 +2298,45 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
             edits.push({ action, topicId: id, name: clean.text });
           } else return toolText({ error: `${at}.action is ${topics ? "confirm, reject, restore, rename or merge" : "confirm, reject, restore or merge"}.` }, true);
         }
-        const out = await tools.editStructure(args.courseId, topics ? "topics" : "objectives", edits);
+        if (args.confirmToken !== undefined && (typeof args.confirmToken !== "string" || args.confirmToken.length === 0 || args.confirmToken.length > 64)) return toolText({ error: "confirmToken is the token from the preview of these changes." }, true);
+        const out = await tools.editStructure(args.courseId, topics ? "topics" : "objectives", edits, args.confirmToken as string | undefined);
+        return toolText(out, "error" in out);
+      }
+      case "add_topics": {
+        if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
+        if (!Array.isArray(args.topics) || args.topics.length < 1 || args.topics.length > ADD_TOPICS_MAX) return toolText({ error: `topics is 1 to ${ADD_TOPICS_MAX} topics.` }, true);
+        const list: AddTopicsInput[] = [];
+        for (const [i, raw] of (args.topics as unknown[]).entries()) {
+          const at = `topics[${i}]`;
+          if (!isObject(raw)) return toolText({ error: `${at} is { topicId or newTopic, objectives }.` }, true);
+          const extra = Object.keys(raw).find((k) => !["topicId", "newTopic", "objectives"].includes(k));
+          if (extra) return toolText({ error: `${at} doesn't take ${extra}.` }, true);
+          if ((raw.topicId === undefined) === (raw.newTopic === undefined)) return toolText({ error: `${at} takes a topicId or a newTopic, one of them.` }, true);
+          if (raw.topicId !== undefined && !isUuid(raw.topicId)) return toolText({ error: `${at}.topicId must be a topic id from course_state.` }, true);
+          if (!Array.isArray(raw.objectives) || raw.objectives.length < 1 || raw.objectives.length > TOPIC_OBJECTIVES_MAX) return toolText({ error: `${at}.objectives is 1 to ${TOPIC_OBJECTIVES_MAX} objectives.` }, true);
+          const objectives: string[] = [];
+          for (const [j, o] of (raw.objectives as unknown[]).entries()) {
+            if (typeof o !== "string" || o.trim().length === 0 || o.length > WEAK_SPOT_CHARS) return toolText({ error: `${at}.objectives[${j}] is 1 to ${WEAK_SPOT_CHARS} characters.` }, true);
+            // Shown in the app and read by later uploads' prompts, so screened like everything else from the chat.
+            const clean = await screenText(tools, o, WEAK_SPOT_CHARS, "objective");
+            if (!clean.ok) return toolText({ error: clean.error }, true);
+            if (!clean.text) return toolText({ error: `${at}.objectives[${j}] has nothing readable in it.` }, true);
+            objectives.push(clean.text);
+          }
+          if (raw.newTopic !== undefined) {
+            const t = raw.newTopic;
+            if (!isObject(t) || typeof t.name !== "string" || t.name.trim().length === 0 || t.name.length > COURSE_NAME_MAX || typeof t.summary !== "string" || t.summary.trim().length === 0 || t.summary.length > TOPIC_SUMMARY_CHARS) {
+              return toolText({ error: `${at}.newTopic is { name (1 to ${COURSE_NAME_MAX} characters), summary (1 to ${TOPIC_SUMMARY_CHARS}) }.` }, true);
+            }
+            const name = await screenText(tools, t.name, COURSE_NAME_MAX, "topic name");
+            if (!name.ok) return toolText({ error: name.error }, true);
+            const summary = await screenText(tools, t.summary, TOPIC_SUMMARY_CHARS, "topic summary");
+            if (!summary.ok) return toolText({ error: summary.error }, true);
+            if (!name.text || !summary.text) return toolText({ error: `${at}.newTopic has nothing readable in it.` }, true);
+            list.push({ newTopic: { name: name.text, summary: summary.text }, objectives });
+          } else list.push({ topicId: raw.topicId as string, objectives });
+        }
+        const out = await tools.addTopics(args.courseId, list);
         return toolText(out, "error" in out);
       }
       case "study_timer": {
