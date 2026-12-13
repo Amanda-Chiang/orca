@@ -72,7 +72,7 @@
   - `chat_id` on ten tables, with foreign keys, indexes and triggers;
   - `unique (id, owner_id)` on `connector_tokens`.
 - Create `supabase/migrations/20261214090100_connector_changes.sql`: the table (with `course_id`) and `private.log_chat_change()` on `courses`, `topics`, `objectives`, `exams` and `profiles`.
-- Create `supabase/tests/33_connector_chats.test.sql` and `supabase/tests/34_connector_changes.test.sql`.
+- Create `supabase/tests/36_connector_chats.test.sql` and `supabase/tests/37_connector_changes.test.sql`.
 - Modify `src/lib/supabase/rows.ts`: `chat_id: null` in `eventToRow`'s `empty`.
 - Modify `src/lib/supabase/server.ts`: `adminClient({ chatId })`.
 - Create `src/lib/connector/chat.ts` (pure): `ChatRow`, `ChatStore`, `resolveChat`, `chatGate`, `isWrite`, the refusal texts.
@@ -102,7 +102,7 @@
 
 **Files:**
 - Create: `supabase/migrations/20261214090000_connector_chats.sql`
-- Create: `supabase/tests/33_connector_chats.test.sql`
+- Create: `supabase/tests/36_connector_chats.test.sql`
 - Modify: `src/lib/supabase/rows.ts`, `src/lib/supabase/database.types.ts` (regenerated)
 
 **Interfaces:**
@@ -111,7 +111,7 @@
   - a `chat_id uuid` column on `evidence_events`, `questions`, `materials`, `topics`, `objectives`, `exams`, `study_sessions`, `problem_attempts`, `study_timers`, `courses`. The database sets it; app code never writes a real value.
   - `private.request_chat() returns uuid`.
 
-- [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/33_connector_chats.test.sql`:
+- [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/36_connector_chats.test.sql`:
 
 ```sql
 -- Chats from the connector (2026-12-12): rows the server inserts during a chat carry its id, and keep it;
@@ -188,7 +188,7 @@ select * from finish();
 rollback;
 ```
 
-- [ ] **Step 2: Run it and see it fail.** Run `npm run locked -- npm run test:db`. Expected: FAIL in `33_connector_chats`.
+- [ ] **Step 2: Run it and see it fail.** Run `npm run locked -- npm run test:db`. Expected: FAIL in `36_connector_chats`.
 
 - [ ] **Step 3: Write the migration** `supabase/migrations/20261214090000_connector_chats.sql`:
 
@@ -271,7 +271,7 @@ end $$;
 - [ ] **Step 6: Commit.**
 
 ```bash
-git add supabase/migrations/20261214090000_connector_chats.sql supabase/tests/33_connector_chats.test.sql src/lib/supabase/database.types.ts src/lib/supabase/rows.ts
+git add supabase/migrations/20261214090000_connector_chats.sql supabase/tests/36_connector_chats.test.sql src/lib/supabase/database.types.ts src/lib/supabase/rows.ts
 git commit -m "Connector chats: a chats table with a course or off, and chat_id stamped once from the server's x-orca-chat header"
 ```
 
@@ -281,14 +281,14 @@ git commit -m "Connector chats: a chats table with a course or off, and chat_id 
 
 **Files:**
 - Create: `supabase/migrations/20261214090100_connector_changes.sql`
-- Create: `supabase/tests/34_connector_changes.test.sql`
+- Create: `supabase/tests/37_connector_changes.test.sql`
 - Modify: `src/lib/supabase/database.types.ts` (regenerated)
 
 **Interfaces:**
 - Consumes: `private.request_chat()` (Task 1).
 - Produces: `public.connector_changes (id bigint, owner_id uuid, chat_id uuid, course_id uuid null, at timestamptz, table_name text, row_id uuid, op 'update'|'delete', columns text[], before jsonb, after jsonb)`.
 
-- [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/34_connector_changes.test.sql`:
+- [ ] **Step 1: Write the failing pgTAP test** `supabase/tests/37_connector_changes.test.sql`:
 
 ```sql
 -- What a chat changed (2026-12-12): updates and deletes the server makes during a chat, and nothing else.
@@ -416,7 +416,7 @@ end $$;
 - [ ] **Step 5: Commit.**
 
 ```bash
-git add supabase/migrations/20261214090100_connector_changes.sql supabase/tests/34_connector_changes.test.sql src/lib/supabase/database.types.ts
+git add supabase/migrations/20261214090100_connector_changes.sql supabase/tests/37_connector_changes.test.sql src/lib/supabase/database.types.ts
 git commit -m "connector_changes: updates and deletes the server makes during a chat, by course, short values kept, notes named only"
 ```
 
