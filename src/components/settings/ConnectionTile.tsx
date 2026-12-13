@@ -1,43 +1,60 @@
 "use client";
 
-import { type ReactNode, useEffect, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useId, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { IconClose } from "@/components/icons";
-import { Card } from "@/components/ui/Card";
-import { InfoTip } from "@/components/ui/InfoTip";
+import { IconClose, IconDown } from "@/components/icons";
 import { RoundButton } from "@/components/ui/RoundButton";
 import { overlayFade, popIn } from "@/lib/motion";
 
-/**
- * One connection on Settings → Connections: its name (what it does behind the info icon), a one-line
- * status and its actions, sized to share a 2×2 grid that fits the window (owner, 2026-11-27: no
- * scrolling). Setup steps and links shown once open in a SetupDialog instead of growing the tile.
- */
-export function ConnectionTile({ title, info, status, actions, confirm, problem, ...rest }: {
+/** A connection in the shared list, with details and existing actions revealed on demand. */
+export function ConnectionTile({ title, info, summary, status, actions, confirm, problem, ...rest }: {
   title: string;
   info: ReactNode;
+  /** Compact status shown even when the details are collapsed. */
+  summary: string;
   status: ReactNode;
   actions: ReactNode;
-  /** An inline "are you sure?" row under the actions. */
   confirm?: ReactNode;
   problem?: string | null;
 } & { id?: string; [attribute: `data-${string}`]: string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const headingId = useId();
+
   return (
-    <Card radius={24} lip={5} className="flex min-w-0 flex-col gap-[10px] px-[20px] pb-[18px] pt-[16px]" {...rest}>
-      <h2 className="flex items-center gap-[8px] text-[19px] font-bold leading-tight text-prussian">
-        {title}
-        <InfoTip label={`About ${title}`}>{info}</InfoTip>
+    <div className="min-w-0 border-b border-alice-deep last:border-b-0" {...rest}>
+      <h2>
+        <button
+          type="button"
+          id={headingId}
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((value) => !value)}
+          className="flex w-full cursor-pointer items-center gap-[16px] rounded-[14px] px-[20px] py-[20px] text-left text-prussian transition-colors hover:bg-alice/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-wisteria"
+          data-part="connection-toggle"
+        >
+          <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-[20px] gap-y-[4px]">
+            <span className="text-[18px] font-bold leading-tight">{title}</span>
+            <span className="text-[13px] font-semibold text-wisteria-deep" data-part="connection-summary">{problem ? "Needs attention" : summary}</span>
+          </span>
+          <IconDown size={18} className={`shrink-0 text-wisteria-deep transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+        </button>
       </h2>
-      <div className="text-[13px] font-semibold leading-snug text-prussian">{status}</div>
-      <div className="mt-auto flex flex-wrap items-center gap-[10px] pt-[4px]">{actions}</div>
-      {confirm}
-      {problem && <span role="alert" className="text-[13px] font-semibold text-bad-text">{problem}</span>}
-    </Card>
+      <div id={panelId} role="region" aria-labelledby={headingId} hidden={!open} data-part="connection-details">
+        <div className="flex flex-col gap-[12px] px-[20px] pb-[20px]">
+          <p className="max-w-[640px] text-[13px] font-medium leading-relaxed text-wisteria-deep">{info}</p>
+          <div className="break-words text-[13px] font-semibold leading-snug text-prussian">{status}</div>
+          <div className="flex flex-wrap items-center gap-[10px] pt-[2px]">{actions}</div>
+          {confirm}
+        </div>
+      </div>
+      {problem && <p role="alert" className="px-[20px] pb-[16px] text-[13px] font-semibold text-bad-text">{problem}</p>}
+    </div>
   );
 }
 
-/** The "are you sure?" row a tile shows before disconnecting. */
+/** The "are you sure?" row a connection shows before disconnecting. */
 export function ConfirmRow({ children, ...rest }: { children: ReactNode } & { [attribute: `data-${string}`]: string | undefined }) {
   return (
     <div className="flex flex-wrap items-center gap-[8px] rounded-[14px] border-2 border-alice-deep bg-alice px-[12px] py-[8px]" {...rest}>

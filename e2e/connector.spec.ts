@@ -41,6 +41,8 @@ async function call(page: Page, url: string, name: string, args: Record<string, 
 /** Make a named link from Settings → AI connector and read its URL, shown once in the pop-up. */
 async function makeLink(page: Page, name: string): Promise<string> {
   const card = page.locator('[data-part="claude-connector"]');
+  const toggle = card.getByRole("button", { name: /AI connector/ });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
   await card.locator('[data-part="connector-create"]').click();
   await page.locator('[data-part="connector-name"]').fill(name);
   await page.locator('[data-part="connector-name-create"]').click();
@@ -61,6 +63,8 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   await seedState(student, { ...FIXTURE_STATE, objectives: { [F.course]: { ...FIXTURE_STATE.objectives[F.course], [id.noq]: noq } }, questionBank: { [F.course]: { ...bank, [F.twosComplement]: [...bank[F.twosComplement], mc, prose] } } });
   await page.goto("/settings?section=connections");
   const card = page.locator('[data-part="claude-connector"]');
+  const toggle = card.getByRole("button", { name: /AI connector/ });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
   await expect(card.locator('[data-part="connector-status"]')).toHaveText(/Not connected/);
   // The name field stops at 40 characters: typing on does nothing.
   await card.locator('[data-part="connector-create"]').click();
