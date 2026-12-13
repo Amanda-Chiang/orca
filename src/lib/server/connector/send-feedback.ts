@@ -1,7 +1,7 @@
 /**
  * send_feedback (2026-12-13): the student's feedback on Orca itself, sent by their AI when they say they
  * have some. Stored as the app's own feedback prompts are (`recordFeedback`, spot "chat"), under the same
- * `feedback` rate limit. The note arrives trimmed and screened; the log line carries its length, never it.
+ * `feedback` rate action (no limit since #145). The note arrives trimmed and screened; the log line carries its length, never it.
  */
 import type { FeedbackSent } from "@/lib/connector/mcp";
 import { recordFeedback } from "@/lib/server/feedback";
