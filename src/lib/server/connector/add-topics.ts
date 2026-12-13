@@ -53,8 +53,8 @@ export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: str
     if (pagesError) throw new Error(`Couldn't read the material's pages: ${pagesError.message}`);
     const have = new Set((pages ?? []).map((p) => `${p.material_id}:${p.n}`));
     for (const t of topics) for (const o of t.objectives) {
-      if (!o.taught) continue;
-      if (!have.has(`${o.taught.materialId}:${o.taught.from}`) || !have.has(`${o.taught.materialId}:${o.taught.to}`)) return refuse("no-page", `Nothing was added: "${o.name}" names pages ${o.taught.from}–${o.taught.to}, which that material doesn't have.`);
+      if (o.taught?.from === undefined) continue;
+      if (!have.has(`${o.taught.materialId}:${o.taught.from}`) || !have.has(`${o.taught.materialId}:${o.taught.to ?? o.taught.from}`)) return refuse("no-page", `Nothing was added: "${o.name}" names pages ${o.taught.from}–${o.taught.to ?? o.taught.from}, which that material doesn't have (a material stored whole has no pages: cite it by materialId alone).`);
     }
   }
 

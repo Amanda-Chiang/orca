@@ -45,6 +45,12 @@ export interface TextMaterialInput {
    * spent on it). Default true.
    */
   build?: boolean;
+  /**
+   * true: the text is stored whole, as one page, never cut by length (the connector's add_material, owner
+   * 2026-12-13: text with no pages of its own gets no artificial ones; citations name the material, not a
+   * page). Bounded like a paged material (`pagesPerFile` × `pageChars`). Default false.
+   */
+  whole?: boolean;
 }
 
 export type TextMaterialOutcome =
@@ -100,7 +106,8 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
     text = sanitize(text).text;
     // Any length of text is taken (owner, 2026-11-24); a chat still needs readable turns, or its transcript wasn't found.
     if (chat ? spokenChars(text) < 80 : text.trim().length === 0) return { status: 422, body: { error: chat ? "Orca couldn't find enough readable chat text. Paste the conversation transcript instead." : "Paste some text for Orca to read." }, reason: "unreadable" };
-    pages = (chat ? chatPages(text) : textPages(text)).map((pageText, i) => ({ n: i + 1, text: pageText }));
+    if (input.whole && text.length > LIMITS.pagesPerFile * LIMITS.pageChars) return { status: 413, body: { error: `This text is too long to store in one go (${text.length.toLocaleString("en-US")} characters; at most ${(LIMITS.pagesPerFile * LIMITS.pageChars).toLocaleString("en-US")}). Send it in parts, each its own material.` }, reason: "too-large" };
+    pages = input.whole ? [{ n: 1, text }] : (chat ? chatPages(text) : textPages(text)).map((pageText, i) => ({ n: i + 1, text: pageText }));
   }
   // Jobs read at most this many pages of any material, so longer text is refused, never cut.
   if (pages.length > LIMITS.pagesPerFile) return { status: 413, body: { error: `This text is too long to read in one go (${pages.length} pages; Orca reads at most ${LIMITS.pagesPerFile}). Paste it in parts.` }, reason: "too-large" };

@@ -28,11 +28,14 @@ export interface WeakSpotInput {
    * material's (origin material, with a signal naming those pages) instead of inferred, and a new topic
    * records the pages as where it's taught. Checked against the material by the caller.
    */
-  taught?: { materialId: string; materialType: MaterialType; from: number; to: number };
+  taught?: { materialId: string; materialType: MaterialType; from?: number; to?: number };
 }
 
-/** A locator `locatorPages` reads back ("page 4", "pages 4–6"). */
-export const pagesLocator = (from: number, to: number) => (from === to ? `page ${from}` : `pages ${from}–${to}`);
+/** The place of an objective taught in a material that has no pages of its own: names the material, no page (`locatorPages` reads none). */
+export const THROUGHOUT = "throughout";
+
+/** A locator `locatorPages` reads back ("page 4", "pages 4–6"), or `THROUGHOUT` without pages. */
+export const pagesLocator = (from?: number, to?: number) => (from === undefined ? THROUGHOUT : from === (to ?? from) ? `page ${from}` : `pages ${from}–${to}`);
 
 export type WeakSpotOutcome =
   | { status: "created"; objectiveId: string; topicId: string; newTopic: boolean }
@@ -105,14 +108,16 @@ export function planWeakSpots(before: WeakSpotStructure, spots: readonly WeakSpo
       ? { id, topicId, name: spot.objective, description: "", origin: "material", review: "proposed", materialId: t.materialId, runId: null, signals: [{ materialId: t.materialId, materialType: t.materialType, places: [{ locator: pagesLocator(t.from, t.to), excerpt: "" }] }], addedBy: "connector" }
       : { id, topicId, name: spot.objective, description: "", origin: "inferred", review: "proposed", materialId: null, runId: null, signals: [], addedBy: "connector" };
     // A topic the chat made records where it's taught (as an upload's does), so the course's index and pages follow it.
-    if (t) {
+    if (t?.from !== undefined) {
+      const from = t.from;
+      const to = t.to ?? t.from;
       const at = topics.findIndex((x) => x.id === topicId);
       const topic = topics[at];
       if (topic.addedBy === "connector" && topic.review === "proposed") {
         const source = [...(topic.source ?? [])];
         const same = source.findIndex((p) => p.materialId === t.materialId);
-        if (same < 0) source.push({ materialId: t.materialId, from: t.from, to: t.to });
-        else source[same] = { materialId: t.materialId, from: Math.min(source[same].from, t.from), to: Math.max(source[same].to, t.to) };
+        if (same < 0) source.push({ materialId: t.materialId, from, to });
+        else source[same] = { materialId: t.materialId, from: Math.min(source[same].from, from), to: Math.max(source[same].to, to) };
         topics[at] = { ...topic, source };
       }
     }

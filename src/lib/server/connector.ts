@@ -605,7 +605,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
       return "error" in recorded || !corrected ? recorded : { ...recorded, corrected: true };
     },
 
-    materialFor: (courseId, objectiveIds) => materialFor(db, ownerId, courseId, objectiveIds),
+    materialFor: (courseId, objectiveIds, continueFrom) => materialFor(db, ownerId, courseId, objectiveIds, continueFrom),
     vaultMaterial: (courseId, materialId, options) => vaultMaterial(db, ownerId, courseId, materialId, options),
     addQuestions: (courseId, questions) => addQuestions(db, ownerId, courseId, questions),
     setCourse: (input) => setCourse(db, ownerId, input),

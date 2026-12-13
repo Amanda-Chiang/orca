@@ -28,6 +28,7 @@ import type { ReviewList } from "../course/review.ts";
 import type { StudyTimer } from "../study-timer.ts";
 import type { WeakSpotInput, WeakSpotOutcome } from "../course/weak-spots.ts";
 import type { ChatObjective, ChatTopic, HeldDuplicate } from "../course/chat-topics.ts";
+import type { MaterialPiece } from "./material-pieces.ts";
 import { pagedText } from "../material/paged-text.ts";
 import type { ChatRecap } from "./recap.ts";
 import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow, type ChatRow, type ChatStore, type RefusalCode } from "./chat.ts";
@@ -149,7 +150,7 @@ export const INSTRUCTIONS =
   "student gives you in the chat. When they attach or paste course material (slides, notes, a " +
   "syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: " +
   "the text when you can read all of it (material with pages or slides as pages, each with its own number), else file true for an upload link; a past or practice exam " +
-  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Building a course from the chat: Orca builds nothing from material added in the chat. Right after add_material (or when the student sets up a course with you and wants Orca to track what it teaches), build its topics and objectives yourself with add_topics: read course_state detail full first, send every topic with all the objectives it teaches, each citing the materialId and pages that teach it, and settle any possibleDuplicates (resend the new ones with notDuplicateOf); write no questions. Then list for the student every topic and objective you created and say they can have you remove any. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides: every change needs their yes first (preview without confirmToken, ask, then call again with the token), and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
+  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Building a course from the chat: Orca builds nothing from material added in the chat. Right after add_material (or when the student sets up a course with you and wants Orca to track what it teaches), build its topics and objectives yourself with add_topics: read course_state detail full first, send every topic with all the objectives it teaches, each citing the materialId that teaches it (and its pages when it was sent as pages; text is stored whole, without pages, and cited by materialId alone), and settle any possibleDuplicates (resend the new ones with notDuplicateOf); write no questions. Then list for the student every topic and objective you created and say they can have you remove any. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides: every change needs their yes first (preview without confirmToken, ask, then call again with the token), and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
   "ask what the professor said it covers, whether there's a practice exam or study guide " +
   "(add_material: pasted text or its pages, or file true for an upload link; past and practice exams are held " +
   "back), and what the student is worried about (flag_check with strength struggled); then record " +
@@ -328,9 +329,12 @@ export interface VaultMaterial {
   materialId: string;
   filename: string;
   type: MaterialType;
-  pages: Array<{ n: number; text: string }>;
+  /** `fromChar` when the page starts partway (continuing an earlier reply). */
+  pages: Array<{ n: number; text: string; fromChar?: number }>;
   /** The page to ask for next (`fromPage`) when the file has more; absent at the end. */
   nextPage?: number;
+  /** With nextPage: where in that page to go on from (`fromChar`), when this reply stopped partway through it. */
+  nextChar?: number;
   totalPages: number;
   doNotReveal: true;
   note: string;
@@ -555,9 +559,14 @@ export interface AnswerReport {
   errorType?: ErrorType;
 }
 
-/** What material_for returns: each objective's anchored pages (never from a held-back or removed material). */
+/**
+ * What material_for returns: each objective's anchored pages (never from a held-back or removed material);
+ * a material stored whole is a `whole` piece, its text once in `materials`.
+ */
 export interface MaterialFor {
-  objectives: Array<{ objectiveId: string; pieces: Array<{ materialId: string; filename: string; page: number; text: string }> }>;
+  objectives: Array<{ objectiveId: string; pieces: MaterialPiece[] }>;
+  /** Materials sent whole (no pages of their own), each once: its text from `fromChar`; `nextChar` when more follows (pass continueFrom). */
+  materials?: Array<{ materialId: string; filename: string; fromChar: number; totalChars: number; text: string; nextChar?: number }>;
   /** Held-back materials skipped. */
   heldBack: number;
 }
@@ -707,7 +716,8 @@ export interface MaterialPageInput {
 
 /** With text: the text route's result. With file: an absolute link to the add-material page with the type and hold-back preset. */
 export type AddMaterialResult =
-  | { material: { id: string; filename: string; type: MaterialType; heldBack: boolean; pages: number }; note: string }
+  /** `pages`: stored under the page numbers sent; `whole`: text stored as it is, with no pages (cite it by materialId alone). */
+  | { material: { id: string; filename: string; type: MaterialType; heldBack: boolean; pages?: number; whole?: true }; note: string }
   | { duplicate: { id: string; filename: string }; note: string }
   | { uploadLink: string };
 
@@ -759,9 +769,9 @@ export interface ConnectorTools {
   /** One flag per known live objective: check (source connector) or struggled (source connector-struggled). `said` arrives cleaned and screened. */
   flagCheck(courseId: string, objectiveIds: string[], said: string, strength: FlagStrength): Promise<FlagCheckResult | { error: string }>;
   /** The anchored pages of some objectives, never from a held-back or removed material. Null: no such course. */
-  materialFor(courseId: string, objectiveIds: string[]): Promise<MaterialFor | null>;
+  materialFor(courseId: string, objectiveIds: string[], continueFrom?: { materialId: string; fromChar: number }): Promise<MaterialFor | { error: string } | null>;
   /** A held-back exam's pages for planning (never the reserved one unless `forMock`); an error when it isn't in the vault. */
-  vaultMaterial(courseId: string, materialId: string, options: { fromPage?: number; forMock?: boolean }): Promise<VaultMaterial | { error: string }>;
+  vaultMaterial(courseId: string, materialId: string, options: { fromPage?: number; fromChar?: number; forMock?: boolean }): Promise<VaultMaterial | { error: string }>;
   /** Store questions Claude wrote (validated like generated ones, source claude). */
   addQuestions(courseId: string, questions: AddQuestion[]): Promise<AddQuestionsResult | { error: string }>;
   /** The account's preferences. */
@@ -1341,7 +1351,8 @@ const TOOL_DEFS = [
       "Build the course's topics and their learning objectives yourself: Orca builds nothing from material added in the chat. " +
       "After add_material, read the material and send every topic it teaches, each an existing one (topicId, to add objectives " +
       "it lacks) or a new one (newTopic: name and a one-line summary), with every objective it teaches (\"can do X\" statements, " +
-      "starting with a verb), each with materialId and the pages (from, to) that teach it. Read course_state (detail full) first " +
+      "starting with a verb), each with the materialId that teaches it, plus the pages (from, to) when the material was sent as " +
+      "pages (none for material stored whole). Read course_state (detail full) first " +
       "and don't repeat what's there. An objective with the same name as one the course has is reused; one the student deleted is " +
       "refused; one close to an existing topic or objective isn't added but comes back in possibleDuplicates with what it's close " +
       "to: judge each and, if it's new, send it again with notDuplicateOf. Nothing is flagged and no questions are written. " +
@@ -1376,8 +1387,8 @@ const TOOL_DEFS = [
                   properties: {
                     name: { type: "string", maxLength: WEAK_SPOT_CHARS, description: "What the student should be able to do, starting with a verb, e.g. 'Find the time constant of an RL circuit'." },
                     materialId: { ...UUID, description: "The stored material that teaches it (add_material's or course_state's materials)." },
-                    from: { type: "integer", minimum: 1, description: "With materialId: the first page (or slide) that teaches it." },
-                    to: { type: "integer", minimum: 1, description: "With materialId: the last page; omit for one page." },
+                    from: { type: "integer", minimum: 1, description: "With materialId, for material sent as pages: the first page (or slide) that teaches it. Leave out for material stored whole (no pages)." },
+                    to: { type: "integer", minimum: 1, description: "With from: the last page; omit for one page." },
                     notDuplicateOf: NOT_DUPLICATE_OF,
                   },
                   required: ["name"],
@@ -1416,15 +1427,24 @@ const TOOL_DEFS = [
     description:
       "The course material behind some objectives: the pages each one is anchored to, as text, with the " +
       "material's name and page number. Read it before teaching or writing questions, so you teach what the " +
-      "course teaches, in its notation. At most 6 pieces per objective, each cut at 2,500 characters; held-back " +
-      "materials (past and practice exams kept for a practice test) are never returned, only counted (heldBack).",
+      "course teaches, in its notation. At most 6 pieces per objective, each page cut at 2,500 characters. A material with no " +
+      "pages of its own (text added from a chat) is a piece marked whole, its text given once in materials; when it's longer " +
+      "than one reply holds, its line has nextChar: call again with continueFrom { materialId, fromChar: nextChar } for the " +
+      "rest. Held-back materials (past and practice exams kept for a practice test) are never returned, only counted (heldBack).",
     inputSchema: {
       type: "object",
       properties: {
         courseId: UUID,
         objectiveIds: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 10, description: "1 to 10 objective ids from course_state." },
+        continueFrom: {
+          type: "object",
+          description: "Instead of objectiveIds: read on in a material sent whole, from a previous reply's nextChar.",
+          properties: { materialId: UUID, fromChar: { type: "integer", minimum: 0 } },
+          required: ["materialId", "fromChar"],
+          additionalProperties: false,
+        },
       },
-      required: ["courseId", "objectiveIds"],
+      required: ["courseId"],
       additionalProperties: false,
     },
   },
@@ -1434,14 +1454,15 @@ const TOOL_DEFS = [
       "A held-back past or practice exam, as text, for YOU to plan from: what kinds of problem the exam asks, how hard, " +
       "in what notation. Read every exam in course_state's vault at the start of a cram, except the reserved one. Never " +
       "show the student its problems or solutions, quote them, or teach by walking through them: write your own " +
-      "problems of the same kinds. The reserved exam is refused until the student sits it timed (forMock true). Up to 8 " +
-      "pages a call; pass fromPage (the result's nextPage) for the rest.",
+      "problems of the same kinds. The reserved exam is refused until the student sits it timed (forMock true). A long exam " +
+      "comes in parts: when the result has nextPage, call again with fromPage (its nextPage) and fromChar (its nextChar, when given).",
     inputSchema: {
       type: "object",
       properties: {
         courseId: UUID,
         materialId: { ...UUID, description: "A material id from course_state's vault." },
         fromPage: { type: "integer", minimum: 1, description: "The page to start from (default 1)." },
+        fromChar: { type: "integer", minimum: 0, description: "With fromPage: where in that page to start (a reply's nextChar)." },
         forMock: { type: "boolean", description: "true only when the student is sitting this exam timed now: the one case the reserved exam is returned." },
       },
       required: ["courseId", "materialId"],
@@ -2364,10 +2385,14 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
             if (typeof o.name !== "string" || o.name.trim().length === 0 || o.name.length > WEAK_SPOT_CHARS) return toolText({ error: `${where}.name is 1 to ${WEAK_SPOT_CHARS} characters.` }, true);
             let taught: ChatObjective["taught"];
             if (o.materialId !== undefined || o.from !== undefined || o.to !== undefined) {
-              const from = o.from;
-              const to = o.to ?? o.from;
-              if (!isUuid(o.materialId) || !Number.isInteger(from) || !Number.isInteger(to) || (from as number) < 1 || (to as number) < (from as number) || (to as number) - (from as number) > 100) return toolText({ error: `${where}: materialId comes with from (and to, not before from), the pages that teach it.` }, true);
-              taught = { materialId: o.materialId as string, from: from as number, to: to as number };
+              if (!isUuid(o.materialId)) return toolText({ error: `${where}: from and to go with materialId, the material that teaches it.` }, true);
+              if (o.from === undefined && o.to === undefined) taught = { materialId: o.materialId };
+              else {
+                const from = o.from;
+                const to = o.to ?? o.from;
+                if (!Number.isInteger(from) || !Number.isInteger(to) || (from as number) < 1 || (to as number) < (from as number) || (to as number) - (from as number) > 100) return toolText({ error: `${where}: from (and to, not before it) are the pages that teach it; leave both out for a material with no pages.` }, true);
+                taught = { materialId: o.materialId, from: from as number, to: to as number };
+              }
             }
             const skip = notDuplicateOf(o.notDuplicateOf, where);
             if (skip && "error" in skip) return toolText(skip, true);
@@ -2404,18 +2429,28 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
       }
       case "material_for": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
+        if (args.continueFrom !== undefined) {
+          const c = args.continueFrom;
+          if (args.objectiveIds !== undefined) return toolText({ error: "Pass objectiveIds or continueFrom, one of them." }, true);
+          if (!isObject(c) || !isUuid(c.materialId) || typeof c.fromChar !== "number" || !Number.isInteger(c.fromChar) || c.fromChar < 0 || Object.keys(c).some((k) => k !== "materialId" && k !== "fromChar")) {
+            return toolText({ error: "continueFrom is { materialId, fromChar }: a material and the nextChar a reply gave." }, true);
+          }
+          const more = await tools.materialFor(args.courseId, [], { materialId: c.materialId, fromChar: c.fromChar });
+          return more ? toolText(more, "error" in more) : toolText({ error: "No such course." }, true);
+        }
         if (!Array.isArray(args.objectiveIds) || args.objectiveIds.length < 1 || args.objectiveIds.length > 10 || !args.objectiveIds.every(isUuid)) {
           return toolText({ error: "objectiveIds is 1 to 10 objective ids from course_state." }, true);
         }
         const material = await tools.materialFor(args.courseId, [...new Set(args.objectiveIds as string[])]);
-        return material ? toolText(material) : toolText({ error: "No such course." }, true);
+        return material ? toolText(material, "error" in material) : toolText({ error: "No such course." }, true);
       }
       case "vault_material": {
         if (!isUuid(args.courseId)) return toolText({ error: "courseId must be a course id from course_state." }, true);
         if (!isUuid(args.materialId)) return toolText({ error: "materialId must be a material id from course_state's vault." }, true);
         if (args.fromPage !== undefined && (typeof args.fromPage !== "number" || !Number.isInteger(args.fromPage) || args.fromPage < 1)) return toolText({ error: "fromPage is a page number from 1." }, true);
         if (args.forMock !== undefined && typeof args.forMock !== "boolean") return toolText({ error: "forMock is true or false." }, true);
-        const exam = await tools.vaultMaterial(args.courseId, args.materialId, { ...(typeof args.fromPage === "number" ? { fromPage: args.fromPage } : {}), ...(args.forMock === true ? { forMock: true } : {}) });
+        if (args.fromChar !== undefined && (typeof args.fromChar !== "number" || !Number.isInteger(args.fromChar) || args.fromChar < 0 || args.fromPage === undefined)) return toolText({ error: "fromChar is a reply's nextChar, with its nextPage as fromPage." }, true);
+        const exam = await tools.vaultMaterial(args.courseId, args.materialId, { ...(typeof args.fromPage === "number" ? { fromPage: args.fromPage } : {}), ...(typeof args.fromChar === "number" ? { fromChar: args.fromChar } : {}), ...(args.forMock === true ? { forMock: true } : {}) });
         return toolText(exam, "error" in exam);
       }
       case "add_questions": {

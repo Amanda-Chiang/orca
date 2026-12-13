@@ -4,9 +4,14 @@
  * most 6 per objective, each page's text cut at 2,500 characters, never from a held-back or removed
  * material; heldBack counts the held-back materials skipped. No model calls. Only the pages of the
  * live materials the objectives need are read (`materialsToRead`), never a held-back one's.
+ *
+ * A material stored whole (one page: text from the chat, 2026-12-13) is sent once in `materials`, however
+ * many objectives cite it, all the reply's whole materials sharing `REPLY_CHARS`; one that doesn't fit
+ * carries `nextChar`, and `continueFrom` ({ materialId, fromChar }) reads on from there.
  */
 import type { MaterialFor } from "@/lib/connector/mcp";
 import { heldBackAmong, materialsToRead, piecesFor } from "@/lib/connector/material-pieces";
+import { REPLY_CHARS, textWindow } from "@/lib/connector/text-window";
 import type { MaterialPages, Objective } from "@/lib/data";
 import { LIMITS } from "@/lib/limits";
 import { materialFromRow, objectiveFromRow, topicFromRow } from "@/lib/supabase/app-rows";
@@ -19,7 +24,13 @@ function survivor(id: string, byId: ReadonlyMap<string, Objective>): Objective |
   return o;
 }
 
-export async function materialFor(db: OrcaSupabase, ownerId: string, courseId: string, objectiveIds: string[]): Promise<MaterialFor | null> {
+/** A whole material's share of a reply: its text from `fromChar`, and `nextChar` when more follows. */
+function wholeLine(materialId: string, filename: string, text: string, fromChar: number, budget: number): NonNullable<MaterialFor["materials"]>[number] {
+  const w = textWindow(text, fromChar, budget);
+  return { materialId, filename, fromChar, totalChars: text.length, text: w.text, ...(w.nextChar !== undefined ? { nextChar: w.nextChar } : {}) };
+}
+
+export async function materialFor(db: OrcaSupabase, ownerId: string, courseId: string, objectiveIds: string[], continueFrom?: { materialId: string; fromChar: number }): Promise<MaterialFor | { error: string } | null> {
   const { data: course, error } = await db.from("courses").select("id").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
   if (error) throw new Error(`Couldn't read the course: ${error.message}`);
   if (!course) return null;
@@ -41,6 +52,16 @@ export async function materialFor(db: OrcaSupabase, ownerId: string, courseId: s
   });
   const wanted = resolved.flatMap((r) => (r.objective ? [r.objective] : []));
 
+  // Reading on in one material sent whole: only a live, not held-back material of this course stored as one page.
+  if (continueFrom) {
+    const m = live.find((x) => x.id === continueFrom.materialId);
+    if (!m || m.heldBack) return { error: "That isn't a live material of this course (held-back exams are read with vault_material)." };
+    const { data, error: pagesError } = await db.from("material_pages").select("n, text").eq("owner_id", ownerId).eq("material_id", m.id).order("n").limit(2);
+    if (pagesError) throw new Error(`Couldn't read the material's pages: ${pagesError.message}`);
+    if (data.length !== 1) return { error: "That material has pages: its pieces come by objective, with their page numbers." };
+    return { objectives: [], materials: [wholeLine(m.id, m.filename, data[0].text, continueFrom.fromChar, REPLY_CHARS)], heldBack: 0 };
+  }
+
   const pages: Record<string, MaterialPages> = {};
   await Promise.all(
     materialsToRead(wanted, live).map(async (materialId) => {
@@ -50,8 +71,15 @@ export async function materialFor(db: OrcaSupabase, ownerId: string, courseId: s
     }),
   );
   const src = { materials: live, pages };
-  return {
-    objectives: resolved.map(({ id, objective }) => ({ objectiveId: id, pieces: objective ? piecesFor(objective, topicById.get(objective.topicId), src) : [] })),
-    heldBack: heldBackAmong(wanted, live),
-  };
+  const lines = resolved.map(({ id, objective }) => ({ objectiveId: id, pieces: objective ? piecesFor(objective, topicById.get(objective.topicId), src) : [] }));
+  // Each material sent whole goes in once, in the order first cited, sharing the reply's budget (page pieces count against it too).
+  let budget = REPLY_CHARS - lines.reduce((n, l) => n + l.pieces.reduce((k, p) => k + ("text" in p ? p.text.length : 0), 0), 0);
+  const whole: NonNullable<MaterialFor["materials"]> = [];
+  for (const piece of lines.flatMap((l) => l.pieces)) {
+    if (!("whole" in piece) || whole.some((x) => x.materialId === piece.materialId)) continue;
+    const line = wholeLine(piece.materialId, piece.filename, pages[piece.materialId][0].text, 0, budget);
+    budget -= line.text.length;
+    whole.push(line);
+  }
+  return { objectives: lines, ...(whole.length ? { materials: whole } : {}), heldBack: heldBackAmong(wanted, live) };
 }

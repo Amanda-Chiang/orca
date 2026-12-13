@@ -75,6 +75,12 @@ tokens, not Orca's). Assumed, for the owner to confirm:
   pipeline used to map their objectives.
 - Confirmation is enforced as a preview then a token for exactly those changes; it proves a preview came first, not
   that the student said yes (only the instructions ask Claude to ask). Confirm and restore need it too.
+- Text from the chat is stored whole (no pages) and cited as "throughout" the material. A material sent in several
+  `add_material` calls is several materials; there's no append yet. "Which slides were hard?" has nothing to tap on it.
+- Replies share one size bound (`REPLY_CHARS`, 60,000 characters), chosen for what MCP clients accept; past it the
+  reply says where to continue. Paged materials' `material_for` pieces are still cut at 2,500 characters.
+- Orca's top-ups and dives read a whole material only up to 720,000 characters (60 pages' worth); past that they
+  write nothing for objectives taught only there.
 
 ### Flags in List and Review: assumptions (2026-12-13)
 

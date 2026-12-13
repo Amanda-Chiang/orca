@@ -31,6 +31,8 @@ export interface Scenario {
   extract?: unknown;
   /** At most this many questions per objective (default: what the prompt asks for). */
   perObjective?: number;
+  /** Where written questions are anchored (default "slide 2"); "page 1" for material stored whole, which has only that page. */
+  anchor?: string;
   /**
    * Answer this step with an error (400 by default: the SDK doesn't retry it). `type: "spend-limit"`
    * answers as the real API does when the organization's monthly spend cap is reached: 429,
@@ -129,7 +131,7 @@ function answer(step: string, prompt: string, scenario: Scenario): unknown {
             explanation: "The fake API's answer.",
             optionNotes: null,
             hints: null,
-            anchor: o.inferred ? null : { locator: "slide 2", excerpt: "x + xy = x" },
+            anchor: o.inferred ? null : { locator: scenario.anchor ?? "slide 2", excerpt: "x + xy = x" },
             figureSlide: null,
           });
         }

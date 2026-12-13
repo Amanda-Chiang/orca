@@ -19,8 +19,13 @@ export const TOP_UP_RULES = {
   add: 2,
   /** Pages either side of an anchored page sent along for context. */
   neighbours: 1,
-  /** With no anchored pages, the whole material is sent only if it is at most this long. */
+  /** With no anchored pages, the whole material is sent only if it is at most this long... */
   wholeMaterialMaxPages: 60,
+  /**
+   * ...and at most this many characters (the most 60 pages could ever hold): a material stored whole as one
+   * page (text from the chat, 2026-12-13) is bounded like a paged one.
+   */
+  wholeMaterialMaxChars: 60 * 12_000,
 } as const;
 
 export interface TopUpInput {
@@ -88,7 +93,7 @@ export function pagesFor(o: Objective, topic: Topic | undefined, material: Mater
     for (const place of s.places) for (const n of locatorPages(place.locator)) for (let d = -TOP_UP_RULES.neighbours; d <= TOP_UP_RULES.neighbours; d++) wanted.add(n + d);
   }
   if (wanted.size === 0) for (const n of pagesIn(topic?.source ?? [], material.id)) wanted.add(n);
-  if (wanted.size === 0) return pages.length <= TOP_UP_RULES.wholeMaterialMaxPages ? pages : null;
+  if (wanted.size === 0) return pages.length <= TOP_UP_RULES.wholeMaterialMaxPages && pages.reduce((n, p) => n + p.text.length, 0) <= TOP_UP_RULES.wholeMaterialMaxChars ? pages : null;
   const picked = pages.filter((p) => wanted.has(p.n));
   return picked.length ? picked : null;
 }

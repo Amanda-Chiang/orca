@@ -12,8 +12,8 @@ import { exactMatch, type Named, similar } from "./match.ts";
 export interface ChatObjective {
   /** A "can do X" statement, cleaned and screened. */
   name: string;
-  /** The stored material and pages that teach it, checked by the caller. */
-  taught?: { materialId: string; from: number; to: number };
+  /** The stored material that teaches it, and the pages when it has pages of its own; checked by the caller. */
+  taught?: { materialId: string; from?: number; to?: number };
   /** Existing objectives Claude compared it with and found different. */
   notDuplicateOf?: string[];
 }

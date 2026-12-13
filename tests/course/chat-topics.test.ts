@@ -60,3 +60,12 @@ test("an objective with the pages that teach it is the material's, and a new top
   assert.deepEqual(made?.source, [{ materialId: "m1", from: 4, to: 9 }]);
   assert.equal(made?.materialId, "m1");
 });
+
+test("an objective citing a material with no pages is the material's, placed throughout, and gives its topic no page range", () => {
+  let n = 0;
+  const { after, outcomes } = planWeakSpots(structure, [{ objective: "Explain why notes matter", newTopic: { name: "Study skills", summary: "Notes." }, taught: { materialId: "n1", materialType: "Typed notes" } }], () => `new${n++}`);
+  const o = outcomes[0].status === "created" ? after.objectives[outcomes[0].objectiveId] : null;
+  assert.equal(o?.origin, "material");
+  assert.deepEqual(o?.signals, [{ materialId: "n1", materialType: "Typed notes", places: [{ locator: "throughout", excerpt: "" }] }]);
+  assert.equal(after.topics.find((t) => t.name === "Study skills")?.source, undefined);
+});

@@ -225,7 +225,15 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   need the student's yes for every change: without `confirmToken` nothing changes and the reply is a preview with a
   token (an HMAC of the student, course, tool and exact changes, `src/lib/connector/confirm-token.ts`); the same changes
   with it apply. Log lines `connector.add-topics` (`held`, `anchored`), `connector.edit-structure` (`phase`,
-  `token-mismatch`), `upload.start` with `build: "chat"`.
+  `token-mismatch`), `upload.start` with `build: "chat"`. **Text from the chat has no pages** (owner: no artificial
+  page breaks): `add_material`'s `text` is stored whole as one `material_pages` row (`addTextMaterial` `whole: true`;
+  only `pages: [{n, text}]` keeps the student's numbering), cited in `add_topics` by `materialId` alone (locator
+  `throughout`, `THROUGHOUT` in `weak-spots.ts`; a page cite on it is refused `no-page`). No per-call caps: replies share
+  one size bound, `REPLY_CHARS` (60,000, what MCP clients take; `src/lib/connector/text-window.ts`), with continuation:
+  `material_for` sends each whole material once per reply (`materials`, objectives point to it) and the rest by
+  `continueFrom: { materialId, fromChar }` / `nextChar`; `vault_material` sends whole pages while they fit, then
+  `nextPage` / `nextChar` (its 8-page and 4,000-character limits are gone). Orca's top-ups and dives read a whole
+  material when it's at most `TOP_UP_RULES.wholeMaterialMaxChars`.
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
   so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its

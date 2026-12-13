@@ -30,11 +30,11 @@ function db() {
 test("material_for returns each objective's anchored pages from live materials only, counts the held-back one, and reads no held-back or removed pages", async () => {
   const d = db();
   const got = await materialFor(d as never, OWNER, COURSE, ["a", "b", "merged", "archived", "other", "unknown"]);
-  assert.ok(got);
+  assert.ok(got && !("error" in got));
   assert.equal(got.heldBack, 1);
   const byId = Object.fromEntries(got.objectives.map((o) => [o.objectiveId, o.pieces]));
   assert.deepEqual(Object.keys(byId), ["a", "b", "merged", "archived", "other", "unknown"], "every id asked for is answered, in order");
-  assert.deepEqual(byId.a.map((p) => [p.materialId, p.filename, p.page, p.text]), [["L1", "L1.pdf", 2, "L1 page 2"], ["L1", "L1.pdf", 3, "L1 page 3"], ["L1", "L1.pdf", 4, "L1 page 4"]], "the past exam's pages never appear");
+  assert.deepEqual(byId.a.map((p) => ["whole" in p ? null : [p.materialId, p.filename, p.page, p.text]][0]), [["L1", "L1.pdf", 2, "L1 page 2"], ["L1", "L1.pdf", 3, "L1 page 3"], ["L1", "L1.pdf", 4, "L1 page 4"]], "the past exam's pages never appear");
   assert.deepEqual(byId.b, [], "a removed material has nothing");
   assert.deepEqual(byId.merged, byId.a, "a merged objective answers with its survivor's pages");
   assert.deepEqual(byId.archived, []);
@@ -47,4 +47,54 @@ test("material_for is null for a course that isn't the student's or was deleted"
   const deleted = db();
   deleted.tables.courses[0].deleted_at = "2026-11-09T00:00:00Z";
   assert.equal(await materialFor(deleted as never, OWNER, COURSE, ["a"]), null);
+});
+
+/** A course whose notes came from the chat: stored whole as one page, with no pages of their own. */
+function wholeDb(chars: number) {
+  const throughout = [{ materialId: "N", materialType: "Typed notes", places: [{ locator: "throughout", excerpt: "" }] }];
+  return fakeDb({
+    courses: [{ id: COURSE, owner_id: OWNER, deleted_at: null }],
+    topics: [topicRow("t")],
+    objectives: [objectiveRow("x", throughout, { material_id: "N" }), objectiveRow("y", throughout, { material_id: "N" }), objectiveRow("z", [{ materialId: "L1", materialType: "Lecture", places: [place("slide 3")] }])],
+    materials: [materialRow("N", { filename: "Notes", type: "Typed notes" }), materialRow("L1"), materialRow("exam", { type: "Past exam", held_back: true })],
+    material_pages: [{ owner_id: OWNER, material_id: "N", n: 1, text: "word ".repeat(chars / 5) }, ...pageRows("L1", 5), { owner_id: OWNER, material_id: "exam", n: 1, text: "Q1." }],
+  });
+}
+
+test("material stored whole is sent once however many objectives cite it, uncut when it fits", async () => {
+  const got = await materialFor(wholeDb(20_000) as never, OWNER, COURSE, ["x", "y", "z"]);
+  assert.ok(got && !("error" in got));
+  const byId = Object.fromEntries(got.objectives.map((o) => [o.objectiveId, o.pieces]));
+  assert.deepEqual(byId.x, [{ materialId: "N", filename: "Notes", whole: true }]);
+  assert.deepEqual(byId.y, byId.x);
+  assert.deepEqual(byId.z.map((p) => ("page" in p ? p.page : null)), [2, 3, 4], "a paged material keeps its pages");
+  assert.equal(got.materials?.length, 1, "the notes' text once");
+  assert.equal(got.materials?.[0].text.length, 20_000);
+  assert.equal(got.materials?.[0].nextChar, undefined);
+});
+
+test("material stored whole that's longer than a reply comes in parts: nextChar, then continueFrom reads on to the end", async () => {
+  const d = wholeDb(150_000);
+  const first = await materialFor(d as never, OWNER, COURSE, ["x"]);
+  assert.ok(first && !("error" in first));
+  const line = first.materials![0];
+  assert.ok(line.nextChar && line.text.length === line.nextChar && line.totalChars === 150_000);
+  let read = line.text;
+  let next: number | undefined = line.nextChar;
+  for (let calls = 0; next !== undefined && calls < 5; calls++) {
+    const more = await materialFor(d as never, OWNER, COURSE, [], { materialId: "N", fromChar: next });
+    assert.ok(more && !("error" in more));
+    read += more.materials![0].text;
+    next = more.materials![0].nextChar;
+  }
+  assert.equal(next, undefined);
+  assert.equal(read, "word ".repeat(30_000), "nothing lost or repeated across the parts");
+});
+
+test("continueFrom refuses a held-back exam, a paged material and an unknown one", async () => {
+  const d = wholeDb(100);
+  for (const materialId of ["exam", "L1", "nope"]) {
+    const got = await materialFor(d as never, OWNER, COURSE, [], { materialId, fromChar: 0 });
+    assert.ok(got && "error" in got, materialId);
+  }
 });

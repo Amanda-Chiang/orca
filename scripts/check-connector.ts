@@ -35,6 +35,7 @@ import { RELEASE } from "../src/lib/release.ts";
 import type { AssessmentPayload } from "../src/lib/mastery/types.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { sanitize } from "../src/lib/untrusted/sanitize.ts";
 import { type Reply, type Student, call, check, createCourse, createUser, db, deleteUsers, fakeScenario, report, rows, section, seed, startApp, startFakeModel, stopChildren } from "./support/http-check.ts";
 
 let APP = "";
@@ -148,6 +149,8 @@ const NOTES_EXTRACT = {
   relations: [],
 };
 // Two pages (pasted text is cut into pages of about 12,000 characters, at line breaks): the fake model anchors its questions on page 2.
+/** Text as Orca stores what add_material sends: trimmed and sanitised (invisible characters and line-end spaces dropped). */
+const asStored = (text: string) => sanitize(text.trim()).text;
 const NOTES = [
   `Lecture 3 notes. Absorption: x + xy = x. ${"Worked examples of absorption and consensus. ".repeat(180)}`,
   `Karnaugh maps group adjacent ones in powers of two; don't-cares may join a group. ${"Worked K-map groupings. ".repeat(300)}`,
@@ -310,12 +313,16 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const materialId: string | undefined = added.value?.material?.id;
   check("add_material turns the pasted notes into a material", !added.isError && Boolean(materialId) && added.value.material.heldBack === false, added);
   check("Orca builds nothing from it and tells Claude to", (await rows(`pipeline_runs?owner_id=eq.${A.id}&material_id=eq.${materialId}&select=id`)).length === 0 && /add_topics/.test(added.value?.note ?? ""), added.value);
+  const notesRows = await rows<{ n: number; text: string }>(`material_pages?material_id=eq.${materialId}&select=n,text`);
+  check("text from the chat is stored whole: one row, uncut, no pages made up by length", added.value?.material?.whole === true && notesRows.length === 1 && notesRows[0].text === asStored(NOTES), { reply: added.value, rows: notesRows.length, chars: notesRows[0]?.text.length, sent: asStored(NOTES).length });
 
   // Claude builds the course from what it read: two topics, three objectives, each citing the page that teaches it.
   const built = await tool(link, "add_topics", { courseId, topics: [
-    { newTopic: { name: "Boolean Algebra", summary: "Theorems." }, objectives: [{ name: "Simplify with absorption", materialId, from: 1 }] },
-    { newTopic: { name: "Karnaugh Maps", summary: "Grouping." }, objectives: [{ name: "Group ones on a K-map", materialId, from: 2 }, { name: "Use don't-cares", materialId, from: 2 }] },
+    { newTopic: { name: "Boolean Algebra", summary: "Theorems." }, objectives: [{ name: "Simplify with absorption", materialId }] },
+    { newTopic: { name: "Karnaugh Maps", summary: "Grouping." }, objectives: [{ name: "Group ones on a K-map", materialId }, { name: "Use don't-cares", materialId }] },
   ] });
+ const pagedCite = await tool(link, "add_topics", { courseId, topics: [{ newTopic: { name: "Consensus", summary: "Theorem." }, objectives: [{ name: "Apply the consensus theorem", materialId, from: 2 }] }] });
+  check("a page cited in a material stored whole is refused, saying to cite the material alone", pagedCite.isError && /cite it by materialId alone/.test(String(pagedCite.value.error)), pagedCite.value);
   check("add_topics builds the topics and objectives, each from the material", !built.isError && built.value.topics?.length === 2 && built.value.topics.every((t: { created: boolean }) => t.created) && (built.value.possibleDuplicates ?? []).length === 0 && (await rows(`objectives?course_id=eq.${courseId}&origin=eq.material&material_id=eq.${materialId}&select=id`)).length === 3, built.value);
   const steps: Array<{ step?: string }> = await (await fetch(`${modelUrl}/__calls`)).json();
   check("and Orca's model wasn't called", steps.length === 0, steps);
@@ -327,9 +334,14 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   check("course_state shows the topics and objectives built from the notes", !state.isError && state.value.topics?.length === 2 && objectives.length === 3, state.value?.topics);
   check("every objective starts unflagged and nothing is due", objectives.every((o) => o.status === "unseen") && state.value.dueNow?.length === 0, objectives);
   const absorption = byName["Simplify with absorption"];
+  const [absorptionRow] = await rows<{ signals: Array<{ places: Array<{ locator: string }> }> }>(`objectives?id=eq.${absorption.id}&select=signals`);
+  check("an objective cited by material alone is placed throughout it, no page", JSON.stringify(absorptionRow?.signals.map((sg) => sg.places.map((pl) => pl.locator))) === JSON.stringify([["throughout"]]), absorptionRow);
+  const taught = await tool(link, "material_for", { courseId, objectiveIds: [absorption.id, byName["Group ones on a K-map"].id, byName["Use don't-cares"].id] });
+  const wholeLines: Array<{ materialId: string; text: string; nextChar?: number }> = taught.value?.materials ?? [];
+  check("material_for sends the notes once for all three objectives, whole and uncut", !taught.isError && taught.value.objectives.every((o: { pieces: Array<{ whole?: boolean; materialId: string }> }) => o.pieces.length === 1 && o.pieces[0].whole === true && o.pieces[0].materialId === materialId) && wholeLines.length === 1 && wholeLines[0].text === asStored(NOTES) && wholeLines[0].nextChar === undefined, { objectives: taught.value?.objectives, lines: wholeLines.map((l) => [l.materialId, l.text.length, l.nextChar]) });
   // No questions are written when the course is built: Claude writes one from the material when it quizzes.
-  const first = await tool(link, "add_questions", { courseId, questions: [{ objectiveId: absorption.id, kind: "Short answer", prompt: "Simplify x + xy.", exact: ["x"], explanation: "Absorption: x + xy = x.", anchor: { locator: "page 1", excerpt: "x + xy = x", materialId } }] });
-  check("a question Claude writes is anchored to the page add_topics cited", !first.isError && first.value.added?.length === 1, first.value);
+  const first = await tool(link, "add_questions", { courseId, questions: [{ objectiveId: absorption.id, kind: "Short answer", prompt: "Simplify x + xy.", exact: ["x"], explanation: "Absorption: x + xy = x.", anchor: { locator: "Lecture 3 notes, absorption", excerpt: "x + xy = x", materialId } }] });
+  check("a question Claude writes from material stored whole is anchored to it without a page", !first.isError && first.value.added?.length === 1 && !first.value.added[0].note, first.value);
 
   // Claude teaches from the course's own pages, then asks Orca's question.
   const pieces = await tool(link, "material_for", { courseId, objectiveIds: [absorption.id] });
@@ -379,10 +391,21 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
 
   // The student says they're lost on K-maps: a struggled flag puts that objective in rotation too.
   const kmap = byName["Group ones on a K-map"];
+  // Orca's own writer (the flag's top-up) reads the notes stored whole: one page, so the model anchors on page 1.
+  await fakeScenario(modelUrl, { extract: NOTES_EXTRACT, perObjective: 2, anchor: "page 1" });
   const flagged = await tool(link, "flag_check", { courseId, objectiveIds: [kmap.id], said: "I'm lost on grouping", strength: "struggled" });
   check("flag_check with struggled makes it a weak point", !flagged.isError && flagged.value.flagged?.[0]?.status === "learning", flagged.value);
   const flags = await rows<{ flag_source: string }>(`evidence_events?owner_id=eq.${A.id}&objective_id=eq.${kmap.id}&kind=eq.confusion&select=flag_source`);
   check("recorded as the connector's struggled flag", flags.some((f) => f.flag_source === "connector-struggled"), flags);
+  const toppedUp = await until("the flag's question top-up", () => rows<{ status: string; error: string | null }>(`pipeline_runs?owner_id=eq.${A.id}&kind=eq.top-up&select=status,error,objective_ids&order=at.desc&limit=1`), (r) => r.length > 0 && ["done", "failed"].includes(r[0].status), 60_000);
+  const kmapQuestions = await rows<{ id: string }>(`questions?objective_id=eq.${kmap.id}&select=id`);
+  // The app's own routes on what the chat built: a dive into a topic taught only by the notes stored whole.
+  const dontCares = byName["Use don't-cares"];
+  const dive = await api("/api/deep-review", { method: "POST", token: A.token, body: { courseId, minutes: 5, objectiveIds: [dontCares.id] } });
+  const diveRun = await until("the dive", () => rows<{ status: string; error: string | null }>(`pipeline_runs?owner_id=eq.${A.id}&kind=eq.deep-review&select=status,error&order=at.desc&limit=1`), (r) => r.length > 0 && ["done", "failed"].includes(r[0].status), 60_000);
+  const deepQuestions = await rows<{ id: string }>(`questions?objective_id=eq.${dontCares.id}&deep=eq.true&select=id`);
+  check("a dive started in the app writes its questions from the notes stored whole", dive.status < 300 && diveRun[0]?.status === "done" && deepQuestions.length > 0, { status: dive.status, run: diveRun, questions: deepQuestions.length });
+  check("Orca's own top-up writes its questions from the notes stored whole", toppedUp[0]?.status === "done" && kmapQuestions.length > 0, { run: toppedUp, questions: kmapQuestions.length, dropped: (await rows<{ dropped: unknown }>(`pipeline_runs?owner_id=eq.${A.id}&kind=eq.top-up&select=dropped&order=at.desc&limit=1`))[0] });
 
   // The sitting ends: logged, so the next chat and the app both pick it up.
   const logged = await tool(link, "log_session", { courseId, minutes: 40, summary: "Absorption and K-map grouping.", worked: [{ what: "Absorption drills", outcome: "with-hints", objectiveIds: [absorption.id] }], bookmark: "K-maps: grouping not started", next: ["Group ones on a 4-variable K-map"] });
@@ -401,6 +424,38 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   check("course_state lists it in the vault by name", JSON.stringify(vault.value.vault ?? []).includes("Midterm 2025"), vault.value.vault);
   const fromVault = await tool(link, "material_for", { courseId, objectiveIds: [absorption.id] });
   check("material_for never quotes it", !JSON.stringify(fromVault.value).includes("Midterm 2025. Q1"), fromVault.value);
+  // Long material stored whole comes back in parts, nothing lost: material_for by nextChar, the vault by nextPage/nextChar.
+  const longText = Array.from({ length: 2_500 }, (_, i) => `Line ${i}: ${"study notes ".repeat(5)}`).join("\n");
+  const longAdded = await tool(link, "add_material", { courseId, type: "Typed notes", text: longText, filename: "Long guide" });
+  const longId: string = longAdded.value?.material?.id;
+  const longBuilt = await tool(link, "add_topics", { courseId, topics: [{ newTopic: { name: "Review", summary: "The guide." }, objectives: [{ name: "Summarise the study guide's review plan", materialId: longId }] }] });
+  const longObjective: string = longBuilt.value?.topics?.[0]?.objectives?.[0]?.objectiveId;
+  let part = await tool(link, "material_for", { courseId, objectiveIds: [longObjective] });
+  let readBack = part.value?.materials?.[0]?.text ?? "";
+  let nextChar: number | undefined = part.value?.materials?.[0]?.nextChar;
+  let parts = 1;
+  while (nextChar !== undefined && parts < 10) {
+    part = await tool(link, "material_for", { courseId, continueFrom: { materialId: longId, fromChar: nextChar } });
+    readBack += part.value?.materials?.[0]?.text ?? "";
+    nextChar = part.value?.materials?.[0]?.nextChar;
+    parts++;
+  }
+  const removed = await api(`/api/materials/${longId}`, { method: "DELETE", token: A.token });
+  const [gone] = await rows<{ review: string; archived_with_material: boolean }>(`objectives?id=eq.${longObjective}&select=review,archived_with_material`);
+  const afterRemove = await tool(link, "material_for", { courseId, continueFrom: { materialId: longId, fromChar: 0 } });
+  check("removing it in the app archives the objectives only it taught, and the chat can no longer read it", removed.status < 300 && gone?.review === "archived" && gone.archived_with_material === true && afterRemove.isError, { status: removed.status, gone, after: afterRemove.value });
+  check("a long material stored whole comes back in parts by nextChar, exactly as sent", longText.length > 60_000 && parts > 1 && readBack === asStored(longText), { chars: longText.length, parts, got: readBack.length, added: longAdded.value, built: longBuilt.value, first: JSON.stringify(part.value).slice(0, 400) });
+  const longExamText = Array.from({ length: 1_500 }, (_, i) => `Problem ${i}: simplify the expression ${"x + xy ".repeat(4)}`).join("\n");
+  const longExam = await tool(link, "add_material", { courseId, type: "Practice exam", text: longExamText, filename: "Long practice exam" });
+  let vaultPart = await tool(link, "vault_material", { courseId, materialId: longExam.value?.material?.id });
+  let vaultRead = (vaultPart.value?.pages ?? []).map((pg: { text: string }) => pg.text).join("");
+  let vaultCalls = 1;
+  while (vaultPart.value?.nextPage !== undefined && vaultCalls < 10) {
+    vaultPart = await tool(link, "vault_material", { courseId, materialId: longExam.value.material.id, fromPage: vaultPart.value.nextPage, ...(vaultPart.value.nextChar !== undefined ? { fromChar: vaultPart.value.nextChar } : {}) });
+    vaultRead += (vaultPart.value?.pages ?? []).map((pg: { text: string }) => pg.text).join("");
+    vaultCalls++;
+  }
+  check("a long held-back exam stored whole is read in parts through the vault, nothing cut", longExam.value?.material?.heldBack === true && vaultCalls > 1 && vaultRead === asStored(longExamText), { chars: longExamText.length, calls: vaultCalls, got: vaultRead.length });
   const link2 = await tool(link, "add_material", { courseId, type: "Lecture", file: true });
   check("a file is sent through an upload link to Add material", !link2.isError && /\/add-material\?course=/.test(link2.value.uploadLink ?? ""), link2.value);
 

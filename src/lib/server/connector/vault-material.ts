@@ -9,17 +9,23 @@
  */
 import type { VaultMaterial } from "@/lib/connector/mcp";
 import type { ExamScope, MaterialType } from "@/lib/data";
+import { REPLY_CHARS, textWindow } from "@/lib/connector/text-window";
+import { LIMITS } from "@/lib/limits";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
-/** Pages a call returns, and where each page's text is cut. */
-export const VAULT_PAGES_PER_CALL = 8;
-export const VAULT_PAGE_CHARS = 4_000;
+/**
+ * A reply carries the exam from `fromPage` (and `fromChar` in it) for as much as one tool reply holds
+ * (`REPLY_CHARS`, the bound every connector reply shares, set by what MCP clients accept), whole pages
+ * while they fit. A page that doesn't fit ends the reply, in part when it's the reply's first, with
+ * `nextPage` / `nextChar` to go on from (2026-12-13: replaced 8 pages a call, each cut at 4,000
+ * characters, which lost the rest of a long page and nearly all of an exam stored whole).
+ */
 
 export const DO_NOT_REVEAL =
   "For your planning only. Don't show the student these problems or their solutions, quote them, or walk through them: " +
   "name the kinds of problem, record them as scope.problemTypes, and write your own problems of the same kinds.";
 
-export async function vaultMaterial(db: OrcaSupabase, ownerId: string, courseId: string, materialId: string, options: { fromPage?: number; forMock?: boolean }): Promise<VaultMaterial | { error: string }> {
+export async function vaultMaterial(db: OrcaSupabase, ownerId: string, courseId: string, materialId: string, options: { fromPage?: number; fromChar?: number; forMock?: boolean }): Promise<VaultMaterial | { error: string }> {
   const { data: course, error } = await db.from("courses").select("id").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
   if (error) throw new Error(`Couldn't read the course: ${error.message}`);
   if (!course) return { error: "No such course." };
@@ -34,20 +40,36 @@ export async function vaultMaterial(db: OrcaSupabase, ownerId: string, courseId:
 
   const from = options.fromPage ?? 1;
   const [{ data: pages, error: pagesError }, { count, error: countError }] = await Promise.all([
-    // One more than a call returns, to know whether more follow: numbers may skip (material sent page by page), so the count can't say.
-    db.from("material_pages").select("n, text").eq("owner_id", ownerId).eq("material_id", materialId).gte("n", from).order("n").limit(VAULT_PAGES_PER_CALL + 1),
+    db.from("material_pages").select("n, text").eq("owner_id", ownerId).eq("material_id", materialId).gte("n", from).order("n").limit(LIMITS.pagesPerFile),
     db.from("material_pages").select("n", { count: "exact", head: true }).eq("owner_id", ownerId).eq("material_id", materialId),
   ]);
   if (pagesError || countError) throw new Error(`Couldn't read the material's pages: ${(pagesError ?? countError)!.message}`);
   const totalPages = count ?? 0;
-  const out = (pages ?? []).slice(0, VAULT_PAGES_PER_CALL).map((p) => ({ n: p.n, text: p.text.length > VAULT_PAGE_CHARS ? `${p.text.slice(0, VAULT_PAGE_CHARS)} […]` : p.text }));
-  const more = (pages ?? []).length > VAULT_PAGES_PER_CALL;
+  // Whole pages while they fit; a page that doesn't is the reply's last, in part when it's the first (nextChar says where it stops).
+  const out: VaultMaterial["pages"] = [];
+  let budget = REPLY_CHARS;
+  let next: { nextPage: number; nextChar?: number } | null = null;
+  for (const [i, p] of (pages ?? []).entries()) {
+    const start = i === 0 && p.n === from ? (options.fromChar ?? 0) : 0;
+    const rest = p.text.length - start;
+    if (rest > budget && out.length) {
+      next = { nextPage: p.n };
+      break;
+    }
+    const w = textWindow(p.text, start, budget);
+    out.push({ n: p.n, text: w.text, ...(start ? { fromChar: start } : {}) });
+    budget -= w.text.length;
+    if (w.nextChar !== undefined) {
+      next = { nextPage: p.n, nextChar: w.nextChar };
+      break;
+    }
+  }
   return {
     materialId,
     filename: material.filename,
     type: material.type as MaterialType,
     pages: out,
-    ...(more ? { nextPage: out[out.length - 1].n + 1 } : {}),
+    ...(next ?? {}),
     totalPages,
     doNotReveal: true,
     note: options.forMock ? "The student is sitting this timed: give the problems as written, no hints, then grade it and record each problem with log_evidence." : DO_NOT_REVEAL,

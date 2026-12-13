@@ -20,7 +20,8 @@ export function uploadLink(origin: string, slug: string, type: AddMaterialInput[
 }
 
 /** What Claude does next with material it added: Orca's model doesn't read it. */
-export const BUILD_NOTE = "Stored. Orca builds nothing from it: now build its topics and objectives with add_topics, citing this materialId and the pages that teach each objective.";
+export const BUILD_NOTE = "Stored under its page numbers. Orca builds nothing from it: now build its topics and objectives with add_topics, citing this materialId and the pages (from, to) that teach each objective.";
+export const BUILD_WHOLE_NOTE = "Stored whole: it has no pages. Orca builds nothing from it: now build its topics and objectives with add_topics, citing this materialId alone (no from or to) for each objective it teaches.";
 export const HELD_NOTE = "Stored and held back for a practice test. Build no topics from it: map the kinds of problem it asks on its exam with set_exam scope.problemTypes.";
 
 export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: string, input: AddMaterialInput): Promise<AddMaterialResult | { error: string; code?: string }> {
@@ -40,12 +41,13 @@ export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: s
   // Material with pages of its own keeps its numbers (a deck's slide 7 is page 7); text is cut into pages by size.
   const content = input.pages ? { pages: input.pages } : { text: (input.text ?? "").trim() };
   // Orca's model builds nothing from it (owner, 2026-12-13): the chat builds its topics and objectives with add_topics.
-  const out = await addTextMaterial(db, ownerId, { courseId, type: input.type, assigned: null, due: null, ...content, heldBack: input.holdBack, build: false, ...(input.filename ? { filename: input.filename } : {}) });
+  const out = await addTextMaterial(db, ownerId, { courseId, type: input.type, assigned: null, due: null, ...content, heldBack: input.holdBack, build: false, whole: true, ...(input.filename ? { filename: input.filename } : {}) });
   const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
   if (out.status === 201) {
     const m = out.body.material;
     logEvent("info", "upload.start", { ...logged, ids: { materialId: m.id }, data: { kind: "text", via: "connector", materialType: m.type, pages: out.body.pages.length, bytes: null, heldBack: m.heldBack, handwritten: false, build: "chat" } });
-    return { material: { id: m.id, filename: m.filename, type: m.type, heldBack: m.heldBack, pages: out.body.pages.length }, note: m.heldBack ? HELD_NOTE : BUILD_NOTE };
+    const whole = input.pages === undefined;
+    return { material: { id: m.id, filename: m.filename, type: m.type, heldBack: m.heldBack, ...(whole ? { whole: true as const } : { pages: out.body.pages.length }) }, note: m.heldBack ? HELD_NOTE : whole ? BUILD_WHOLE_NOTE : BUILD_NOTE };
   }
   if (out.status === 200) return { duplicate: { id: out.body.duplicate.id, filename: out.body.duplicate.filename }, note: "Already in the course: nothing was added. Its topics may already be built (course_state detail full); add only what's missing with add_topics." };
   // A refusal is the same upload.start line the app's text route writes, with its status and reason; never the text.
