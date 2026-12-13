@@ -129,13 +129,17 @@ begin
     return jsonb_build_object('result',receipt.result,'duplicate',true);
   end if;
   if not exists(with recursive topics as (select t.id,t.review,t.merged_into,0 as depth from public.objectives o join public.topics t on t.id=o.topic_id where o.id=objective and o.owner_id=owner and o.course_id=course and o.review <> 'archived' and o.merged_into is null union all select t.id,t.review,t.merged_into,p.depth+1 from topics p join public.topics t on t.id=p.merged_into where p.depth<50 and t.owner_id=owner and t.course_id=course) select 1 from topics where merged_into is null and review <> 'archived' and id=(event->>'topic_id')::uuid) then raise exception 'No such live objective' using errcode='42501'; end if;
-  if event->>'policy_version' <> '2' or event->'assessment'->'rubric'->>'objective' <> (select o.name from public.objectives o where o.id=objective) then raise exception 'Assessment objective mismatch' using errcode='22023'; end if;
+  if event->>'policy_version' <> '2' then raise exception 'Assessment objective mismatch' using errcode='22023'; end if;
   -- A stale judgment is reported as stale before anything else is checked (record_evidence decides it atomically below).
   if coalesce((select s.version from public.objective_state s where s.owner_id=owner and s.objective_id=objective),0) <> expected_version then return jsonb_build_object('error','stale-revision'); end if;
   -- Progress moves only on new evidence (backstop for recordAssessment's check, which also follows merges).
   if (event->'assessment'->>'confirmed')::boolean or (event->'assessment'->>'targetProgress' is not null and (event->'assessment'->>'targetProgress')::numeric is distinct from (select (s.accumulator->'adaptive'->>'progress')::numeric from public.objective_state s where s.owner_id=owner and s.objective_id=objective)) then
     if not exists (
-      select 1 from private.assessment_evidence_keys(event->'assessment', true) as k(key)
+      -- Raising or confirming needs new evidence behind a demonstrated/partial verdict; lowering, any new evidence.
+      select 1 from private.assessment_evidence_keys(event->'assessment', not (
+        not (event->'assessment'->>'confirmed')::boolean and event->'assessment'->>'targetProgress' is not null and coalesce(
+          (event->'assessment'->>'targetProgress')::numeric < (select (s.accumulator->'adaptive'->>'progress')::numeric from public.objective_state s where s.owner_id=owner and s.objective_id=objective),
+          (event->'assessment'->>'targetProgress')::numeric = 0))) as k(key)
       where k.key not in (select private.assessment_evidence_keys(prior.assessment, false) from public.evidence_events prior where prior.owner_id=owner and prior.course_id=course and prior.objective_id=objective and prior.kind='assessment')
     ) then return jsonb_build_object('error','no-new-evidence'); end if;
   end if;

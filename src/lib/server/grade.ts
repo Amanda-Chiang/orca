@@ -102,7 +102,7 @@ export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId:
 
   // The objective as it stands, for the assessment part (its stored rubric, progress and revision).
   // Without it the answer is still graded; the assessment is left out.
-  const context = assess ? await readAssessmentContext(db, ownerId, q.course_id, q.objective_id) : null;
+  const context = assess ? await readAssessmentContext(db, ownerId, q.course_id, q.objective_id, undefined, questionId) : null;
   const objective = context && !("error" in context) ? context : null;
 
   // One ctx for the call and its meter, so the attempt id and usage time reach model_usage.
@@ -116,7 +116,7 @@ export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId:
     }
     const { assessment: part, ...result } = await completeJson(config, GRADE_SYSTEM + ASSESS_SYSTEM, prompt + assessPrompt({ objective: objective.name, rubric: objective.state.rubric ?? null, progress: objective.state.learningProgress ?? null, help: assess!.help }), GradeWithAssessmentSchema, parseAssessedGradeLoose, opts);
     const grade = validateGrade(result, rubric.data as AnswerRubric);
-    const kept = await keptGrade(db, { ownerId, courseId: q.course_id, objectiveId: q.objective_id, questionId, response: answer, help: assess!.help, revision: objective.revision, model: config.model, objective: objective.name, stored: objective.state.rubric ?? null, prompt: q.prompt }, grade, part);
+    const kept = await keptGrade(db, { ownerId, courseId: q.course_id, objectiveId: objective.objectiveId, questionId, response: answer, help: assess!.help, revision: objective.revision, model: config.model, objective: objective.name, stored: objective.state.rubric ?? null, prompt: q.prompt }, grade, part);
     return { status: 200, body: { ...grade, ...("gradeId" in kept ? { gradeId: kept.gradeId } : {}) }, ...("reason" in kept ? { assessmentReason: kept.reason } : {}) };
   } catch (e) {
     if (e instanceof LlmError) {

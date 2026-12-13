@@ -4,11 +4,12 @@ import { z } from "zod";
 import { citesNewEvidence, validateAssessment } from "@/lib/mastery/assessment";
 import { EMPTY_ACCUMULATOR, RULES_VERSION, applyAssessment, stateAt, type ObjectiveAccumulator } from "@/lib/mastery/objective-state";
 import { readCourseState } from "@/lib/mastery/snapshots";
-import type { AssessmentEvent, AssessmentPayload, EvidenceSource, ObjectiveState } from "@/lib/mastery/types";
+import type { AssessmentEvent, AssessmentPayload, EvidenceEvent, EvidenceSource, ObjectiveState } from "@/lib/mastery/types";
 import { sanitize } from "@/lib/untrusted/sanitize";
 import { checkNotes } from "@/lib/pipeline/notes";
 import { readCourseStructure, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
 import { recordSecurityEvents } from "@/lib/server/security";
+import { errorFields, logLine } from "@/lib/server/log";
 import { eventFromRow, eventToRow } from "@/lib/supabase/rows";
 import type { Json } from "@/lib/supabase/database.types";
 import type { OrcaSupabase } from "@/lib/supabase/server";
@@ -56,10 +57,17 @@ function assessmentHash(assessment: AssessmentPayload): string {
 }
 
 /** Reads/rebuilds snapshot state before reporting the revision a client must supply. */
-export async function readAssessmentContext(db: OrcaSupabase, ownerId: string, courseId: string, objectiveId: string, now: () => Date = () => new Date()): Promise<AssessmentContext | AssessmentFailure> {
+/**
+ * `question`: read the objective this question's answer counts for now (a merge or re-sort moves it),
+ * as the evidence route will file the answer; the app's grader passes it. The connector names the
+ * objective itself and gets `not-found` for one merged away.
+ */
+export async function readAssessmentContext(db: OrcaSupabase, ownerId: string, courseId: string, requested: string, now: () => Date = () => new Date(), question?: string): Promise<AssessmentContext | AssessmentFailure> {
+  let objectiveId = requested;
   if (!uuid(ownerId) || !uuid(courseId) || !uuid(objectiveId)) return refuse("invalid-input", "Use course and objective UUIDs from course_state.");
   try {
     const structure = await readCourseStructure(db, ownerId, courseId);
+    if (structure && question) objectiveId = structure.view.attribution.refile({ kind: "answer", questionId: question, objectiveId: requested } as EvidenceEvent);
     const objective = structure?.view.attribution.objectives.get(objectiveId);
     if (!structure || !objective) return refuse("not-found", "No such live objective in this course.");
     const state = await readCourseState(supabaseSnapshotStore(db, ownerId, courseId));
@@ -68,7 +76,8 @@ export async function readAssessmentContext(db: OrcaSupabase, ownerId: string, c
     if (saved && !saved.saved) return refuse("stale-revision", "The objective changed while its state was read; read course_state again.", saved.version);
     const accumulator = saved?.accumulator ?? EMPTY_ACCUMULATOR;
     return { courseId, objectiveId, topicId: objective.topicId, name: objective.name, revision: saved?.version ?? 0, accumulator, state: stateAt(objectiveId, accumulator, now()) };
-  } catch {
+  } catch (error) {
+    logLine("error", "assessment.context", { source: "api", studentId: ownerId, courseId, objectiveId, reason: "unavailable", ...errorFields(error) });
     return refuse("unavailable", "Orca couldn't read this objective. No assessment was recorded; try again.");
   }
 }
@@ -78,7 +87,7 @@ async function screenAssessment(db: OrcaSupabase, ownerId: string, assessment: A
   const texts = (value: unknown): string[] => typeof value === "string" ? [value] : Array.isArray(value) ? value.flatMap(texts) : value !== null && typeof value === "object" ? Object.values(value).flatMap(texts) : [];
   for (const text of texts(assessment)) {
     const checked = checkNotes(text, 4000);
-    if (checked.hits.length) await recordSecurityEvents(db, ownerId, "reflection_note", checked.hits);
+    if (checked.hits.length) await recordSecurityEvents(db, ownerId, "student_answer", checked.hits);
     if (!checked.ok) return "Orca can't record assessment text that gives its AI instructions. Supply the student's actual words and a plain-language assessment.";
     const sanitized = sanitize(text, 4000);
     if (sanitized.removed || sanitized.truncated) return "Assessment text contains hidden/control characters or exceeds the text limit. Orca won't silently change a student's quote.";
@@ -137,9 +146,9 @@ export async function recordAssessment(db: OrcaSupabase, ownerId: string, course
       if (raced) return raced.request_hash === hash ? raced.result as unknown as AssessmentAccepted : refuse("idempotency-conflict", "This idempotency key already belongs to another payload.");
       return refuse("stale-revision", "New evidence changed this objective. Read course_state and reconsider the assessment before resubmitting.", context.revision);
     }
-    if (assessment.rubric.objective !== context.name) return refuse("invalid-input", "The rubric must name this objective exactly as course_state does.");
+    // The rubric keeps the name it was made under (a rename doesn't change what the objective asks); its criteria can't change within a version.
     const currentRubric = context.state.rubric;
-    if (currentRubric?.version === assessment.rubric.version && canonicalAssessment(currentRubric) !== canonicalAssessment(assessment.rubric)) return refuse("invalid-input", "A rubric version cannot silently change its criteria; submit an explicitly new version.");
+    if (currentRubric?.version === assessment.rubric.version && canonicalAssessment(currentRubric.criteria) !== canonicalAssessment(assessment.rubric.criteria)) return refuse("invalid-input", "A rubric version cannot silently change its criteria; submit an explicitly new version.");
     const screenError = await screenAssessment(db, ownerId, assessment);
     if (screenError) return refuse("invalid-input", screenError);
     const linkError = await validateLinks(db, ownerId, context, assessment);
@@ -149,7 +158,7 @@ export async function recordAssessment(db: OrcaSupabase, ownerId: string, course
     const at = new Date(Math.max(now().getTime(), last)).toISOString();
     const event: AssessmentEvent = { kind: "assessment", id: crypto.randomUUID(), at, courseId, objectiveId, topicId: context.topicId, source: options.source ?? "connector", sessionId: options.sessionId, policyVersion: 2, assessment };
     let accumulator: ObjectiveAccumulator;
-    try { accumulator = applyAssessment(context.accumulator, event); }
+    try { accumulator = applyAssessment(context.accumulator, event, true); }
     catch (error) { return refuse("invalid-input", error instanceof Error ? error.message : "This evidence cannot confirm the objective."); }
     const state = stateAt(objectiveId, accumulator, new Date(at));
     const accepted: AssessmentAccepted = { recorded: true, objectiveId, revision: context.revision + 1, progress: state.learningProgress ?? null, confirmationPending: state.confirmationPending === true, assessmentPending: state.assessmentPending === true, status: state.status, event, snapshot: { objectiveId, accumulator, version: context.revision + 1 } };
@@ -166,7 +175,7 @@ export async function recordAssessment(db: OrcaSupabase, ownerId: string, course
     if (!reply?.result) throw new Error("Missing assessment receipt");
     return reply.result;
   } catch (error) {
-    console.error("assessment.record failed", error instanceof Error ? error.message : "unknown error");
+    logLine("error", "assessment.record", { source: "api", studentId: ownerId, courseId, objectiveId, reason: "unavailable", ...errorFields(error) });
     return refuse("unavailable", "Orca couldn't save this assessment. Retry the exact same payload and idempotency key; no new judgment is needed.");
   }
 }

@@ -77,7 +77,8 @@ const ASSESSMENT_GUIDE =
   "100 alone is not mastery: confirmed false leaves confirmationPending. Set confirmed true only when every required criterion has independently demonstrated quoted proof and no substantive gaps. A single revealing independent task can establish understanding and confirm immediately; do not ask an extra question after sufficient demonstration. General prior teaching is not a task-specific hint; report hint or shown when assistance applied to this task. " +
   "Supply exact student quotes, their prompts, assistance, grading basis, criterion judgments, remaining gaps and a rationale explaining the absolute estimate. Exposure or the tutor's solutions are not student proof. Never infer weakness or a miss merely from a question or a repeated question; never automatically reflag already supported mastery. " +
   "Use course_state objective revision as expectedRevision and a stable idempotencyKey for each judgment. On uncertain save, retry the exact payload and key: exact retries return the original result. Changed payloads need a new key. On stale-revision read course_state, reconsider against new evidence and submit a new judgment; never automatically rebase. History is immutable. " +
-  "Progress moves only on new evidence: a changed targetProgress or a confirmation must ground a demonstrated or partial judgment in evidence (an eventId, or a prompt and quote) no earlier assessment of this objective cited, or it is refused with no-new-evidence; then cite the student's new work or keep progress unchanged. " +
+  "Progress moves only on new evidence: raising targetProgress or confirming must ground a demonstrated or partial judgment in evidence (an eventId, or a prompt and quote) no earlier assessment of this objective cited; lowering it (or a first 0) must cite new evidence under any verdict but unknown (e.g. a fresh answer judged not-demonstrated). Otherwise it is refused with no-new-evidence; then cite the student's new work or keep progress unchanged. " +
+  "Multiple choice and one-word answers: a pick shows little on its own (it can be a guess). Count it as a fragment unless the student says why; never confirm from picks alone, and ask for the reasoning behind a right pick when the objective needs it. " +
   "Optional eventId links saved recent answer/work evidence: preserve its quote, help and original outcome. To reinterpret linked self/partial/incorrect work for a narrower objective, evidence.reassessmentReason must explain why its quoted reasoning demonstrates that objective despite the original verdict. Reusing a link does not create another retrieval. Historical links predating adaptive assessment are refused. " +
   "provenance is optional: report only client/model identity you actually know; never invent model provenance. log_problem tracks exam readiness and log_session tracks sitting time; neither automatically assesses objective understanding. Retention/FSRS remains separate from learningProgress. ";
 
@@ -1969,7 +1970,10 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         const { courseId, objectiveId, assessment } = parsed.data;
         if (assessment.evidence.some((e) => e.eventId !== undefined && !isUuid(e.eventId))) return { ...toolText({ error: "eventId must be a saved answer/work UUID.", code: "invalid-input" }, true), code: "invalid-input" };
         const saved = await tools.recordAssessment(courseId, objectiveId, assessment, session);
-        return { ...toolText(saved, "error" in saved), ...("error" in saved ? { code: saved.code } : {}) };
+        if ("error" in saved) return { ...toolText(saved, true), code: saved.code };
+        // The chat needs Orca's verdict, not the stored event or the whole snapshot.
+        const { recorded, revision, progress, confirmationPending, assessmentPending, status } = saved;
+        return toolText({ recorded, objectiveId: saved.objectiveId, revision, progress, confirmationPending, assessmentPending, status });
       }
       case "course_state": {
         if (args.courseId === undefined) {

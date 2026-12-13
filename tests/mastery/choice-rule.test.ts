@@ -24,7 +24,8 @@ test("two different questions right, unaided, confirm mastery at 100", () => {
   assert.equal(first.assessmentPending, false, "no model assesses a choice answer, so nothing waits");
   const events = [answer("q1", 1), answer("q2", 1, { grader: "exact" })];
   const s = read(events);
-  assert.equal(s.status, "mastered");
+  // Never flagged: confirmed reads as verified and is never due (weak points first).
+  assert.equal(s.status, "verified");
   assert.equal(s.learningProgress, 100);
   assert.equal(s.confirmationPending, false);
   assert.equal(fold(events).adaptive?.progressBasis, "rule");
@@ -77,7 +78,8 @@ test("the first correct answer never lowers a higher assessed value", () => {
   acc = applyEvidence(acc, answer("q1", 2), options);
   assert.equal(stateAt("o", acc, new Date(at(2, 23))).learningProgress, 80);
   acc = applyEvidence(acc, answer("q2", 3), options);
-  assert.equal(stateAt("o", acc, new Date(at(3, 23))).status, "mastered");
+  assert.equal(stateAt("o", acc, new Date(at(3, 23))).status, "verified");
+  assert.equal(acc.adaptive?.confirmed, true);
 });
 
 test("replay is deterministic and a snapshot plus the rest equals a full replay", () => {
@@ -95,4 +97,35 @@ test("History says which answers moved progress by the rule", () => {
   const h = objectiveHistory("o", [answer("q1", 1), answer("q1", 2), answer("q2", 3)], options);
   assert.deepEqual(h.map((e) => e.rule ?? null), ["first", null, "confirmed"]);
   assert.deepEqual(h.map((e) => e.after), [50, 50, 100]);
+});
+
+const flagged = (day: number, flagSource: "manual" | "connector" = "manual"): EvidenceEvent => ({ kind: "confusion", id: `f${++n}`, at: new Date(Date.parse(at(day, 8)) + n * 60_000).toISOString(), courseId: "c", topicId: "t", objectiveId: "o", materialId: null, note: null, flagSource, page: null });
+
+test("a struggled flag lowers progress to 50, not to zero, and undoes the rule's mastery; one new question right after it confirms again", () => {
+  const confirmed = [flagged(1), answer("q1", 1), answer("q2", 1)];
+  assert.equal(read(confirmed).status, "mastered", "flagged first, so in rotation");
+  const lost = [...confirmed, flagged(2)];
+  const s = read(lost);
+  assert.equal(s.learningProgress, MASTERY_RULES.struggledProgressCap);
+  assert.equal(s.status, "learning");
+  assert.equal(read([...lost, answer("q1", 3)]).status, "learning", "a question answered before the flag doesn't count again");
+  const back = read([...lost, answer("q3", 3)]);
+  assert.equal(back.status, "mastered");
+  assert.equal(back.learningProgress, 100);
+  assert.equal(read([flagged(1), answer("q1", 1), flagged(2)]).learningProgress, 50, "never raises a lower value");
+  assert.equal(read([answer("q1", 1), flagged(2, "connector")]).learningProgress, 50, "a check-me flag doesn't lower progress");
+});
+
+test("adaptive mixed-up: unaided misses on two different questions in a row; a confirmation clears it", () => {
+  const mixed = [flagged(1), answer("q1", 1, { outcome: "incorrect" }), answer("q2", 1, { outcome: "incorrect" })];
+  assert.equal(read(mixed).status, "mixed-up");
+  assert.equal(read([flagged(1), answer("q1", 1, { outcome: "incorrect" }), answer("q1", 2, { outcome: "incorrect" })]).status, "learning", "the same question twice isn't a mix-up");
+  assert.equal(read([flagged(1), answer("q1", 1, { outcome: "incorrect" }), answer("q2", 1, { outcome: "incorrect", help: "hint" })]).status, "learning", "a hinted miss doesn't count");
+  assert.equal(read([...mixed, answer("q3", 2), answer("q4", 2)]).status, "mastered", "the rule's confirmation clears it");
+});
+
+test("only a rubric-graded app answer waits on an assessment; self-marked and chat answers show nothing extra", () => {
+  assert.equal(read([answer("p1", 1, { grader: "rubric" })]).assessmentPending, true);
+  assert.equal(read([answer("p1", 1, { grader: "self" })]).assessmentPending, false);
+  assert.equal(read([answer("p1", 1, { grader: "rubric", source: "connector" })]).assessmentPending, false);
 });

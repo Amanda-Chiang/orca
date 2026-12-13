@@ -15,6 +15,7 @@ import { type GradeOutcome, type ObjectiveJudgment, cleanAnswer } from "@/lib/gr
 import { type AssessmentAccepted, type AssessmentFailureCode, canonicalAssessment, recordAssessment } from "@/lib/server/assessment";
 import type { Json } from "@/lib/supabase/database.types";
 import type { OrcaSupabase } from "@/lib/supabase/server";
+import { logLine } from "@/lib/server/log";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Unused grade ids (a tab closed before the answer saved) are cleared after this long. */
@@ -45,7 +46,7 @@ export function appAssessment(j: StoredJudgment, a: { gradeId: string; revision:
     expectedRevision: a.revision,
     targetProgress: j.targetProgress,
     rubric: j.rubric,
-    judgments: j.judgments.map((x) => ({ criterionId: x.criterionId, verdict: x.verdict, evidenceIds: x.verdict === "demonstrated" || x.verdict === "partial" ? ["answer"] : [], explanation: x.explanation })),
+    judgments: j.judgments.map((x) => ({ criterionId: x.criterionId, verdict: x.verdict, evidenceIds: x.verdict === "unknown" ? [] : ["answer"], explanation: x.explanation })),
     evidence: [{ id: "answer", eventId: a.eventId, prompt: j.prompt, quote: a.quote, help: a.help, basis: "rubric" }],
     gaps: j.gaps,
     rationale: j.rationale,
@@ -82,7 +83,8 @@ export async function keepJudgment(db: OrcaSupabase, row: { ownerId: string; cou
     db.from("grade_assessments").insert({ id, owner_id: row.ownerId, course_id: row.courseId, objective_id: row.objectiveId, question_id: row.questionId, response_hash: sha256(cleanAnswer(row.response)), help: row.help, outcome: row.outcome, revision: row.revision, model: row.model, judgment: row.judgment as unknown as NonNullable<Json> }),
   ]);
   if (put.error) throw new Error(`Couldn't keep the grader's assessment (${put.error.code})`);
-  if (old.error) throw new Error(`Couldn't clear old grader assessments (${old.error.code})`);
+  // The clean-up is housekeeping: its failure costs nothing this answer needs.
+  if (old.error) logLine("warn", "grade.assessment-cleanup", { source: "api", studentId: row.ownerId, reason: "cleanup-failed", code: old.error.code });
   return id;
 }
 

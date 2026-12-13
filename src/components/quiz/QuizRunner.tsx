@@ -11,7 +11,7 @@ import type { EvidenceSource, Grader, Outcome } from "@/lib/mastery/types";
 import { useDayKey, useMasteryByCourse, useOrca, useStreak, useTodos } from "@/lib/store";
 import { useNow } from "@/hooks/useNow";
 import { isInRotation } from "@/lib/mastery/flags";
-import { masteryPercent, progressNote, reviewPhrase } from "@/lib/mastery/percent";
+import { isConfirmed, masteryPercent, progressNote, reviewPhrase } from "@/lib/mastery/percent";
 import { todoHref } from "@/components/layout/Sidebar";
 import { Feedback } from "@/components/quiz/Feedback";
 import { ResultBanner } from "@/components/quiz/ResultBanner";
@@ -210,6 +210,13 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   const total = questions.length;
   const objective = q ? liveObjectiveOf(q, catalogue ?? {}) : null;
   const objectiveState = objective ? masteryByCourse[course.id]?.objectives.get(objective.id) : undefined;
+  // Objectives already confirmed when the session opened: a dive over them asks every question. One
+  // confirmed during the session skips its remaining questions (owner, 2026-12-13: don't slow a fast learner).
+  const confirmedAtStart = useRef<Set<string> | null>(null);
+  if (confirmedAtStart.current === null) {
+    const states = masteryByCourse[course.id]?.objectives;
+    confirmedAtStart.current = new Set(states ? [...states].filter(([, st]) => isConfirmed(st)).map(([id]) => id) : []);
+  }
   const showResult = useCallback(
     (outcome: Outcome, line: string | null) => {
       setBefore(masteryPercent(objectiveState));
@@ -482,6 +489,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
 
   const advance = useCallback(() => {
     if (!item) return;
+    let length = total;
     if (checked) {
       const asked = item.question;
       const shown: Outcome = asked.kind === "Short answer" ? (grade?.outcome ?? "incorrect") : selected === asked.answer ? "correct" : "incorrect";
@@ -500,12 +508,20 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         reviewLine: reviewPhrase(objectiveState, new Date(nowMs), dayKey),
       };
       setPast((xs) => [...xs, snapshot]);
+      if (!subset && objective && isConfirmed(objectiveState) && !confirmedAtStart.current?.has(objective.id)) {
+        const other = (i: RunnerItem) => liveObjectiveOf(i.question, catalogue ?? {})?.id !== objective.id;
+        const next = [...items.slice(0, index + 1), ...items.slice(index + 1).filter(other)];
+        if (next.length < items.length) {
+          setAllItems(next);
+          length = next.length;
+        }
+      }
     } else {
       // Skipped: offered again in "review missed", but no answer is recorded and it isn't scored.
       setMissed((m) => [...m, item]);
       setSkipped((n) => n + 1);
     }
-    if (index + 1 >= total) {
+    if (index + 1 >= length) {
       setFinished(true);
       window.scrollTo(0, 0);
       return;
@@ -513,7 +529,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     setIndex((i) => i + 1);
     clearAnswer();
     bodyRef.current?.scrollTo({ top: 0 });
-  }, [checked, index, total, item, clearAnswer, grade, selected, retryGrade, retryPick, objective, before, objectiveState, nowMs, dayKey]);
+  }, [checked, index, total, item, clearAnswer, grade, selected, retryGrade, retryPick, objective, before, objectiveState, nowMs, dayKey, subset, items, catalogue]);
 
   useEffect(() => {
     if (checked && stage === "solution") solutionAt.current = Date.now();

@@ -51,7 +51,7 @@ test("the stored rubric's criteria must come back exactly", () => {
   assert.deepEqual(changed, { ok: false, reason: "assessment-rubric-changed" });
 });
 
-test("the payload quotes the saved answer, links it, and cites it only for demonstrated or partial judgments", () => {
+test("the payload quotes the saved answer, links it, and cites it for every verdict but unknown (so a lower progress has evidence)", () => {
   const kept = keep(part({ confirmed: false, targetProgress: 50, gaps: ["Name the law"], criteria: [{ id: "why", description: "Explain", required: true }, { id: "name", description: "Name the law", required: false }], judgments: [{ criterionId: "why", verdict: "demonstrated", explanation: "Yes." }, { criterionId: "name", verdict: "not-demonstrated", explanation: "No." }] }));
   assert.ok(kept.ok);
   const out = appAssessment(kept.judgment, { gradeId: "g1", revision: 4, eventId: "e1", quote: words, help: "none", model: "fake" });
@@ -59,7 +59,8 @@ test("the payload quotes the saved answer, links it, and cites it only for demon
   assert.equal(out.assessment.idempotencyKey, "orca-app:g1");
   assert.equal(out.assessment.expectedRevision, 4);
   assert.deepEqual(out.assessment.evidence, [{ id: "answer", eventId: "e1", prompt: "Why is x + xy = x?", quote: words, help: "none", basis: "rubric" }]);
-  assert.deepEqual(out.assessment.judgments.map((j) => j.evidenceIds), [["answer"], []]);
+  assert.deepEqual(out.assessment.judgments.map((j) => j.evidenceIds), out.assessment.judgments.map((j) => (j.verdict === "unknown" ? [] : ["answer"])));
+  assert.ok(out.assessment.judgments.some((j) => j.verdict === "not-demonstrated"), "the case covers a not-shown verdict");
   assert.deepEqual(out.assessment.provenance, { client: "orca-app", model: "fake" });
 });
 

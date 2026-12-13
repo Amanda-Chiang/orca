@@ -29,6 +29,11 @@ export function masteryPercent(state: ObjectiveState | undefined): number {
   return Math.round(progress * cap);
 }
 
+/** Confirmed under the adaptive rules: every required part shown unaided (rule, grader, chat or the student's mark). */
+export function isConfirmed(state: ObjectiveState | undefined): boolean {
+  return state?.learningProgress === 100 && state.confirmationPending === false && state.assessmentPending === false && (state.status === "mastered" || state.status === "verified" || state.status === "retired");
+}
+
 /** What the percent alone doesn't say: 100% isn't mastery until an unaided demonstration confirms it, and a dropped assessment is pending. */
 export function progressNote(state: ObjectiveState | undefined): "Confirmation needed" | "Assessment pending" | null {
   if (state?.assessmentPending) return "Assessment pending";

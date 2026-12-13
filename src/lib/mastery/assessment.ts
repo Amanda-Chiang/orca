@@ -81,6 +81,10 @@ export function citesNewEvidence(assessment: AssessmentPayload, current: { progr
   const moves = assessment.confirmed || (assessment.targetProgress !== null && assessment.targetProgress !== current.progress);
   if (!moves) return true;
   const cited = new Set(current.cited);
-  const supporting = new Set(assessment.judgments.filter((j) => j.verdict === "demonstrated" || j.verdict === "partial").flatMap((j) => j.evidenceIds));
+  // Raising progress or confirming needs new evidence of something shown; lowering it (or a first
+  // 0) needs new evidence of any verdict, e.g. a fresh answer judged not shown.
+  const lowers = !assessment.confirmed && assessment.targetProgress !== null && (current.progress === null ? assessment.targetProgress === 0 : assessment.targetProgress < current.progress);
+  const counts = (v: string) => lowers ? v !== "unknown" : v === "demonstrated" || v === "partial";
+  const supporting = new Set(assessment.judgments.filter((j) => counts(j.verdict)).flatMap((j) => j.evidenceIds));
   return assessment.evidence.some((item) => supporting.has(item.id) && !cited.has(evidenceKey(item)));
 }

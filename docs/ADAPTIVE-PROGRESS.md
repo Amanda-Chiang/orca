@@ -30,15 +30,30 @@ migration `20261214100000_adaptive_assessments.sql`.
 | A choice or exact answer in the app | A fixed rule, no model | Inside the fold (`applyAdaptiveAttempt`) |
 
 Answers alone (any source, `policyVersion: 2`) update recall and rotation but never confirm mastery,
-except through the choice/exact rule.
+except through the choice/exact rule. Only a rubric-graded app answer shows "Assessment pending" while
+its judgment is on its way; self-marked and chat answers show nothing extra.
+
+### States that aren't progress
+
+- **Weak points first.** An objective confirmed while never flagged (a dive, a warm-up, a chat) reads
+  **verified** at its progress and is never due; spaced checks start once it's flagged. A check-me flag
+  on it opens one check (check-due); any answer closes it.
+- **Mixed up.** Unaided misses on two different questions in a row mark it mixed-up, as in v1; a
+  confirmation (rule or assessment) clears it.
+- **"I'm lost".** A struggled flag (or the chat's `lost`) lowers progress to at most 50
+  (`MASTERY_RULES.struggledProgressCap`), not to zero, and undoes mastery. Answers before it still count
+  toward the rule; confirming again takes a right answer to a question not answered before the flag.
+- **A session** skips its remaining questions on an objective confirmed during it (objectives already
+  confirmed when it opened keep theirs, so a dive over them asks everything).
 
 ### The choice/exact rule
 
 Correct, unaided app answers to **2 different questions** on the objective, with no miss between,
 confirm it (100, mastered). The first such answer sets progress to at least 50 (never lowers a higher
 assessed value). The same question twice counts once; a partial or a miss resets the count; a hinted or
-self-marked answer doesn't count. History labels it "rule: …". Constants: `MASTERY_RULES.ruleConfirmQuestions`
-and `ruleFirstProgress`.
+self-marked answer doesn't count. Dive (deep-review) and warm-up answers count. History labels it "rule: …".
+Constants: `MASTERY_RULES.ruleConfirmQuestions` and `ruleFirstProgress`. After the rule confirms, no
+post-session top-up is written for the objective (top-ups are for weak points still being learned).
 
 ## The assessment (`AssessmentPayload`, `src/lib/mastery/assessment.ts`)
 
@@ -56,9 +71,14 @@ Orca checks structure and consistency, not the judgment itself:
 - every criterion judged once; demonstrated/partial verdicts cite evidence; positive progress needs evidence;
 - 100 needs every required criterion demonstrated and no gaps;
 - `confirmed` needs 100, no gaps, and every required criterion demonstrated by evidence with `help: "none"`;
-- **new evidence**: an assessment that changes progress or confirms must cite evidence no earlier
-  assessment of this objective cited (by `eventId`, else a hash of prompt + quote). A same-progress,
+- **new evidence**: raising progress or confirming must cite, under a demonstrated/partial verdict,
+  evidence no earlier assessment of this objective cited (by `eventId`, else a hash of prompt + quote);
+  lowering it (or a first 0) must cite new evidence under any verdict but unknown. A same-progress,
   non-confirming assessment is accepted;
+- the rubric keeps the objective name it was made under (a rename doesn't refuse it); its criteria
+  can't change within a version;
+- a confirmation must rest on a performance newer than the last miss, flag or due check (checked when
+  recording; replay applies saved judgments as accepted, so merges never break a course's state);
 - `expectedRevision` must be the objective's current revision (stale is refused, never rebased);
 - the same `idempotencyKey` with the same payload returns the original result; with a different payload it's refused.
 
@@ -75,8 +95,10 @@ Orca checks structure and consistency, not the judgment itself:
 
 App path drops (log `grade.assessment-dropped`, the answer stays saved, the objective shows
 "Assessment pending"): `assessment-missing`, `assessment-invalid`, `assessment-rubric-changed`,
-`assessment-mismatch`, `assessment-stale`, `assessment-not-found`, `no-new-evidence`,
-`assessment-save-failed`, `assessment-unavailable`.
+`assessment-mismatch`, `assessment-stale`, `assessment-not-found`, `assessment-context` (the objective
+couldn't be read at grading), `no-new-evidence`, `assessment-save-failed`, `assessment-unavailable`.
+A grade id is used once (read and deleted together), so a judgment whose save fails is dropped, not
+retried; the student's next written answer is new evidence for the next one.
 
 ## MCP example
 
@@ -90,7 +112,9 @@ App path drops (log `grade.assessment-dropped`, the answer stays saved, the obje
     "gaps": [], "rationale": "One unaided explanation covers the whole objective.", "guideVersion": "1" } } }
 ```
 
-The reply carries Orca's computed `progress`, `confirmationPending`, `status` and the new `revision`.
+The reply carries only Orca's verdict: `recorded`, `objectiveId`, `revision`, `progress`,
+`confirmationPending` (true while the objective isn't confirmed, at any progress; the app shows
+"Confirmation needed" only at 100), `assessmentPending` and `status`.
 
 ## Rollout and rollback
 

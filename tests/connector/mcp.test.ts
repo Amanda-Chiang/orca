@@ -1406,8 +1406,9 @@ test("record_assessment accepts partial understanding, immediate independent con
   const send = (a: AssessmentPayload) => handleRpc(call("record_assessment", { courseId: COURSE, objectiveId: OBJ, assessment: a }), tools, "chat-session");
   const partial = assessment(); partial.targetProgress = 60; partial.confirmed = false; partial.judgments[0].verdict = "partial"; partial.gaps = ["Needs a complete explanation"];
   const p = text(await send(partial)); assert.equal(p.progress, 60); assert.equal(p.recorded, true);
-  const full = text(await send(assessment())); assert.equal(full.status, "mastered"); assert.equal(full.confirmationPending, false);
-  assert.equal((full.event as AssessmentEvent).sessionId, "chat-session");
+  const full = text(await send(assessment())); assert.equal(full.status, "verified"); assert.equal(full.confirmationPending, false);
+  // The reply is Orca's verdict only: no stored event, no snapshot.
+  assert.equal(full.event, undefined); assert.equal(full.snapshot, undefined);
   const pending = assessment(); pending.confirmed = false; pending.evidence[0].help = "hint";
   const wait = text(await send(pending)); assert.equal(wait.progress, 100); assert.equal(wait.confirmationPending, true); assert.notEqual(wait.status, "mastered");
   const state = text(await handleRpc(call("course_state", { courseId: COURSE }), tools, "s"));

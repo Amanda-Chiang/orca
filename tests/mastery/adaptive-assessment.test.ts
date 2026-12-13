@@ -20,11 +20,13 @@ const assessment = (day: number, over: Partial<AssessmentPayload> = {}): Assessm
 const answer = (day: number, over: Partial<AnswerEvent> = {}): AnswerEvent => ({ kind: "answer", id: `attempt-${day}`, at: at(day), courseId: "c", topicId: "t", objectiveId: "o", questionId: `q${day}`, tier: "retrieval", outcome: "correct", grader: "exact", source: "quiz", sessionId: "chat", policyVersion: 2, ...over });
 const flag: ConfusionEvent = { kind: "confusion", id: "flag", at: at(1), courseId: "c", topicId: "t", objectiveId: "o", materialId: null, note: "I am lost", flagSource: "manual", page: null };
 
-test("one independent demonstration immediately masters an unflagged objective without quotas and preserves the weak-point denominator", () => {
+test("one independent demonstration immediately confirms an unflagged objective without quotas: verified, never due", () => {
   const e = assessment(1);
   const acc = applyAssessment(EMPTY_ACCUMULATOR, e);
   const now = stateAt("o", acc, new Date(e.at));
-  assert.equal(now.status, "mastered");
+  assert.equal(now.status, "verified");
+  assert.equal(now.dueAt, null);
+  assert.equal(stateAt("o", acc, new Date(at(60))).status, "verified", "weak points first: no spaced check until it is flagged");
   assert.equal(now.learningProgress, 100);
   assert.equal(now.confirmationPending, false);
   assert.equal(acc.credit, 0);
@@ -33,7 +35,7 @@ test("one independent demonstration immediately masters an unflagged objective w
   assert.equal(acc.spacedChecks, 0, "initial evidence is not a successful spaced review");
   assert.deepEqual(topicProgress(["o"], new Map([["o", now]])), { status: "not-started", mastered: 0, inRotation: 0, weak: 0, objectives: 1 });
   const due = new Date(acc.checkDueAt!);
-  assert.equal(stateAt("o", acc, due).status, "fading");
+  assert.equal(stateAt("o", acc, due).status, "verified", "its FSRS date passing doesn't make an unflagged objective due");
   assert.equal(masteryPercent(stateAt("o", acc, due)), 100, "recall does not change the understanding bar");
 });
 
@@ -105,7 +107,7 @@ test("linked performance and repeat assessments do not fabricate FSRS retrievals
   assert.equal(nextDayFresh.card?.reps, 2, "a fresh independently identified performance can update memory");
   const missing = payload();
   missing.evidence[0].eventId = "missing";
-  assert.throws(() => applyAssessment(EMPTY_ACCUMULATOR, assessment(1, missing)), /not applied/);
+  assert.throws(() => applyAssessment(EMPTY_ACCUMULATOR, assessment(1, missing), true), /not applied/);
 });
 
 test("unrelated linked assisted evidence cannot suppress a fresh direct independent retrieval", () => {
@@ -170,11 +172,13 @@ test("snapshot continuation equals a full replay of saved assessments and attemp
 test("old direct success cannot clear a later miss, struggle or due review; a fresh independent correction can", () => {
   const first = applyAssessment(EMPTY_ACCUMULATOR, assessment(1));
   const missed = applyAnswer(first, answer(2, { outcome: "incorrect" }), options);
-  assert.throws(() => applyAssessment(missed, assessment(3)), /new independent performance/);
+  assert.throws(() => applyAssessment(missed, assessment(3), true), /new independent performance/);
+  // Replay applies a saved judgment as accepted, never re-checking it (a merge can fold evidence in between).
+  assert.doesNotThrow(() => applyAssessment(missed, assessment(3)));
   const struggled = applyConfusion(first, { ...flag, at: at(2) });
-  assert.throws(() => applyAssessment(struggled, assessment(3)), /new independent performance/);
+  assert.throws(() => applyAssessment(struggled, assessment(3), true), /new independent performance/);
   const due = first.checkDueAt!;
-  assert.throws(() => applyAssessment(first, { ...assessment(3), at: due }), /new independent performance/);
+  assert.throws(() => applyAssessment(first, { ...assessment(3), at: due }, true), /new independent performance/);
   const fresh = payload({ idempotencyKey: "correction" });
   fresh.evidence[0] = { ...fresh.evidence[0], id: "fresh-correction", prompt: "Explain why this changed circuit differs.", quote: "This circuit can supply impulse current, so the continuity assumption no longer holds." };
   fresh.judgments[0].evidenceIds = ["fresh-correction"];
@@ -189,7 +193,7 @@ test("old linked success cannot clear a later miss; new linked success can confi
   let acc = applyAnswer(EMPTY_ACCUMULATOR, answer(1), options);
   acc = applyAssessment(acc, { ...assessment(1, linked), at: at(1, 13) });
   acc = applyAnswer(acc, answer(2, { outcome: "incorrect" }), options);
-  assert.throws(() => applyAssessment(acc, assessment(3, linked)), /new independent performance/);
+  assert.throws(() => applyAssessment(acc, assessment(3, linked), true), /new independent performance/);
   acc = applyAnswer(acc, answer(3), options);
   linked.evidence[0].eventId = "attempt-3";
   acc = applyAssessment(acc, { ...assessment(3, linked), at: at(3, 13) });
@@ -198,14 +202,16 @@ test("old linked success cannot clear a later miss; new linked success can confi
 });
 
 
-test("a requested check on unflagged adaptive mastery makes review due without reducing understanding", () => {
+test("a requested check on unflagged adaptive mastery opens a check without reducing understanding", () => {
   const first = applyAssessment(EMPTY_ACCUMULATOR, assessment(1));
   const checked = applyConfusion(first, { ...flag, at: at(2), flagSource: "connector" });
   const state = stateAt("o", checked, new Date(at(2)));
-  assert.equal(state.status, "fading");
+  assert.equal(state.status, "check-due");
   assert.equal(state.learningProgress, 100);
   assert.equal(state.inRotation, false);
-  assert.throws(() => applyAssessment(checked, assessment(3)), /new independent performance/);
+  assert.throws(() => applyAssessment(checked, assessment(3), true), /new independent performance/);
+  // Answering it closes the check: verified again.
+  assert.equal(stateAt("o", applyAnswer(checked, answer(3), options), new Date(at(3))).status, "verified");
 });
 
 
@@ -254,7 +260,8 @@ test("a stored rubric read back with its keys in another order still counts as u
   // As a jsonb snapshot returns it: object keys reordered.
   acc = JSON.parse(JSON.stringify(acc, (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).reverse()) : v)));
   acc = applyAssessment(acc, { ...assessment(2, { confirmed: false, idempotencyKey: "same" }), id: "assessment-2b" });
-  assert.equal(stateAt("o", acc, new Date(at(2))).status, "mastered");
+  assert.equal(stateAt("o", acc, new Date(at(2))).status, "verified");
+  assert.equal(acc.adaptive?.confirmed, true);
 });
 
 test("History and the progress note tell 100% unconfirmed from mastered, and say a dropped assessment is pending", () => {

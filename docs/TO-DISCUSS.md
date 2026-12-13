@@ -12,12 +12,20 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
   Orca's grader judges prose answers in the same grading call; choice/exact answers use a fixed rule. Nothing judges a
   self-marked answer (grading off or no key): it updates recall but never moves progress.
 - **The choice/exact rule.** 2 different questions right confirm; the first sets progress to at least 50. A partial
-  counts as a miss and resets the count; a struggle flag does not reset it (only a miss does).
+  counts as a miss and resets the count. Dive and warm-up answers count (owner). A struggle flag lowers progress to
+  at most 50 and undoes the mastery without wiping the count; confirming again needs a right answer to a question
+  not answered before the flag (owner: "lower, not all the way"). A chat assessment that lowers progress doesn't
+  reset the count either: the next new question right after it can confirm.
+- **Unflagged and confirmed** reads as verified and is never due (owner: weak points first); a check-me flag opens
+  one check. Mixed-up is kept for new evidence (owner).
+- **Mid-session confirmation** skips the session's remaining questions on that objective (owner).
+- **Self-marked and chat answers** show no "Assessment pending" (owner); nothing judges a self-marked answer.
+- **No post-session top-up** for an objective the rule confirmed.
+- **A failed save of the grader's judgment** drops it (grade ids are single use); the answer stays.
 - **No new evidence, no move.** Applies to every assessment. The SQL backstop compares only the objective's own
   assessment rows (it doesn't follow merges); the code check does.
 - **Stale on rebuild.** An app assessment is dropped as stale if the objective's snapshot was rebuilt between grading
   and saving; the answer stays and the objective shows "Assessment pending".
-- **Remaining learning questions.** A session doesn't skip its remaining questions on an objective confirmed mid-session.
 - **Evaluation cases** in `scripts/fixtures/assessment-cases.json` were drafted by Claude; they need an expert's review,
   and no real-model run has been recorded yet.
 - **Grader output cap** rose from 1,024 to 3,000 tokens for grade calls that also assess.

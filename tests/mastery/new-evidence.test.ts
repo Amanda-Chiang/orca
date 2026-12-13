@@ -51,3 +51,14 @@ test("a changed progress on already cited evidence is refused; new evidence or n
 test("with nothing cited before, any supported change is new", () => {
   assert.equal(citesNewEvidence(payload({ targetProgress: 90 }), { progress: null, cited: [] }), true);
 });
+
+test("lowering progress (or a first 0) may cite new evidence judged not shown; raising or confirming still needs evidence of something shown", () => {
+  const notShown = (quote: string, target: number) => payload({ targetProgress: target, judgments: [{ criterionId: "why", verdict: "not-demonstrated", evidenceIds: ["e"], explanation: "Missed the point." }] }, quote);
+  const cited = [evidenceKey(payload().evidence[0])];
+  assert.equal(citesNewEvidence(notShown("A fresh wrong answer.", 20), { progress: 60, cited }), true, "down from 60 on a new answer");
+  assert.equal(citesNewEvidence(notShown("A first wrong answer.", 0), { progress: null, cited: [] }), true, "a first 0");
+  assert.equal(citesNewEvidence(notShown(payload().evidence[0].quote, 20), { progress: 60, cited }), false, "the same old evidence can't lower it either");
+  assert.equal(citesNewEvidence(notShown("A fresh wrong answer.", 80), { progress: 60, cited }), false, "raising needs something shown");
+  const unknown = payload({ targetProgress: 20, judgments: [{ criterionId: "why", verdict: "unknown", evidenceIds: [], explanation: "Can't tell." }] }, "New words.");
+  assert.equal(citesNewEvidence(unknown, { progress: 60, cited }), false, "an unknown verdict cites nothing");
+});
