@@ -210,16 +210,22 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   before the chat and now, what it added and changed (labelled), timer minutes; every read pages past PostgREST's 1,000
   rows and the rest is counted into `more`. The `study-session-recap` prompt asks for it. `session_id` stays
   `connector:<day>` because the mastery rules read it. Assumptions in `docs/TO-DISCUSS.md`.
-- **Since 2026-12-13: topics built in the chat, and confirmed edits** (owner; connector v0.10, twenty-five tools, no
-  migration): `add_topics` lets the student's Claude build a course's topics and their objectives itself (Orca's model
-  isn't called; `src/lib/server/connector/add-topics.ts`, planned by `planWeakSpots` as `add_weak_spots` is): each new or
-  existing topic with its objectives, proposed, inferred, `added_by = 'connector'`, nothing flagged and no questions
-  written; an objective the course has is reused, one the student rejected is refused, and the reply lists every topic
-  and objective made so Claude tells the student, who has it reject what isn't needed. `edit_topics` and
-  `edit_objectives` now need the student's yes for every change: a call without `confirmToken` changes nothing and
-  returns a preview with a token (an HMAC of the student, course, tool and exact changes,
-  `src/lib/connector/confirm-token.ts`); the same changes with it apply. Log lines `connector.add-topics` and
-  `connector.edit-structure` (`phase` preview or apply, `token-mismatch`).
+- **Since 2026-12-13: courses built by the chat, and confirmed edits** (owner; connector v0.10, twenty-five tools, no
+  migration). **Orca's model builds nothing from material added in the chat:** `add_material` (text or pages) stores the
+  material and its pages and starts no upload job (`addTextMaterial` `build: false`); its reply tells Claude to build.
+  `add_topics` is how the chat builds (`src/lib/server/connector/add-topics.ts`): each new or existing topic with all its
+  objectives, each citing a stored material and pages (`from`, `to`; checked against `material_pages`), stored as the
+  material's (origin `material`, a signal with `page N` / `pages a–b`; a new topic gets `source`), or inferred without
+  pages; proposed, `added_by = 'connector'`, nothing flagged, no questions written. Duplicates are checked as an upload
+  checks them with Claude as the reconciler (`src/lib/course/chat-topics.ts`): an exact name is reused, or refused when
+  the student rejected it (`planWeakSpots`); a close one (`similar` in `match.ts`, Jaccard ≥ 0.4 on names) is held back
+  as `possibleDuplicates` with what it's close to, and Claude sends it again with `notDuplicateOf` when it's new. The
+  reply lists everything made, and Claude tells the student, who has it reject what isn't needed. An upload link's
+  file (`file: true`) still goes through the app's upload page and Orca's pipeline. `edit_topics` and `edit_objectives`
+  need the student's yes for every change: without `confirmToken` nothing changes and the reply is a preview with a
+  token (an HMAC of the student, course, tool and exact changes, `src/lib/connector/confirm-token.ts`); the same changes
+  with it apply. Log lines `connector.add-topics` (`held`, `anchored`), `connector.edit-structure` (`phase`,
+  `token-mismatch`), `upload.start` with `build: "chat"`.
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
   so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its

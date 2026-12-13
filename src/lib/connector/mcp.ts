@@ -27,6 +27,7 @@ import type { TopicEdit } from "../course/topic-edits.ts";
 import type { ReviewList } from "../course/review.ts";
 import type { StudyTimer } from "../study-timer.ts";
 import type { WeakSpotInput, WeakSpotOutcome } from "../course/weak-spots.ts";
+import type { ChatObjective, ChatTopic, HeldDuplicate } from "../course/chat-topics.ts";
 import { pagedText } from "../material/paged-text.ts";
 import type { ChatRecap } from "./recap.ts";
 import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow, type ChatRow, type ChatStore, type RefusalCode } from "./chat.ts";
@@ -148,7 +149,7 @@ export const INSTRUCTIONS =
   "student gives you in the chat. When they attach or paste course material (slides, notes, a " +
   "syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: " +
   "the text when you can read all of it (material with pages or slides as pages, each with its own number), else file true for an upload link; a past or practice exam " +
-  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Building a course from the chat: when the student shares material (pasted notes, a syllabus, slides you can read) or sets up a course with you and wants Orca to track it, build its topics and objectives yourself with add_topics (read course_state detail full first; every topic with the objectives it teaches; no questions), then list for the student every topic and objective you created and say they can have you remove any. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides: every change needs their yes first (preview without confirmToken, ask, then call again with the token), and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
+  "held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Building a course from the chat: Orca builds nothing from material added in the chat. Right after add_material (or when the student sets up a course with you and wants Orca to track what it teaches), build its topics and objectives yourself with add_topics: read course_state detail full first, send every topic with all the objectives it teaches, each citing the materialId and pages that teach it, and settle any possibleDuplicates (resend the new ones with notDuplicateOf); write no questions. Then list for the student every topic and objective you created and say they can have you remove any. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides: every change needs their yes first (preview without confirmToken, ask, then call again with the token), and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, " +
   "ask what the professor said it covers, whether there's a practice exam or study guide " +
   "(add_material: pasted text or its pages, or file true for an upload link; past and practice exams are held " +
   "back), and what the student is worried about (flag_check with strength struggled); then record " +
@@ -629,11 +630,16 @@ export type TimerLine = StudyTimer & { minutes: number };
 export type EditResult = { done: string[]; toReview: number } | { preview: string[]; confirmToken: string; note: string };
 
 /** One topic for add_topics: an existing one (topicId) or a new one, with the objectives to add to it. Text arrives cleaned and screened. */
-export type AddTopicsInput = ({ topicId: string } | { newTopic: { name: string; summary: string } }) & { objectives: string[] };
+export type AddTopicsInput = ChatTopic;
 
-/** What add_topics did, per topic asked for, in order: each objective created, already there (existing), or refused (why). */
+/**
+ * What add_topics did, per topic made or added to (`index`: its place in the call): each objective created,
+ * already there (existing), or refused (why); and what it held back as close to something the course has.
+ */
 export interface AddTopicsResult {
+  possibleDuplicates: HeldDuplicate[];
   topics: Array<{
+    index: number;
     topicId: string | null;
     name: string | null;
     /** A new topic was made. */
@@ -700,7 +706,10 @@ export interface MaterialPageInput {
 }
 
 /** With text: the text route's result. With file: an absolute link to the add-material page with the type and hold-back preset. */
-export type AddMaterialResult = { material: { id: string; filename: string; type: MaterialType; heldBack: boolean } } | { duplicate: { id: string; filename: string } } | { uploadLink: string };
+export type AddMaterialResult =
+  | { material: { id: string; filename: string; type: MaterialType; heldBack: boolean; pages: number }; note: string }
+  | { duplicate: { id: string; filename: string }; note: string }
+  | { uploadLink: string };
 
 /** A piece of work Claude set and judged, or what the student did, as log_evidence takes it. */
 export type EvidenceEntry =
@@ -806,6 +815,8 @@ const REVIEW_CONFIG = {
   additionalProperties: false,
 };
 const WEAK_SPOT_CHARS = 160;
+/** add_topics: ids of existing items Claude compared one with (from possibleDuplicates) and found different. */
+const NOT_DUPLICATE_OF = { type: "array", items: { type: "string" }, maxItems: 10, description: "Ids from possibleDuplicates that you judged different from this one; send it again with them." } as const;
 /** add_topics: at most this many topics a call, each with at most this many objectives. */
 const ADD_TOPICS_MAX = 12;
 const TOPIC_OBJECTIVES_MAX = 15;
@@ -1327,13 +1338,15 @@ const TOOL_DEFS = [
   {
     name: "add_topics",
     description:
-      "Build the course's topics and their learning objectives yourself, from material the student shared in this chat or a course " +
-      "you're setting up with them, so Orca doesn't spend its own model on it. Each topic is an existing one (topicId, to add " +
-      "objectives it lacks) or a new one (newTopic: name and a one-line summary), with every objective it teaches (\"can do X\" " +
-      "statements, starting with a verb). Read course_state (detail full) first and don't repeat what's there; an objective the " +
-      "course has is reused, one the student deleted is refused. Nothing is flagged and no questions are written. Everything made " +
-      "goes to the student's Review in Orca: list for the student every topic and objective created, so they can tell you what to " +
-      "reject. Weak spots go to add_weak_spots instead.",
+      "Build the course's topics and their learning objectives yourself: Orca builds nothing from material added in the chat. " +
+      "After add_material, read the material and send every topic it teaches, each an existing one (topicId, to add objectives " +
+      "it lacks) or a new one (newTopic: name and a one-line summary), with every objective it teaches (\"can do X\" statements, " +
+      "starting with a verb), each with materialId and the pages (from, to) that teach it. Read course_state (detail full) first " +
+      "and don't repeat what's there. An objective with the same name as one the course has is reused; one the student deleted is " +
+      "refused; one close to an existing topic or objective isn't added but comes back in possibleDuplicates with what it's close " +
+      "to: judge each and, if it's new, send it again with notDuplicateOf. Nothing is flagged and no questions are written. " +
+      "Everything made goes to the student's Review in Orca: list for the student every topic and objective created, so they can " +
+      "tell you what to reject. Weak spots go to add_weak_spots instead.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1353,7 +1366,24 @@ const TOOL_DEFS = [
                 required: ["name", "summary"],
                 additionalProperties: false,
               },
-              objectives: { type: "array", minItems: 1, maxItems: TOPIC_OBJECTIVES_MAX, items: { type: "string", maxLength: WEAK_SPOT_CHARS }, description: "What the student should be able to do, e.g. 'Find the time constant of an RL circuit'." },
+              notDuplicateOf: NOT_DUPLICATE_OF,
+              objectives: {
+                type: "array",
+                minItems: 1,
+                maxItems: TOPIC_OBJECTIVES_MAX,
+                items: {
+                  type: "object",
+                  properties: {
+                    name: { type: "string", maxLength: WEAK_SPOT_CHARS, description: "What the student should be able to do, starting with a verb, e.g. 'Find the time constant of an RL circuit'." },
+                    materialId: { ...UUID, description: "The stored material that teaches it (add_material's or course_state's materials)." },
+                    from: { type: "integer", minimum: 1, description: "With materialId: the first page (or slide) that teaches it." },
+                    to: { type: "integer", minimum: 1, description: "With materialId: the last page; omit for one page." },
+                    notDuplicateOf: NOT_DUPLICATE_OF,
+                  },
+                  required: ["name"],
+                  additionalProperties: false,
+                },
+              },
             },
             required: ["objectives"],
             additionalProperties: false,
@@ -1488,8 +1518,11 @@ const TOOL_DEFS = [
       "set; any length), or, with file true, a link the student opens to upload a file (a PDF or " +
       "slides). Material that has pages or slides of its own (a PDF or deck you read in the chat) goes as pages, " +
       "one entry per page with the number the student sees, so Orca's places and questions cite the same pages; " +
-      "text is for material without pages (text with a heading per page is refused). A past or practice exam is held back by default: Orca maps it to objectives but never writes " +
-      "questions from it or shows it, so it can be a practice test.",
+      "text is for material without pages (text with a heading per page is refused). Orca stores it and builds nothing from it: " +
+      "build its topics and objectives yourself with add_topics, citing its materialId and pages. An upload link's file is read by " +
+      "Orca's own pipeline instead (it builds topics itself), so send what you can read as text or pages. A past or practice exam is " +
+      "held back by default: Orca never writes questions from it or shows it, so it can be a practice test; build no topics from it, " +
+      "map it on its exam (set_exam scope.problemTypes).",
     inputSchema: {
       type: "object",
       properties: {
@@ -2309,19 +2342,40 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         for (const [i, raw] of (args.topics as unknown[]).entries()) {
           const at = `topics[${i}]`;
           if (!isObject(raw)) return toolText({ error: `${at} is { topicId or newTopic, objectives }.` }, true);
-          const extra = Object.keys(raw).find((k) => !["topicId", "newTopic", "objectives"].includes(k));
+          const extra = Object.keys(raw).find((k) => !["topicId", "newTopic", "objectives", "notDuplicateOf"].includes(k));
           if (extra) return toolText({ error: `${at} doesn't take ${extra}.` }, true);
           if ((raw.topicId === undefined) === (raw.newTopic === undefined)) return toolText({ error: `${at} takes a topicId or a newTopic, one of them.` }, true);
           if (raw.topicId !== undefined && !isUuid(raw.topicId)) return toolText({ error: `${at}.topicId must be a topic id from course_state.` }, true);
           if (!Array.isArray(raw.objectives) || raw.objectives.length < 1 || raw.objectives.length > TOPIC_OBJECTIVES_MAX) return toolText({ error: `${at}.objectives is 1 to ${TOPIC_OBJECTIVES_MAX} objectives.` }, true);
-          const objectives: string[] = [];
+          const notDuplicateOf = (v: unknown, where: string): string[] | { error: string } | undefined => {
+            if (v === undefined) return undefined;
+            if (!Array.isArray(v) || v.length > 10 || !v.every(isUuid)) return { error: `${where}.notDuplicateOf is up to 10 ids from possibleDuplicates.` };
+            return v as string[];
+          };
+          const topicSkip = notDuplicateOf(raw.notDuplicateOf, at);
+          if (topicSkip && "error" in topicSkip) return toolText(topicSkip, true);
+          if (topicSkip && raw.topicId !== undefined) return toolText({ error: `${at}.notDuplicateOf goes with a newTopic.` }, true);
+          const objectives: ChatObjective[] = [];
           for (const [j, o] of (raw.objectives as unknown[]).entries()) {
-            if (typeof o !== "string" || o.trim().length === 0 || o.length > WEAK_SPOT_CHARS) return toolText({ error: `${at}.objectives[${j}] is 1 to ${WEAK_SPOT_CHARS} characters.` }, true);
+            const where = `${at}.objectives[${j}]`;
+            if (!isObject(o)) return toolText({ error: `${where} is { name, materialId, from, to }.` }, true);
+            const extraKey = Object.keys(o).find((k) => !["name", "materialId", "from", "to", "notDuplicateOf"].includes(k));
+            if (extraKey) return toolText({ error: `${where} doesn't take ${extraKey}.` }, true);
+            if (typeof o.name !== "string" || o.name.trim().length === 0 || o.name.length > WEAK_SPOT_CHARS) return toolText({ error: `${where}.name is 1 to ${WEAK_SPOT_CHARS} characters.` }, true);
+            let taught: ChatObjective["taught"];
+            if (o.materialId !== undefined || o.from !== undefined || o.to !== undefined) {
+              const from = o.from;
+              const to = o.to ?? o.from;
+              if (!isUuid(o.materialId) || !Number.isInteger(from) || !Number.isInteger(to) || (from as number) < 1 || (to as number) < (from as number) || (to as number) - (from as number) > 100) return toolText({ error: `${where}: materialId comes with from (and to, not before from), the pages that teach it.` }, true);
+              taught = { materialId: o.materialId as string, from: from as number, to: to as number };
+            }
+            const skip = notDuplicateOf(o.notDuplicateOf, where);
+            if (skip && "error" in skip) return toolText(skip, true);
             // Shown in the app and read by later uploads' prompts, so screened like everything else from the chat.
-            const clean = await screenText(tools, o, WEAK_SPOT_CHARS, "objective");
+            const clean = await screenText(tools, o.name, WEAK_SPOT_CHARS, "objective");
             if (!clean.ok) return toolText({ error: clean.error }, true);
-            if (!clean.text) return toolText({ error: `${at}.objectives[${j}] has nothing readable in it.` }, true);
-            objectives.push(clean.text);
+            if (!clean.text) return toolText({ error: `${where}.name has nothing readable in it.` }, true);
+            objectives.push({ name: clean.text, ...(taught ? { taught } : {}), ...(skip ? { notDuplicateOf: skip } : {}) });
           }
           if (raw.newTopic !== undefined) {
             const t = raw.newTopic;
@@ -2333,7 +2387,7 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
             const summary = await screenText(tools, t.summary, TOPIC_SUMMARY_CHARS, "topic summary");
             if (!summary.ok) return toolText({ error: summary.error }, true);
             if (!name.text || !summary.text) return toolText({ error: `${at}.newTopic has nothing readable in it.` }, true);
-            list.push({ newTopic: { name: name.text, summary: summary.text }, objectives });
+            list.push({ newTopic: { name: name.text, summary: summary.text }, objectives, ...(topicSkip ? { notDuplicateOf: topicSkip } : {}) });
           } else list.push({ topicId: raw.topicId as string, objectives });
         }
         const out = await tools.addTopics(args.courseId, list);

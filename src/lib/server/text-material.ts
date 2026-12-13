@@ -39,11 +39,17 @@ export interface TextMaterialInput {
   heldBack: boolean;
   /** What to call it; else named after the type and the day ("Syllabus (pasted), Nov 7"). */
   filename?: string;
+  /**
+   * false: store the material and its pages, start no upload job (the connector's add_material, owner
+   * 2026-12-13: the student's Claude builds the topics and objectives with add_topics, so Orca's model isn't
+   * spent on it). Default true.
+   */
+  build?: boolean;
 }
 
 export type TextMaterialOutcome =
-  | { status: 201; body: { material: Material; pages: Array<{ n: number; text: string }>; generation: Generation } }
-  | { status: 200; body: { duplicate: { id: string; filename: string }; generation: Generation } }
+  | { status: 201; body: { material: Material; pages: Array<{ n: number; text: string }>; generation: Generation | null } }
+  | { status: 200; body: { duplicate: { id: string; filename: string }; generation: Generation | null } }
   | { status: 429; body: { error: string; retryAfterSeconds: number }; verdict: Extract<RateVerdict, { ok: false }> }
   /** `reason`: the refusal's code for the log line (no-course, chat-pages, pages-order, too-large, ...). */
   | { status: 400 | 404 | 413 | 422 | 500; body: { error: string }; reason: TextMaterialRefusal; /** A database failure behind a 500, for the log line's error fields. */ cause?: unknown };
@@ -57,7 +63,8 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
 
   // Named before admission, so the upload list shows the material's own name from the start.
   const filename = input.filename ? sanitize(input.filename, 255).text.trim() || pastedFilename(input.url ? "AI chat" : input.type) : input.url ? aiChatFilename(input.url) : pastedFilename(input.type);
-  const admissionId = stagedPipeline() ? crypto.randomUUID() : undefined;
+  const build = input.build !== false;
+  const admissionId = build && stagedPipeline() ? crypto.randomUUID() : undefined;
   if (admissionId) await singleton(db, ownerId, input.courseId, admissionId, filename, "text");
   let attached = false;
   try {
@@ -109,7 +116,7 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
     emptyCopy = (count ?? 0) === 0;
   }
   if (same && !emptyCopy) {
-    const generation = await startUploadJob(db, ownerId, same.id, admissionId);
+    const generation = build ? await startUploadJob(db, ownerId, same.id, admissionId) : null;
     attached = true;
     return { status: 200, body: { duplicate: same, generation } };
   }
@@ -118,7 +125,7 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
   // material with no pages, whose hash then answered every retry "duplicate".
   const { data, error } = await addMaterialWithPages(db, { id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack }, pages);
   if (error || !data) return { status: 500, body: { error: "Orca couldn't save that text. Try again." }, reason: "save-failed", cause: error ?? new Error("add_material_with_pages returned no row") };
-  const generation = await startUploadJob(db, ownerId, id, admissionId);
+  const generation = build ? await startUploadJob(db, ownerId, id, admissionId) : null;
   attached = true;
   return { status: 201, body: { material: materialFromRow(data), pages, generation } };
   } finally {

@@ -11,7 +11,7 @@
  * can't bring back what they deleted. New rows are proposed (the student keeps or deletes them in Review),
  * inferred (no material teaches them yet) and marked `addedBy: "connector"`.
  */
-import type { Objective, Topic } from "../data.ts";
+import type { MaterialType, Objective, Topic } from "../data.ts";
 import { laidOut } from "./layout.ts";
 import { exactMatch, type Named } from "./match.ts";
 import { survivingTopic } from "./weights.ts";
@@ -23,7 +23,16 @@ export interface WeakSpotInput {
   topicId?: string;
   /** A topic to make when none fits (name and a one-line summary), already cleaned and screened. */
   newTopic?: { name: string; summary: string };
+  /**
+   * Where a stored material of the course teaches it (add_topics, 2026-12-13): the objective is then the
+   * material's (origin material, with a signal naming those pages) instead of inferred, and a new topic
+   * records the pages as where it's taught. Checked against the material by the caller.
+   */
+  taught?: { materialId: string; materialType: MaterialType; from: number; to: number };
 }
+
+/** A locator `locatorPages` reads back ("page 4", "pages 4–6"). */
+export const pagesLocator = (from: number, to: number) => (from === to ? `page ${from}` : `pages ${from}–${to}`);
 
 export type WeakSpotOutcome =
   | { status: "created"; objectiveId: string; topicId: string; newTopic: boolean }
@@ -83,7 +92,7 @@ export function planWeakSpots(before: WeakSpotStructure, spots: readonly WeakSpo
       else {
         topicId = newId();
         madeTopic = true;
-        topics.push({ id: topicId, name: spot.newTopic.name, review: "proposed", pos: { x: 0, y: 0 }, summary: spot.newTopic.summary, addedBy: "connector" });
+        topics.push({ id: topicId, name: spot.newTopic.name, review: "proposed", pos: { x: 0, y: 0 }, summary: spot.newTopic.summary, addedBy: "connector", ...(spot.taught ? { materialId: spot.taught.materialId } : {}) });
       }
     } else {
       outcomes.push({ status: "refused", reason: "Give a topicId or a newTopic." });
@@ -91,7 +100,22 @@ export function planWeakSpots(before: WeakSpotStructure, spots: readonly WeakSpo
     }
 
     const id = newId();
-    objectives[id] = { id, topicId, name: spot.objective, description: "", origin: "inferred", review: "proposed", materialId: null, runId: null, signals: [], addedBy: "connector" };
+    const t = spot.taught;
+    objectives[id] = t
+      ? { id, topicId, name: spot.objective, description: "", origin: "material", review: "proposed", materialId: t.materialId, runId: null, signals: [{ materialId: t.materialId, materialType: t.materialType, places: [{ locator: pagesLocator(t.from, t.to), excerpt: "" }] }], addedBy: "connector" }
+      : { id, topicId, name: spot.objective, description: "", origin: "inferred", review: "proposed", materialId: null, runId: null, signals: [], addedBy: "connector" };
+    // A topic the chat made records where it's taught (as an upload's does), so the course's index and pages follow it.
+    if (t) {
+      const at = topics.findIndex((x) => x.id === topicId);
+      const topic = topics[at];
+      if (topic.addedBy === "connector" && topic.review === "proposed") {
+        const source = [...(topic.source ?? [])];
+        const same = source.findIndex((p) => p.materialId === t.materialId);
+        if (same < 0) source.push({ materialId: t.materialId, from: t.from, to: t.to });
+        else source[same] = { materialId: t.materialId, from: Math.min(source[same].from, t.from), to: Math.max(source[same].to, t.to) };
+        topics[at] = { ...topic, source };
+      }
+    }
     outcomes.push({ status: "created", objectiveId: id, topicId, newTopic: madeTopic });
   }
 

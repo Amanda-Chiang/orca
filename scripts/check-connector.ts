@@ -309,17 +309,27 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const added = await tool(link, "add_material", { courseId, type: "Typed notes", text: NOTES, filename: "Lecture 3 notes" });
   const materialId: string | undefined = added.value?.material?.id;
   check("add_material turns the pasted notes into a material", !added.isError && Boolean(materialId) && added.value.material.heldBack === false, added);
-  const run = await until("the upload job", () => rows<{ status: string; error: string | null }>(`pipeline_runs?owner_id=eq.${A.id}&material_id=eq.${materialId}&kind=eq.upload&select=status,error`), (r) => r.length > 0 && ["done", "failed"].includes(r[0].status));
-  check("Orca's upload job builds from it", run[0]?.status === "done", run);
+  check("Orca builds nothing from it and tells Claude to", (await rows(`pipeline_runs?owner_id=eq.${A.id}&material_id=eq.${materialId}&select=id`)).length === 0 && /add_topics/.test(added.value?.note ?? ""), added.value);
 
-  // The next chat opens with course_state: the topics and objectives the job built, nothing due yet.
+  // Claude builds the course from what it read: two topics, three objectives, each citing the page that teaches it.
+  const built = await tool(link, "add_topics", { courseId, topics: [
+    { newTopic: { name: "Boolean Algebra", summary: "Theorems." }, objectives: [{ name: "Simplify with absorption", materialId, from: 1 }] },
+    { newTopic: { name: "Karnaugh Maps", summary: "Grouping." }, objectives: [{ name: "Group ones on a K-map", materialId, from: 2 }, { name: "Use don't-cares", materialId, from: 2 }] },
+  ] });
+  check("add_topics builds the topics and objectives, each from the material", !built.isError && built.value.topics?.length === 2 && built.value.topics.every((t: { created: boolean }) => t.created) && (built.value.possibleDuplicates ?? []).length === 0 && (await rows(`objectives?course_id=eq.${courseId}&origin=eq.material&material_id=eq.${materialId}&select=id`)).length === 3, built.value);
+  const steps: Array<{ step?: string }> = await (await fetch(`${modelUrl}/__calls`)).json();
+  check("and Orca's model wasn't called", steps.length === 0, steps);
+
+  // The next chat opens with course_state: the topics and objectives Claude built, nothing due yet.
   const state = await tool(link, "course_state", { courseId });
   const objectives: Array<{ id: string; name: string; status: string; questions: number }> = state.value.objectives ?? [];
   const byName = Object.fromEntries(objectives.map((o) => [o.name, o]));
   check("course_state shows the topics and objectives built from the notes", !state.isError && state.value.topics?.length === 2 && objectives.length === 3, state.value?.topics);
   check("every objective starts unflagged and nothing is due", objectives.every((o) => o.status === "unseen") && state.value.dueNow?.length === 0, objectives);
-  check("the warm-up wrote questions for them", objectives.every((o) => o.questions >= 1), { questions: objectives.map((o) => o.questions), steps: await (await fetch(`${modelUrl}/__calls`)).json(), run });
   const absorption = byName["Simplify with absorption"];
+  // No questions are written when the course is built: Claude writes one from the material when it quizzes.
+  const first = await tool(link, "add_questions", { courseId, questions: [{ objectiveId: absorption.id, kind: "Short answer", prompt: "Simplify x + xy.", exact: ["x"], explanation: "Absorption: x + xy = x.", anchor: { locator: "page 1", excerpt: "x + xy = x", materialId } }] });
+  check("a question Claude writes is anchored to the page add_topics cited", !first.isError && first.value.added?.length === 1, first.value);
 
   // Claude teaches from the course's own pages, then asks Orca's question.
   const pieces = await tool(link, "material_for", { courseId, objectiveIds: [absorption.id] });
@@ -394,9 +404,7 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const link2 = await tool(link, "add_material", { courseId, type: "Lecture", file: true });
   check("a file is sent through an upload link to Add material", !link2.isError && /\/add-material\?course=/.test(link2.value.uploadLink ?? ""), link2.value);
 
-  // A deck Claude read in the chat goes page by page, under the numbers the student sees, so places cite them.
-  // The fake model finds one objective taught on slide 7 and (wrongly) on slide 5, which the deck doesn't have;
-  // its warm-up question anchors on slide 2.
+  // A deck Claude read in the chat goes page by page, under the numbers the student sees, so add_topics cites them.
   const archCourse = await tool(link, "set_course", { name: "Computer Architecture" });
   const archId: string | undefined = archCourse.value?.id;
   await fakeScenario(modelUrl, {
@@ -413,15 +421,15 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const deckId: string | undefined = deck.value?.material?.id;
   const deckRows = await rows<{ n: number; text: string }>(`material_pages?material_id=eq.${deckId}&select=n,text&order=n`);
   check("add_material with pages stores each page under its own number, invisible characters removed, no headings added", !deck.isError && JSON.stringify(deckRows) === JSON.stringify(storedPages), { reply: deck.value, deckRows });
-  const deckRun = await until("the deck's upload job", () => rows<{ id: string; status: string }>(`pipeline_runs?owner_id=eq.${A.id}&material_id=eq.${deckId}&kind=eq.upload&select=id,status`), (r) => r.length > 0 && ["done", "failed"].includes(r[0].status));
-  check("and Orca's upload job reads it", deckRun[0]?.status === "done", deckRun);
+  check("no upload job is started for it", (await rows(`pipeline_runs?material_id=eq.${deckId}&select=id`)).length === 0, "");
+  const lacking = await tool(link, "add_topics", { courseId: archId, topics: [{ newTopic: { name: "Performance", summary: "Measuring it." }, objectives: [{ name: "Apply Amdahl's law", materialId: deckId, from: 5 }] }] });
+  check("add_topics refuses pages the deck doesn't have, and adds nothing", lacking.isError && /doesn't have/.test(String(lacking.value.error)) && (await rows(`topics?course_id=eq.${archId}&select=id`)).length === 0, lacking.value);
+  await tool(link, "add_topics", { courseId: archId, topics: [{ newTopic: { name: "Performance", summary: "Measuring it." }, objectives: [{ name: "Apply Amdahl's law", materialId: deckId, from: 7 }] }] });
   const deckObjectives = await rows<{ name: string; signals: Array<{ places: Array<{ locator: string }> }> }>(`objectives?course_id=eq.${archId}&select=name,signals`);
-  check("a place on a page the deck has is kept under that number, one on a page it lacks refused", JSON.stringify(deckObjectives.map((o) => [o.name, o.signals.flatMap((sig) => sig.places.map((pl) => pl.locator))])) === JSON.stringify([["Apply Amdahl's law", ["slide 7"]]]), deckObjectives);
-  const deckQuestions = await rows<{ anchor: { locator: string } | null }>(`questions?material_id=eq.${deckId}&select=anchor`);
-  check("its question anchored on slide 2 is kept", deckQuestions.length > 0 && deckQuestions.every((q) => q.anchor?.locator === "slide 2"), deckQuestions);
+  check("a page the deck has is kept under its number", JSON.stringify(deckObjectives.map((o) => [o.name, o.signals.flatMap((sig) => sig.places.map((pl) => pl.locator))])) === JSON.stringify([["Apply Amdahl's law", ["page 7"]]]), deckObjectives);
+  const amdahl = await tool(link, "material_for", { courseId: archId, objectiveIds: [(await rows<{ id: string }>(`objectives?course_id=eq.${archId}&select=id`))[0]?.id] });
+  check("material_for gives the cited page", JSON.stringify(amdahl.value).includes("Amdahl's law bounds"), amdahl.value);
   type DeckLog = { level: string; reason: string | null; metadata: { data?: Record<string, unknown> } };
-  const finished = await until("the deck's upload.finish row", () => rows<DeckLog>(`app_logs?user_id=eq.${A.id}&event=eq.upload.finish&run_id=eq.${deckRun[0]?.id}&select=level,reason,metadata`), (r) => r.length > 0, 15_000);
-  check("upload.finish counts the places refused for pages the material lacks", finished[0]?.metadata.data?.missingPages === 1, finished);
   const resent = await tool(link, "add_material", { courseId: archId, type: "Lecture", pages: deckPages.map((pg) => ({ ...pg, text: pg.text.replace("\u200b", "") })) });
   check("the same pages sent again are the same material", !resent.isError && resent.value.duplicate?.id === deckId, resent.value);
 
@@ -435,7 +443,7 @@ async function courseFromTheChat(A: Student, link: string, modelUrl: string): Pr
   const failLog = await until("the add_material refusals' log rows", () => rows<DeckLog>(`app_logs?user_id=eq.${A.id}&event=eq.connector.tool-fail&select=level,reason,metadata&order=at`), (r) => r.filter((x) => x.metadata.data?.tool === "add_material").length >= 2, 15_000);
   const reasons = failLog.filter((x) => x.metadata.data?.tool === "add_material").map((x) => [x.level, x.reason]);
   check("each refusal is a warn line with its reason code", JSON.stringify(reasons.slice(-2)) === JSON.stringify([["warn", "paged-text"], ["warn", "chat-pages"]]), reasons);
-  check("and no line holds the material's text", !JSON.stringify(failLog).includes("Amdahl") && !JSON.stringify(finished).includes("Amdahl"), failLog);
+  check("and no line holds the material's text", !JSON.stringify(failLog).includes("Amdahl"), failLog);
   await fakeScenario(modelUrl, { extract: NOTES_EXTRACT, perObjective: 2 });
 
   return { courseId, objectiveIds: objectives.map((o) => o.id) };
@@ -586,18 +594,27 @@ async function reviewAndTimer(A: Student, link: string, courseId: string) {
 
   // Claude builds topics and their objectives itself: proposed for review, nothing flagged, no questions, no model call.
   const built = await tool(link, "add_topics", { courseId, topics: [
-    { newTopic: { name: "Flip-flops", summary: "Storing one bit." }, objectives: ["Trace a D flip-flop's output over a clock", "Tell a latch from a flip-flop"] },
-    { topicId: topic.id, objectives: ["Apply De Morgan's laws to a sum of products"] },
+    { newTopic: { name: "Flip-flops", summary: "Storing one bit." }, objectives: [{ name: "Trace a D flip-flop's output over a clock" }, { name: "Tell a latch from a flip-flop" }] },
+    { topicId: topic.id, objectives: [{ name: "Apply De Morgan's laws to a sum of products" }] },
   ] });
   const madeTopic = built.value?.topics?.[0];
   const madeIds: string[] = (built.value?.topics ?? []).flatMap((t: { objectives: Array<{ objectiveId?: string; status: string }> }) => t.objectives.filter((o) => o.status === "created").map((o) => o.objectiveId!));
   const madeRows = await rows<{ review: string; origin: string; added_by: string | null; topic_id: string }>(`objectives?id=in.(${madeIds.join(",")})&select=review,origin,added_by,topic_id`);
   check("add_topics makes a new topic with its objectives and adds one to an existing topic, all proposed and from the chat", !built.isError && madeTopic?.created === true && madeIds.length === 3 && madeRows.length === 3 && madeRows.every((r) => r.review === "proposed" && r.origin === "inferred" && r.added_by === "connector") && madeRows.filter((r) => r.topic_id === madeTopic.topicId).length === 2, { reply: built.value, madeRows });
   check("add_topics flags nothing and writes no questions", (await rows(`evidence_events?objective_id=in.(${madeIds.join(",")})&select=id`)).length === 0 && (await rows(`questions?objective_id=in.(${madeIds.join(",")})&select=id`)).length === 0, "");
-  const again = await tool(link, "add_topics", { courseId, topics: [{ newTopic: { name: "Flip-flops", summary: "Storing one bit." }, objectives: ["Trace a D flip-flop's output over a clock"] }] });
+  const again = await tool(link, "add_topics", { courseId, topics: [{ newTopic: { name: "Flip-flops", summary: "Storing one bit." }, objectives: [{ name: "Trace a D flip-flop's output over a clock" }] }] });
   check("add_topics again reuses what's there instead of duplicating", !again.isError && again.value.topics[0].objectives[0].status === "existing" && (await rows(`topics?course_id=eq.${courseId}&name=eq.Flip-flops&select=id`)).length === 1, again.value);
+  // Close but not the same name: held back for Claude to judge, as an upload's reconcile call would be asked.
+  const close = await tool(link, "add_topics", { courseId, topics: [
+    { newTopic: { name: "Flip-flop basics", summary: "Storing one bit." }, objectives: [{ name: "Name a flip-flop's inputs" }] },
+    { topicId: madeTopic.topicId, objectives: [{ name: "Trace a D flip-flop's output over clock cycles" }] },
+  ] });
+  const heldBack: Array<{ kind: string; name: string; matches: Array<{ id: string }> }> = close.value?.possibleDuplicates ?? [];
+  check("a topic or objective close to one the course has is held back with what it's close to, not added", !close.isError && heldBack.length === 2 && heldBack[0].kind === "topic" && heldBack[0].matches.some((m) => m.id === madeTopic.topicId) && heldBack[1].matches.some((m) => m.id === madeIds[0]) && close.value.topics.length === 0 && (await rows(`objectives?course_id=eq.${courseId}&name=eq.Name%20a%20flip-flop's%20inputs&select=id`)).length === 0, close.value);
+  const judged = await tool(link, "add_topics", { courseId, topics: [{ topicId: madeTopic.topicId, objectives: [{ name: "Trace a D flip-flop's output over clock cycles", notDuplicateOf: heldBack[1].matches.map((m) => m.id) }] }] });
+  check("sent again with notDuplicateOf, Claude's judgement adds it", !judged.isError && judged.value.topics[0]?.objectives[0]?.status === "created" && judged.value.possibleDuplicates.length === 0, judged.value);
   await edit("edit_objectives", [{ action: "reject", objectiveId: madeIds[1] }]);
-  const deleted = await tool(link, "add_topics", { courseId, topics: [{ topicId: madeTopic.topicId, objectives: ["Tell a latch from a flip-flop"] }] });
+  const deleted = await tool(link, "add_topics", { courseId, topics: [{ topicId: madeTopic.topicId, objectives: [{ name: "Tell a latch from a flip-flop" }] }] });
   check("an objective the student rejected isn't brought back by add_topics", !deleted.isError && deleted.value.topics[0].objectives[0].status === "refused", deleted.value);
 
   // The study timer: the app's, one at a time.
@@ -787,7 +804,7 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
     ["add_weak_spots", { courseId, spots: [{ objective: "Planted by B", newTopic: { name: "Planted", summary: "Planted." }, said: "help" }] }],
     ["edit_topics", { courseId, changes: [{ action: "rename", topicId: (await rows<{ id: string }>(`topics?course_id=eq.${courseId}&select=id&limit=1`))[0].id, name: "Renamed by B" }] }],
     ["edit_objectives", { courseId, changes: [{ action: "reject", objectiveId }] }],
-    ["add_topics", { courseId, topics: [{ newTopic: { name: "Planted", summary: "Planted." }, objectives: ["Planted by B"] }] }],
+    ["add_topics", { courseId, topics: [{ newTopic: { name: "Planted", summary: "Planted." }, objectives: [{ name: "Planted by B" }] }] }],
     ["study_timer", { action: "start", courseId }],
     ["log_evidence", { courseId, objectiveId, kind: "signal", signal: "lost" }],
     ["add_questions", { courseId, questions: [{ objectiveId, kind: "True or false", prompt: "x + xy = x.", options: ["True", "False"], answer: 0, explanation: "Absorption." }] }],

@@ -54,15 +54,25 @@ Connector v0.9 (`connector_chats`, `connector_changes`, `set_chat_course`, `chat
 11. **The recap's change labels name the tool** (e.g. `(edit_topics)`) for Claude's benefit; the instructions tell
     Claude not to show tool names to the student, so it shouldn't echo them.
 
-### Topics built in the chat, and confirmed edits: assumptions (2026-12-13)
+### Courses built by the chat, and confirmed edits: assumptions (2026-12-13)
 
-Connector v0.10 adds `add_topics` and a confirmation step on `edit_topics` / `edit_objectives`. Assumed, for the owner to confirm:
+Connector v0.10 moves building a course's structure from Orca's model to the student's Claude (owner: the chat's
+tokens, not Orca's). Assumed, for the owner to confirm:
+- `add_material` from the chat never starts Orca's upload job. If Claude stores material and then doesn't call
+  `add_topics`, the material has no topics; nothing in the app says so yet.
+- An upload link (`file: true`) still uses Orca's pipeline (Claude couldn't read the file). Uploads in the app are
+  unchanged.
 - Claude may build topics and objectives without asking first (owner: transparent, then the student rejects what's
   unneeded); they're proposed, so they also wait in Review. Nothing is flagged and no questions are written.
-- Objectives made in the chat are `inferred` (no material in Orca anchors them), so Orca shows them as not
-  course-specific, even when Claude read them off the student's slides in the chat.
-- `add_material` still runs Orca's own upload pipeline (Orca's model and tokens). Storing a file without building
-  from it, so the chat's `add_topics` is the only builder, is a follow-up if wanted.
+- An objective cites one page range of one material. An existing objective matched by name gains no new signal
+  (the pipeline would add one), and an existing topic's `source` isn't extended.
+- Close names are found by shared words (Jaccard ≥ 0.4 on names, `SIMILAR_MIN`), not by a model: reworded duplicates
+  with different words get through, and Claude judges what's flagged. Held items are simply not added; there's no
+  "possible duplicate" mark in Review for them.
+- No weights, topic links or material-type signals beyond the material's type are computed from the chat's build
+  (the pipeline's link step doesn't run); "Find connections" on the Atlas still can.
+- Held-back exams: Claude builds no topics from them and maps them on the exam (`scope.problemTypes`), where the
+  pipeline used to map their objectives.
 - Confirmation is enforced as a preview then a token for exactly those changes; it proves a preview came first, not
   that the student said yes (only the instructions ask Claude to ask). Confirm and restore need it too.
 

@@ -63,7 +63,7 @@ export interface EventData {
   "course.delete": { jobsStopped: number };
   "course.settings": { changed: string[] };
   // Uploads
-  "upload.start": { kind: "pdf" | "pptx" | "docx" | "text" | null; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean };
+  "upload.start": { kind: "pdf" | "pptx" | "docx" | "text" | null; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean; /** "chat": stored without Orca building from it (the connector's add_material). */ build?: "chat" };
   "upload.finish": { protocol: "legacy" | "staged"; pages: number | null; topics: number | null; objectives: number | null; questions: number | null; dropped: number | null; missingPages: number | null; costUsd: number | null };
   "upload.fail": { protocol: "legacy" | "staged"; phase: Phase; step: ModelStep | null; attempt: number | null };
   "upload.pause": { scope: "run" | "course" };
@@ -118,7 +118,7 @@ export interface EventData {
   "connector.chat-touch": Record<string, never>;
   "connector.review-unreadable": Record<string, never>;
   "connector.edit-structure": { kind: "topics" | "objectives"; actions: string; index?: number; phase?: "preview" | "apply" };
-  "connector.add-topics": { topics?: number; created?: number; existing?: number; refused?: number };
+  "connector.add-topics": { topics?: number; created?: number; existing?: number; refused?: number; held?: number; anchored?: number };
   "connector.feedback": { rating: "up" | "down" | null; chars: number };
   "connector.weak-spots": { created: number; newTopics?: number; existing?: number; refused?: number; flagErrors?: number; today?: number };
   "calendar-feed.fetch": Record<string, never>;
