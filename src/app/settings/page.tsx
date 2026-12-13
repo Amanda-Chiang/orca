@@ -19,6 +19,7 @@ import { CalendarFeedCard } from "@/components/settings/CalendarFeed";
 import { GoogleConnectionCard } from "@/components/settings/GoogleConnection";
 import { CanvasConnectionCard } from "@/components/settings/CanvasConnection";
 import { ClaudeConnectorCard } from "@/components/settings/ClaudeConnector";
+import { FeedbackButton } from "@/components/feedback/FeedbackButton";
 import { FeedbackCard } from "@/components/settings/FeedbackCard";
 import { NotionConnectionCard } from "@/components/settings/NotionConnection";
 import { ConnectionsProvider } from "@/components/settings/connections";
@@ -97,6 +98,10 @@ function SettingsBody() {
                   {section.key === "connections" && (
                     // A shared list; expand a connection to see its details and actions.
                     <Card radius={24} lip={5} className="w-full p-[4px]" data-part="connections-list">
+                      <div className="flex flex-wrap items-center justify-between gap-[12px] border-b border-alice-deep px-[20px] py-[16px]" data-part="connector-request">
+                        <p className="text-[14px] font-medium text-wisteria-deep">Missing a connector you&apos;d use? Request a connector.</p>
+                        <FeedbackButton label="Request a connector" question="Which connector would you use?" noteTemplate="Request connector for " />
+                      </div>
                       <ClaudeConnectorCard />
                       <CanvasConnectionCard />
                       <GoogleConnectionCard />

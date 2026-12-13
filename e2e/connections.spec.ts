@@ -37,7 +37,7 @@ test("connections are a compact list; keyboard expansion reveals details and exi
   await list.getByRole("button", { name: "Google Calendar connected" }).click();
   await expect(list.locator('[data-part="google-email"]')).toHaveText("student@example.edu");
   await expect(list.getByRole("link", { name: "Connect Drive" })).toBeVisible();
-  await list.getByRole("button", { name: "AI connector 1 link" }).click();
+  await list.getByRole("button", { name: "AI chat connector 1 link" }).click();
   await expect(list.locator('[data-part="connector-link-name"]')).toHaveText("Claude");
 });
 
@@ -48,4 +48,43 @@ test("connection errors remain visible while rows are collapsed", async ({ page 
   await expect(list.getByRole("alert")).toHaveCount(5);
   await expect(list.getByRole("button", { name: "Canvas Needs attention" })).toHaveAttribute("aria-expanded", "false");
   await expect(list.getByRole("alert").filter({ hasText: "Couldn't read the Canvas connection." })).toBeVisible();
+});
+
+
+test("connector requests require an edited note and reuse the feedback dialog", async ({ page }) => {
+  const sent: Array<Record<string, unknown>> = [];
+  await page.route("**/api/connections", (route) => route.fulfill({ json: connections }));
+  await page.route("**/api/feedback", async (route) => {
+    if (route.request().method() === "POST") {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ status: 201, json: { id: "connector-request" } });
+    }
+    return route.fulfill({ json: { spots: {}, dismissals: 2 } });
+  });
+  await page.goto("/settings?section=connections");
+  await page.getByRole("button", { name: "Request a connector", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Leave feedback for Orca", exact: true });
+  const note = dialog.getByRole("textbox", { name: "Feedback note" });
+  const send = dialog.getByRole("button", { name: "Send", exact: true });
+  await expect(note).toHaveValue("Request connector for ");
+  await expect(note).toBeFocused();
+  await expect(send).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Good", exact: true })).toHaveCount(0);
+  for (const unchanged of ["", "   ", "Request connector for", "  request   connector FOR  "]) {
+    await note.fill(unchanged);
+    await expect(send).toBeDisabled();
+  }
+  expect(sent).toHaveLength(0);
+  await note.fill("Request connector for Obsidian");
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(dialog.locator('[data-part="feedback-thanks"]')).toBeVisible();
+  expect(sent).toEqual([{ spot: "settings", rating: null, note: "Request connector for Obsidian", page: "/settings" }]);
+  await dialog.getByRole("button", { name: "Send another" }).click();
+  await expect(note).toHaveValue("Request connector for ");
+  await expect(send).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Request a connector", exact: true }).click();
+  await expect(note).toHaveValue("Request connector for ");
+  await expect(send).toBeDisabled();
 });

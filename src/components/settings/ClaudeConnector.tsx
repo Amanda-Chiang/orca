@@ -32,7 +32,7 @@ export function ClaudeConnectorCard() {
     <>
       <ConnectionTile
         id="connector"
-        title="AI connector"
+        title="AI chat connector"
         info="Works with Claude and ChatGPT. Study in the chat you already use; it knows what each exam covers and what you're weak on, and every answer it grades goes on your record here. Make one link per app, so each can be disconnected on its own."
         data-part="claude-connector"
         summary={links === null ? "Loading…" : count === 0 ? "Not connected" : `${count} ${count === 1 ? "link" : "links"}`}
@@ -212,7 +212,7 @@ function NewLinkDialog({ open, onClose, onMade }: { open: boolean; onClose: () =
   };
 
   return (
-    <SetupDialog open={open} title={url ? `Your link: ${name.trim()}` : "New AI connector link"} onClose={close} data-part="connector-new-link">
+    <SetupDialog open={open} title={url ? `Your link: ${name.trim()}` : "New AI chat connector link"} onClose={close} data-part="connector-new-link">
       {url === null ? (
         <form
           className="flex flex-col gap-[10px]"

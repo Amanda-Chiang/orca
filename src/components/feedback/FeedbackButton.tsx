@@ -7,9 +7,11 @@ import { RoundButton } from "@/components/ui/RoundButton";
 import { FeedbackPrompt } from "./FeedbackPrompt";
 
 /** Explicit feedback stays available even after an automatic prompt was answered or dismissed. */
-export function FeedbackButton({ spot = "settings", question = "How is Orca working for you?" }: {
+export function FeedbackButton({ spot = "settings", question = "How is Orca working for you?", noteTemplate, label = "Leave feedback" }: {
   spot?: ComponentProps<typeof FeedbackPrompt>["spot"];
   question?: string;
+  noteTemplate?: string;
+  label?: string;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -44,13 +46,13 @@ export function FeedbackButton({ spot = "settings", question = "How is Orca work
 
   return (
     <>
-      <RoundButton ref={trigger} size={48} label="Leave feedback" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} data-part="feedback-button">
+      <RoundButton ref={trigger} size={48} label={label} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)} data-part="feedback-button">
         <IconChat size={24} />
       </RoundButton>
       <SetupDialog open={open} title="Leave feedback for Orca" onClose={() => setOpen(false)} data-part="feedback-dialog">
         {open && (
           <div ref={content}>
-            <FeedbackPrompt spot={spot} always question={question} />
+            <FeedbackPrompt spot={spot} always question={question} noteTemplate={noteTemplate} />
           </div>
         )}
       </SetupDialog>
