@@ -95,6 +95,25 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"connector_changes": {
+                  Row: {
+                    "after": NonNullable<Json>,"at": string,"before": NonNullable<Json>,"chat_id": string,"columns": (string)[],"course_id": string | null,"id": number,"op": string,"owner_id": string,"request_id": string | null,"row_id": string,"table_name": string,"tool": string | null
+                  }
+                  Insert: {
+                    "after"?: NonNullable<Json>,"at"?: string,"before"?: NonNullable<Json>,"chat_id": string,"columns": (string)[],"course_id"?: string | null,"id"?: never,"op": string,"owner_id": string,"request_id"?: string | null,"row_id": string,"table_name": string,"tool"?: string | null
+                  }
+                  Update: {
+                    "after"?: NonNullable<Json>,"at"?: string,"before"?: NonNullable<Json>,"chat_id"?: string,"columns"?: (string)[],"course_id"?: string | null,"id"?: never,"op"?: string,"owner_id"?: string,"request_id"?: string | null,"row_id"?: string,"table_name"?: string,"tool"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "connector_changes_chat_id_owner_id_fkey"
+      columns: ["chat_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "connector_chats"
+      referencedColumns: ["id","owner_id"]
+    }
+                  ]
                 },"connector_chats": {
                   Row: {
                     "client": string | null,"connector_token_id": string | null,"course_id": string | null,"external_id": string | null,"first_call_at": string,"id": string,"last_call_at": string,"off_at": string | null,"owner_id": string
