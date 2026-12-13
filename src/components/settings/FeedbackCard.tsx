@@ -10,7 +10,7 @@ export function FeedbackCard() {
       <div className="flex flex-col gap-[4px]">
         <h2 className="text-[22px] font-bold text-prussian">Tell us what to fix</h2>
       </div>
-      <FeedbackPrompt spot="settings" always question="How is Orca working for you?" />
+      <FeedbackPrompt spot="settings" always question="" />
     </Card>
   );
 }
