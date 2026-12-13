@@ -51,6 +51,20 @@
 - **Log lines for chats** (registered in `EventData`, ids and codes only): `connector.chat` at `info` when a chat is started, mapped from an external id, or has its course set or turned off (`data: { how: "started" | "external" | "course" | "off", client }`, `ids: { chatId, linkId, courseId? }`); `connector.recap` at `info` when `chat_recap` answers (`data: { courses, moves, changes, more, ms }`, `ids: { chatId }`). The `connector.call` line carries `chatId`, `chatHow` and `requestId`.
 - **Backend tests for every new tool call:** `set_chat_course` and `chat_recap` each get unit tests in `tests/connector/mcp.test.ts` (validation and refusals with a fake store and fake tools), a route test in `tests/server/mcp-route.test.ts` (the log line, no student text), and steps in `check:connector` against the real database (Task 7).
 
+## Amendments after rebasing onto main (2026-12-13)
+
+Main gained `send_feedback` (#137), weak-spot flags with unflag evidence and rules v6 (#140, #144), and the removal of per-user quotas (#145). Where these amendments differ from the tasks below, the amendments win.
+
+1. **Main's CI** was fixed in its own PR (#146): `atomic_slide_flags` renumbered to `20261213110000`, the stale feedback rate-limit assertion dropped. It is cherry-picked here so the tests run. Rebase again once it merges.
+2. **[Task 5, chat.ts]** `send_feedback` stays out of `WRITE_TOOLS`: feedback is account-wide, and `app_feedback` has no `chat_id`. `chatGate` lets `send_feedback` and `chat_recap` through on a chat that's off, so a student can always send feedback and see a recap. Add a test.
+3. **[Task 5]** The tools factory keeps main's fourth argument: `connectorTools(chatId ? adminClient({ chatId, tool, requestId }) : db, studentId, undefined, linkId)`.
+4. **[Task 5, Task 6]** Add `"chatId"` to `ID_KEYS` in `src/lib/logs/events.ts`, as main did for `feedbackId`. `courseId` goes on the top-level `logEvent` field, not in `ids`.
+5. **[Task 5, Task 6]** The route tests go in the existing `tests/server/connector-route.test.ts`, which already tests the MCP route. There is no new `mcp-route.test.ts`. Rate limits for `connector` and `feedback` are null, so tests stub no `hit_rate_limit`.
+6. **[Task 6]** The replay needs no rules-v6 code, because `rebuild` and `stateAt` already fold `unflag` and `mark`. Add one `masteryMove` case: a flag made in the chat, then an unflag in the app, gives `after` = unseen. A weak spot flagged in the chat and since unflagged must not show as still flagged. The recap's "added weak spots" are objectives with `added_by = 'connector'`.
+7. **[Task 7]** `chatgptStyleClient` no longer has a ping loop, so the `openai/session` steps can go anywhere. `e2e/connector.spec.ts`'s exact tool list gains `set_chat_course` right after `send_feedback`, and `chat_recap` where `TOOL_DEFS` puts it.
+8. **[Task 8 step 5]** The dev project also needs `20261213100000_unflag`, `20261213110000_atomic_slide_flags`, `20261213120000` and `20261213130000`.
+9. **[Task 8 step 2, Assumption 2]** Also cover `add_weak_spots` and `flag_check` top-ups: questions written later by jobs aren't tagged with the chat.
+
 ## Assumptions to confirm with the owner (written to `docs/TO-DISCUSS.md` in Task 8)
 
 1. **"Before" in the recap** is the state replayed from the course's log before the chat's first call, and "after" is now. App answers given during the chat count toward "after". The recap says "since this chat started".
