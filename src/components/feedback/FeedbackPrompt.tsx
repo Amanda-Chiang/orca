@@ -117,6 +117,7 @@ export function FeedbackPrompt({ spot, question = "How was that?", always = fals
               {(rating === "down" || always || note) && (
                 <>
                   <textarea
+                    aria-label="Feedback note"
                     value={note}
                     onChange={(e) => setNote(e.target.value.slice(0, NOTE_MAX))}
                     rows={2}

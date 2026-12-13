@@ -1,5 +1,5 @@
 import type { AnswerEvent } from "../src/lib/mastery/types";
-import { expect, test, FIXTURE_STATE, fixtureFlags, seedState } from "./fixture";
+import { admin, expect, test, FIXTURE_STATE, fixtureFlags, seedState } from "./fixture";
 
 /** Thumbs up / down on questions: saved per student, and a thumbs down before answering skips the question. */
 const SLUG = FIXTURE_STATE.courses[0].slug;
@@ -10,6 +10,27 @@ test.beforeEach(async ({ student, page }) => {
   // Weak points first: the quick review asks only flagged objectives.
   await seedState(student, { ...FIXTURE_STATE, evidence: fixtureFlags() });
   await page.route("**/api/llm/status", (route) => route.fulfill({ json: { serverModel: null } }));
+});
+
+test("corner feedback opens the existing form, saves a note, and can be opened again", async ({ page, student }) => {
+  await page.goto(`/course/${SLUG}`);
+  const button = page.getByRole("button", { name: "Leave feedback", exact: true });
+  await button.click();
+  const dialog = page.getByRole("dialog", { name: "Leave feedback for Orca", exact: true });
+  await expect(dialog.getByRole("textbox", { name: "Feedback note" })).toBeFocused();
+  await dialog.getByRole("textbox", { name: "Feedback note" }).fill("I'd like a clearer course overview.");
+  await dialog.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dialog.locator("[data-part=feedback-thanks]")).toBeVisible();
+  await expect.poll(async () => (await admin().from("app_feedback").select("spot, note, page").eq("owner_id", student.id)).data).toEqual([
+    { spot: "settings", note: "I'd like a clearer course overview.", page: `/course/${SLUG}` },
+  ]);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
+  await button.click();
+  await expect(dialog.getByRole("textbox", { name: "Feedback note" })).toHaveValue("");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toBeHidden();
 });
 
 test("a thumbs down before answering opens the popup (reason and note), skips the question without recording an answer, and is saved", async ({ page, student }) => {
