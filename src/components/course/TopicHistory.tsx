@@ -186,6 +186,7 @@ function HistoryRow({ entry, questions }: { entry: HistoryEntry; questions: Read
             {from}
             {e.help === "hint" ? " · with a hint" : e.help === "shown" ? " · answer shown" : ""}
             {e.kind === "answer" && e.grader === "self" ? " · marked by you" : ""}
+            {entry.rule && <span data-part="history-rule">{entry.rule === "confirmed" ? " · rule: 2 different questions correct" : " · rule: first question correct"}</span>}
           </span>
         </span>
         <Change entry={entry} />

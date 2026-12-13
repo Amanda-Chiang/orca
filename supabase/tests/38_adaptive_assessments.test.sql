@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(31);
 \set A aaaaaaaa-0000-4000-8000-000000000351
 \set B aaaaaaaa-0000-4000-8000-000000000352
 \set course c0000000-0000-4000-8000-000000000351
@@ -34,8 +34,14 @@ select is(pg_temp.write(pg_temp.payload()||'{"idempotencyKey":"proof2"}')->>'err
 select is((select count(*)::integer from public.evidence_events where kind='assessment'),1,'refused writes add no evidence');
 select throws_ok(format('select pg_temp.write(pg_temp.payload(),%L)',:'B'),'42501',null,'another owner cannot write');
 select throws_ok(format('update public.assessment_receipts set result = %L::jsonb', '{"progress":0}'),'55000',null,'accepted receipts cannot be rewritten');
-select throws_ok($$select pg_temp.write(jsonb_set(pg_temp.payload(),'{expectedRevision}','1')||'{"idempotencyKey":"invalid-result"}','aaaaaaaa-0000-4000-8000-000000000351',1,repeat('c',64),'null')$$,'23514',null,'receipt constraint failure aborts whole transaction');
+select throws_ok($$select pg_temp.write(jsonb_set(jsonb_set(pg_temp.payload(),'{expectedRevision}','1'),'{evidence,0,quote}','"A fresh quote."')||'{"idempotencyKey":"invalid-result"}','aaaaaaaa-0000-4000-8000-000000000351',1,repeat('c',64),'null')$$,'23514',null,'receipt constraint failure aborts whole transaction');
 select is((select version from public.objective_state where objective_id=:'obj'),1,'failed receipt also rolls back snapshot');
+-- Progress moves only on new evidence: the same quote can't move progress again; no change, or a new quote, can.
+select is(pg_temp.write(pg_temp.payload() || '{"idempotencyKey":"same-evidence","expectedRevision":1,"targetProgress":60,"confirmed":false,"judgments":[{"criterionId":"why","verdict":"partial","evidenceIds":["proof"],"explanation":"Part of it."}],"gaps":["Name the delay"]}', :'A', 1, repeat('d',64))->>'error','no-new-evidence','reusing cited evidence to move progress is refused');
+select is(pg_temp.write(pg_temp.payload() || '{"idempotencyKey":"zero-change","expectedRevision":1,"targetProgress":null,"confirmed":false,"judgments":[{"criterionId":"why","verdict":"demonstrated","evidenceIds":["proof"],"explanation":"Same as before."}]}', :'A', 1, repeat('e',64))->'result','{"recorded":true,"progress":100,"revision":1}'::jsonb,'an assessment that leaves progress unchanged is accepted on old evidence');
+select is(pg_temp.write(pg_temp.payload() || '{"idempotencyKey":"new-evidence","expectedRevision":2,"targetProgress":60,"confirmed":false,"judgments":[{"criterionId":"why","verdict":"partial","evidenceIds":["proof"],"explanation":"Part of it."}],"gaps":["Name the delay"],"evidence":[{"id":"proof","prompt":"Why save the carry?","quote":"Carries ripple slowly, so we keep them.","help":"none","basis":"rubric"}]}', :'A', 2, repeat('f',64))->'result','{"recorded":true,"progress":100,"revision":1}'::jsonb,'new evidence moves progress');
+select is(pg_temp.write(pg_temp.payload())->'result','{"recorded":true,"progress":100,"revision":1}'::jsonb,'an exact retry still returns the original receipt');
+select ok(not has_table_privilege('authenticated','public.grade_assessments','select,insert,update,delete'),'the browser can neither read nor write kept grader assessments');
 select ok(not has_function_privilege('authenticated','public.record_assessment(uuid,jsonb,jsonb,integer,integer,text,jsonb)','execute'),'browser cannot call assessment RPC');
 select ok(not has_table_privilege('authenticated','public.assessment_receipts','insert,update,delete'),'browser cannot author or alter receipts');
 select lives_ok(format('delete from auth.users where id=%L',:'A'),'account cascade deletes immutable receipts safely');

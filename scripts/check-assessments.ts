@@ -70,6 +70,8 @@ try {
   const rubricRefusal = await recordAssessment(db, A.id, course, first, altered, options);
   check("a rubric version cannot change silently", "error" in rubricRefusal && rubricRefusal.code === "invalid-input", rubricRefusal);
   const concurrent = payload(context.name, context.revision, "concurrent");
+  // New words: progress moves (here, a fresh confirmation) only on evidence no earlier assessment cited.
+  concurrent.evidence[0].quote = "Holding the carries back means nothing waits for them to ripple through.";
   const pair = await Promise.all([recordAssessment(db, A.id, course, first, concurrent, options), recordAssessment(db, A.id, course, first, concurrent, options)]);
   check("concurrent identical requests return the same accepted receipt", "recorded" in pair[0] && isDeepStrictEqual(pair[0], pair[1]), pair);
   const eventRows = await rows(`evidence_events?course_id=eq.${course}&kind=eq.assessment&select=id`);

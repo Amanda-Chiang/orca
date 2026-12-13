@@ -244,7 +244,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
 
   /** One graded answer → one evidence event. Called only after grading has finished. */
   const logAnswer = useCallback(
-    (at: RunnerItem, outcome: Outcome, grader: Grader, said?: { response?: string; grade?: GradeResult }) => {
+    (at: RunnerItem, outcome: Outcome, grader: Grader, said?: { response?: string; grade?: GradeResult & { gradeId?: string } }) => {
       // One id per run; the "review missed" restart stays in the same session.
       sessionId.current ??= crypto.randomUUID();
       const objective = liveObjectiveOf(at.question, catalogue ?? {});
@@ -269,7 +269,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
               ...(said.grade.errorType ? { errorType: said.grade.errorType } : {}),
             }
           : {}),
-      });
+      }, grader === "rubric" ? said?.grade?.gradeId : undefined);
     },
     [course.id, mode, catalogue, recordEvidence, hintsOpen],
   );
@@ -305,7 +305,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     gradingOff ?? (serverStatus === undefined ? null : serverStatus.serverModel === null ? "no AI connected" : serverStatus.grading === "self" ? "model grading is off for your account" : null);
 
   const settle = useCallback(
-    (result: GradeResult, grader: Grader | null, gaveUp = false, response?: string) => {
+    (result: GradeResult & { gradeId?: string }, grader: Grader | null, gaveUp = false, response?: string) => {
       if (!item || checked) return;
       setGrade(result);
       setChecked(true);
@@ -338,9 +338,9 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         const res = await fetch("/api/grade", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ questionId: q.id, response }),
+          body: JSON.stringify({ questionId: q.id, response, ...(hintsOpen > 0 ? { hint: true } : {}) }),
         });
-        const data = (await res.json()) as GradeResult & { error?: string; graded?: "self" };
+        const data = (await res.json()) as GradeResult & { gradeId?: string; error?: string; graded?: "self" };
         if (data.graded === "self") {
           // Not graded, not counted: the key is shown and the student marks it (ShortAnswer's self-report panel).
           setGradingOff(res.status === 403 ? "model grading is off for your account" : "no AI connected");
@@ -361,7 +361,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         setGrading(false);
       }
     },
-    [q, checked, grading, settle],
+    [q, checked, grading, settle, hintsOpen],
   );
 
   /**
@@ -376,7 +376,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
       else if (q.rubric) {
         setGrading(true);
         try {
-          const res = await fetch("/api/grade", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ questionId: q.id, response }) });
+          const res = await fetch("/api/grade", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ questionId: q.id, response, practice: true }) });
           const data = (await res.json()) as GradeResult & { error?: string; graded?: "self" };
           if (res.ok && !data.error && !data.graded) result = data;
         } catch {

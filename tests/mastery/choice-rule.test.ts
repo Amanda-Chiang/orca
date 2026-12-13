@@ -1,0 +1,98 @@
+/**
+ * Rules v8 (owner, 2026-12-13): choice and exact answers in the app confirm an objective by a fixed
+ * rule, no model: correct, unaided answers to two different questions with no miss after the first.
+ * The first sets learning progress to at least 50. Prose and connector answers never use it.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { EMPTY_ACCUMULATOR, MASTERY_RULES, applyAssessment, applyEvidence, replayObjective, stateAt } from "../../src/lib/mastery/objective-state.ts";
+import { objectiveHistory } from "../../src/lib/mastery/history.ts";
+import type { AnswerEvent, AssessmentEvent, AssessmentPayload, EvidenceEvent } from "../../src/lib/mastery/types.ts";
+
+const at = (day: number, hour = 12) => new Date(Date.UTC(2027, 1, day, hour)).toISOString();
+const options = { hasMechanismQuestions: true, dayKey: (iso: string) => iso.slice(0, 10) };
+let n = 0;
+const answer = (questionId: string, day: number, over: Partial<AnswerEvent> = {}): AnswerEvent => ({ kind: "answer", id: `a${++n}`, at: new Date(Date.parse(at(day, 8)) + n * 60_000).toISOString(), courseId: "c", topicId: "t", objectiveId: "o", questionId, tier: null, outcome: "correct", grader: "choice", source: "quiz", sessionId: "s", policyVersion: 2, ...over });
+const fold = (events: EvidenceEvent[]) => replayObjective("o", events, options);
+const read = (events: EvidenceEvent[]) => stateAt("o", fold(events), new Date(events.at(-1)!.at));
+
+test("two different questions right, unaided, confirm mastery at 100", () => {
+  assert.equal(MASTERY_RULES.ruleConfirmQuestions, 2);
+  const first = read([answer("q1", 1)]);
+  assert.equal(first.learningProgress, 50);
+  assert.equal(first.status, "verified");
+  assert.equal(first.assessmentPending, false, "no model assesses a choice answer, so nothing waits");
+  const events = [answer("q1", 1), answer("q2", 1, { grader: "exact" })];
+  const s = read(events);
+  assert.equal(s.status, "mastered");
+  assert.equal(s.learningProgress, 100);
+  assert.equal(s.confirmationPending, false);
+  assert.equal(fold(events).adaptive?.progressBasis, "rule");
+  assert.ok(fold(events).checkDueAt, "a spaced check is scheduled");
+});
+
+test("the same question answered twice counts once", () => {
+  const s = read([answer("q1", 1), answer("q1", 2)]);
+  assert.equal(s.status, "verified");
+  assert.equal(s.learningProgress, 50);
+});
+
+test("a hinted or self-marked answer doesn't count", () => {
+  for (const over of [{ help: "hint" as const }, { grader: "self" as const }]) {
+    const s = read([answer("q1", 1), answer("q2", 1, over)]);
+    assert.notEqual(s.status, "mastered", JSON.stringify(over));
+    assert.equal(s.learningProgress, 50, JSON.stringify(over));
+  }
+  assert.equal(read([answer("q1", 1, { help: "hint" })]).learningProgress, null, "a hinted first answer sets no progress");
+});
+
+test("a miss between the two resets the count", () => {
+  const s = read([answer("q1", 1), answer("q3", 1, { outcome: "incorrect" }), answer("q2", 2)]);
+  assert.notEqual(s.status, "mastered");
+  assert.equal(s.learningProgress, 50, "progress isn't lowered by the rule; the count restarts");
+  const after = read([answer("q1", 1), answer("q3", 1, { outcome: "partial", grader: "exact" }), answer("q2", 2), answer("q4", 2)]);
+  assert.equal(after.status, "mastered", "two different questions right after the miss confirm");
+});
+
+test("prose and connector answers never use the rule", () => {
+  assert.notEqual(read([answer("q1", 1, { grader: "rubric" }), answer("q2", 1, { grader: "rubric" })]).status, "mastered");
+  const chat = read([answer("q1", 1, { source: "connector" }), answer("q2", 1, { source: "connector" })]);
+  assert.notEqual(chat.status, "mastered");
+  assert.equal(chat.learningProgress ?? null, null);
+});
+
+const assessed = (day: number, progress: number): AssessmentEvent => {
+  const assessment: AssessmentPayload = {
+    idempotencyKey: `k${day}`, expectedRevision: 0, targetProgress: progress, confirmed: false, guideVersion: "1",
+    rubric: { version: "v1", objective: "Simplify", criteria: [{ id: "c", description: "Simplify", required: true }] },
+    judgments: [{ criterionId: "c", verdict: "partial", evidenceIds: ["e"], explanation: "Most of it." }],
+    evidence: [{ id: "e", prompt: "Simplify x + xy.", quote: "x", help: "none", basis: "rubric" }],
+    gaps: ["Name the law"], rationale: "Partly there.",
+  };
+  return { kind: "assessment", id: `as${day}`, at: at(day, 7), courseId: "c", topicId: "t", objectiveId: "o", source: "connector", sessionId: "chat", policyVersion: 2, assessment };
+};
+
+test("the first correct answer never lowers a higher assessed value", () => {
+  let acc = applyAssessment(EMPTY_ACCUMULATOR, assessed(1, 80));
+  acc = applyEvidence(acc, answer("q1", 2), options);
+  assert.equal(stateAt("o", acc, new Date(at(2, 23))).learningProgress, 80);
+  acc = applyEvidence(acc, answer("q2", 3), options);
+  assert.equal(stateAt("o", acc, new Date(at(3, 23))).status, "mastered");
+});
+
+test("replay is deterministic and a snapshot plus the rest equals a full replay", () => {
+  const events = [answer("q1", 1), answer("q3", 2, { outcome: "incorrect" }), answer("q1", 3), answer("q2", 3, { help: "hint" }), answer("q4", 4)];
+  assert.deepEqual(fold(events), fold([...events].reverse()));
+  for (let split = 0; split <= events.length; split++) {
+    const head = fold(events.slice(0, split));
+    const tail = events.slice(split).reduce((acc, e) => applyEvidence(acc, e, options), head);
+    assert.deepEqual(tail, fold(events), `split at ${split}`);
+  }
+  assert.equal(read(events).status, "mastered");
+});
+
+test("History says which answers moved progress by the rule", () => {
+  const h = objectiveHistory("o", [answer("q1", 1), answer("q1", 2), answer("q2", 3)], options);
+  assert.deepEqual(h.map((e) => e.rule ?? null), ["first", null, "confirmed"]);
+  assert.deepEqual(h.map((e) => e.after), [50, 50, 100]);
+});

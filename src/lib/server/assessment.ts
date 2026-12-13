@@ -1,7 +1,7 @@
 /** Record a saved judgment, never run a model. Shared by the MCP and in-app assessor. */
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { validateAssessment } from "@/lib/mastery/assessment";
+import { citesNewEvidence, validateAssessment } from "@/lib/mastery/assessment";
 import { EMPTY_ACCUMULATOR, RULES_VERSION, applyAssessment, stateAt, type ObjectiveAccumulator } from "@/lib/mastery/objective-state";
 import { readCourseState } from "@/lib/mastery/snapshots";
 import type { AssessmentEvent, AssessmentPayload, EvidenceSource, ObjectiveState } from "@/lib/mastery/types";
@@ -13,7 +13,7 @@ import { eventFromRow, eventToRow } from "@/lib/supabase/rows";
 import type { Json } from "@/lib/supabase/database.types";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
-export interface AssessmentContext {
+interface AssessmentContext {
   courseId: string;
   objectiveId: string;
   name: string;
@@ -22,8 +22,8 @@ export interface AssessmentContext {
   accumulator: ObjectiveAccumulator;
   state: ObjectiveState;
 }
-export type AssessmentFailureCode = "invalid-input" | "not-found" | "stale-revision" | "idempotency-conflict" | "unavailable";
-export interface AssessmentFailure {
+export type AssessmentFailureCode = "invalid-input" | "not-found" | "stale-revision" | "idempotency-conflict" | "no-new-evidence" | "unavailable";
+interface AssessmentFailure {
   error: string;
   code: AssessmentFailureCode;
   status: 400 | 404 | 409 | 503;
@@ -41,8 +41,9 @@ export interface AssessmentAccepted {
   snapshot: { objectiveId: string; accumulator: ObjectiveAccumulator; version: number };
 }
 export type AssessmentReply = AssessmentAccepted | AssessmentFailure;
-const refuse = (code: AssessmentFailureCode, error: string, currentRevision?: number): AssessmentFailure => ({ code, error, status: code === "not-found" ? 404 : code === "stale-revision" || code === "idempotency-conflict" ? 409 : code === "unavailable" ? 503 : 400, ...(currentRevision !== undefined ? { currentRevision } : {}) });
+const refuse = (code: AssessmentFailureCode, error: string, currentRevision?: number): AssessmentFailure => ({ code, error, status: code === "not-found" ? 404 : code === "stale-revision" || code === "idempotency-conflict" || code === "no-new-evidence" ? 409 : code === "unavailable" ? 503 : 400, ...(currentRevision !== undefined ? { currentRevision } : {}) });
 const uuid = (value: string) => z.uuid().safeParse(value).success;
+const NO_NEW_EVIDENCE = "This assessment changes progress or confirms mastery, but every piece of evidence behind its demonstrated or partial judgments was already cited by an earlier assessment of this objective. Cite the new evidence (a quote of the student's new work) or leave progress unchanged.";
 
 /** Keys are sorted recursively, matching jsonb object equality while preserving array ordering. */
 export function canonicalAssessment(value: unknown): string {
@@ -50,7 +51,7 @@ export function canonicalAssessment(value: unknown): string {
   if (value !== null && typeof value === "object") return `{${Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonicalAssessment(item)}`).join(",")}}`;
   return JSON.stringify(value);
 }
-export function assessmentHash(assessment: AssessmentPayload): string {
+function assessmentHash(assessment: AssessmentPayload): string {
   return createHash("sha256").update(canonicalAssessment(assessment)).digest("hex");
 }
 
@@ -143,6 +144,7 @@ export async function recordAssessment(db: OrcaSupabase, ownerId: string, course
     if (screenError) return refuse("invalid-input", screenError);
     const linkError = await validateLinks(db, ownerId, context, assessment);
     if (linkError) return refuse("invalid-input", linkError);
+    if (!citesNewEvidence(assessment, { progress: context.state.learningProgress ?? null, cited: context.accumulator.adaptive?.citedEvidence ?? [] })) return refuse("no-new-evidence", NO_NEW_EVIDENCE);
     const last = context.accumulator.lastAt === null ? 0 : Date.parse(context.accumulator.lastAt) + 1;
     const at = new Date(Math.max(now().getTime(), last)).toISOString();
     const event: AssessmentEvent = { kind: "assessment", id: crypto.randomUUID(), at, courseId, objectiveId, topicId: context.topicId, source: options.source ?? "connector", sessionId: options.sessionId, policyVersion: 2, assessment };
@@ -159,6 +161,7 @@ export async function recordAssessment(db: OrcaSupabase, ownerId: string, course
     }
     const reply = data as { result?: AssessmentAccepted; error?: string } | null;
     if (reply?.error === "idempotency-conflict") return refuse("idempotency-conflict", "This idempotency key was used concurrently for a different assessment.");
+    if (reply?.error === "no-new-evidence") return refuse("no-new-evidence", NO_NEW_EVIDENCE);
     if (reply?.error === "stale-revision") return refuse("stale-revision", "New evidence arrived before this judgment was saved. Read course_state and reconsider it.");
     if (!reply?.result) throw new Error("Missing assessment receipt");
     return reply.result;

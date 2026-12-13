@@ -5,7 +5,7 @@
  * applyAnswer is the step; stateAt reads the result against the clock.
  */
 import { type Card, type Grade, Rating, type State, createEmptyCard, fsrs, generatorParameters } from "ts-fsrs";
-import { validateAssessment } from "./assessment.ts";
+import { evidenceKey, validateAssessment } from "./assessment.ts";
 import { flagStrength } from "./flags.ts";
 import type { AnswerEvent, AssessmentEvent, ConfusionEvent, EvidenceEvent, Help, MarkEvent, ObjectiveState, ObjectiveStatus, Outcome, ObjectiveRubric, SignalEvent, UnflagEvent, WorkEvent } from "./types.ts";
 
@@ -42,6 +42,13 @@ export const MASTERY_RULES = {
   rotationSince: "2026-11-05T00:00:00.000Z",
   /** A weak spot the student marked mastered (MarkEvent) gets its first spaced check this many days later (provisional; owner, 2026-11-22). */
   markedCheckDays: 7,
+  /**
+   * Adaptive policy, choice and exact answers in the app (owner, 2026-12-13): correct unaided answers
+   * to this many different questions on an objective, with no miss after the first, confirm mastery...
+   */
+  ruleConfirmQuestions: 2,
+  /** ...and the first of them sets learning progress to at least this. */
+  ruleFirstProgress: 50,
 } as const;
 
 /**
@@ -59,8 +66,10 @@ export const MASTERY_RULES = {
  * Version 6 (2026-12-13, owner): the student can un-flag a weak spot (UnflagEvent, applyUnflag).
  * Version 7: adaptive assessment events separate demonstrated understanding from retention. New
  * policy-2 attempts never grant quota-based mastery; historical unversioned attempts replay unchanged.
+ * Version 8 (2026-12-13, owner): app choice/exact answers confirm by rule (ruleConfirmQuestions,
+ * ruleFirstProgress); assessments remember the evidence they cited (citedEvidence).
  */
-export const RULES_VERSION = 7;
+export const RULES_VERSION = 8;
 
 /** Deterministic (no fuzz), day-based (no same-day learning steps; sessions are daily), capped at 60 days. */
 export const FSRS_PARAMETERS = Object.freeze(
@@ -168,7 +177,7 @@ const toStored = (c: Card): StoredCard => ({
 });
 
 /** Saved assessment state, derived solely from events and safe to cache in snapshots. */
-export interface AdaptiveAccumulator {
+interface AdaptiveAccumulator {
   progress: number | null;
   confirmed: boolean;
   pending: boolean;
@@ -183,6 +192,12 @@ export interface AdaptiveAccumulator {
   contraryRevision: number | null;
   retrievalRevisions: Record<string, number>;
   retrievalTimes: Record<string, string>;
+  /** Choice/exact app questions answered right, unaided, since the last miss (the rule's count). */
+  ruleQuestionIds: string[];
+  /** Keys (`evidenceKey`) of every piece of evidence an accepted assessment cited. */
+  citedEvidence: string[];
+  /** What last set progress or confirmation: a fixed rule, an assessment, or the student's own mark. */
+  progressBasis: "rule" | "assessment" | "mark" | null;
 }
 
 /** Everything the rules remember about one objective's history. Plain JSON, so it can be stored as a snapshot. */
@@ -336,7 +351,7 @@ function legacyProgress(acc: ObjectiveAccumulator, at: Date): number {
 }
 
 function adaptiveOf(acc: ObjectiveAccumulator, at: Date): AdaptiveAccumulator {
-  return acc.adaptive ?? { progress: acc.lastAt === null ? null : legacyProgress(acc, at), confirmed: acc.mastered && acc.inRotation, pending: false, rubric: null, assessmentId: null, assessmentAt: null, retrievalEventIds: [], reviewEnabled: !acc.mastered || acc.inRotation, sequence: 0, contraryRevision: acc.missPending || (acc.inRotation && !acc.mastered) ? 0 : null, retrievalRevisions: {}, retrievalTimes: {} };
+  return acc.adaptive ?? { progress: acc.lastAt === null ? null : legacyProgress(acc, at), confirmed: acc.mastered && acc.inRotation, pending: false, rubric: null, assessmentId: null, assessmentAt: null, retrievalEventIds: [], reviewEnabled: !acc.mastered || acc.inRotation, sequence: 0, contraryRevision: acc.missPending || (acc.inRotation && !acc.mastered) ? 0 : null, retrievalRevisions: {}, retrievalTimes: {}, ruleQuestionIds: [], citedEvidence: [], progressBasis: null };
 }
 
 function ensureOrdered(acc: ObjectiveAccumulator, e: Pick<EvidenceEvent, "id" | "at">): number {
@@ -354,9 +369,14 @@ function applyAdaptiveAttempt(acc: ObjectiveAccumulator, e: AnswerEvent | WorkEv
   const outcome = effectiveOutcome(e.outcome, e.help);
   const assisted = !unaidedAttempt(e);
   const card = capInterval(scheduler.next(acc.card === null ? createEmptyCard(new Date(t)) : toCard(acc.card), new Date(t), gradeOf({ outcome, assisted })).card, t);
+  // Choice and exact answers in the app are judged by a fixed rule, not a model (owner, 2026-12-13):
+  // prose answers wait for the grader's assessment, connector answers for the chat's.
+  const byRule = e.kind === "answer" && e.source !== "connector" && (e.grader === "choice" || e.grader === "exact");
+  const counted = adaptive.ruleQuestionIds ?? [];
+  const ruleQuestionIds = outcome !== "correct" ? [] : byRule && !assisted && !counted.includes(e.questionId) ? [...counted, e.questionId] : counted;
   const next: ObjectiveAccumulator = {
     ...acc, answered: acc.answered + 1, lastAt: e.at, card: toStored(card), markedByStudent: false,
-    adaptive: { ...adaptive, sequence, contraryRevision: outcome !== "correct" ? sequence : adaptive.contraryRevision, retrievalRevisions: { ...adaptive.retrievalRevisions, [e.id]: sequence }, retrievalTimes: { ...adaptive.retrievalTimes, [e.id]: e.at }, pending: true, retrievalEventIds: [...adaptive.retrievalEventIds, e.id], reviewEnabled: adaptive.reviewEnabled || outcome !== "correct" },
+    adaptive: { ...adaptive, sequence, contraryRevision: outcome !== "correct" ? sequence : adaptive.contraryRevision, retrievalRevisions: { ...adaptive.retrievalRevisions, [e.id]: sequence }, retrievalTimes: { ...adaptive.retrievalTimes, [e.id]: e.at }, pending: byRule ? adaptive.pending : true, retrievalEventIds: [...adaptive.retrievalEventIds, e.id], reviewEnabled: adaptive.reviewEnabled || outcome !== "correct", ruleQuestionIds },
   };
   if (outcome === "correct" && !assisted) next.verifiedUnaided = true;
   if (outcome !== "correct") next.inRotation = true;
@@ -371,6 +391,21 @@ function applyAdaptiveAttempt(acc: ObjectiveAccumulator, e: AnswerEvent | WorkEv
     next.missSessionId = null;
     next.checkDueAt = e.source === "deep-review" ? stretchedDue(card, t, MASTERY_RULES.deepReviewStretch) : card.due.toISOString();
     if (card.stability >= MASTERY_RULES.retireStabilityDays && next.spacedChecks >= MASTERY_RULES.retireAfterChecks) next.retired = true;
+  }
+  if (ruleQuestionIds.length > counted.length && !(adaptive.confirmed && acc.mastered)) {
+    if (ruleQuestionIds.length < MASTERY_RULES.ruleConfirmQuestions) {
+      next.adaptive = { ...next.adaptive!, progress: Math.max(adaptive.progress ?? 0, MASTERY_RULES.ruleFirstProgress), progressBasis: "rule" };
+      return next;
+    }
+    next.mastered = true;
+    next.mixedUp = false;
+    next.lastMissQuestion = null;
+    next.verifiedUnaided = true;
+    next.checkOpen = false;
+    next.missPending = false;
+    next.missSessionId = null;
+    if (!acc.mastered) next.checkDueAt = card.due.toISOString();
+    next.adaptive = { ...next.adaptive!, progress: 100, confirmed: true, pending: false, reviewEnabled: true, progressBasis: "rule" };
   }
   return next;
 }
@@ -387,11 +422,13 @@ export function applyAssessment(acc: ObjectiveAccumulator, e: AssessmentEvent): 
   if (linked.some((id) => !previous.retrievalEventIds.includes(id))) throw new Error(`Assessment ${e.id} references performance not applied to this objective`);
   const next: ObjectiveAccumulator = {
     ...acc, lastAt: e.at,
-    adaptive: { ...previous, sequence, progress: a.targetProgress ?? previous.progress, pending: a.targetProgress === null, rubric: a.rubric, assessmentId: e.id, assessmentAt: e.at },
+    adaptive: { ...previous, sequence, progress: a.targetProgress ?? previous.progress, pending: a.targetProgress === null, rubric: a.rubric, assessmentId: e.id, assessmentAt: e.at, citedEvidence: [...new Set([...(previous.citedEvidence ?? []), ...a.evidence.map(evidenceKey)])], progressBasis: a.targetProgress === null ? previous.progressBasis ?? null : "assessment" },
   };
   // An inconclusive assessment changes no supported judgment or retention state.
   if (a.targetProgress === null) return next;
-  const unchangedRubric = previous.rubric !== null && previous.rubric.version === a.rubric.version && previous.rubric.objective === a.rubric.objective && JSON.stringify(previous.rubric.criteria) === JSON.stringify(a.rubric.criteria);
+  // Field by field: a rubric read back from a jsonb snapshot has its keys in another order.
+  const sameCriteria = (x: ObjectiveRubric["criteria"], y: ObjectiveRubric["criteria"]) => x.length === y.length && x.every((c, i) => c.id === y[i].id && c.description === y[i].description && c.required === y[i].required);
+  const unchangedRubric = previous.rubric !== null && previous.rubric.version === a.rubric.version && previous.rubric.objective === a.rubric.objective && sameCriteria(previous.rubric.criteria, a.rubric.criteria);
   const preservesConfirmation = previous.confirmed && unchangedRubric && a.targetProgress === 100 && a.gaps.length === 0 && a.rubric.criteria.filter((c) => c.required).every((c) => a.judgments.some((j) => j.criterionId === c.id && j.verdict === "demonstrated"));
   next.adaptive!.confirmed = a.confirmed || preservesConfirmation;
   if (!a.confirmed) {
@@ -618,11 +655,11 @@ export function applyMark(acc: ObjectiveAccumulator, e: MarkEvent): ObjectiveAcc
     throw new Error(`Evidence ${e.id} is older than the last event applied to objective ${e.objectiveId}; rebuild its state from the log`);
   }
   const checkDue = acc.missPending || (acc.checkDueAt !== null && t >= Date.parse(acc.checkDueAt));
-  if (acc.mastered && !checkDue) return { ...acc, ...(acc.adaptive ? { adaptive: { ...acc.adaptive, progress: 100, confirmed: true, pending: false, reviewEnabled: true } } : {}), lastAt: e.at };
+  if (acc.mastered && !checkDue) return { ...acc, ...(acc.adaptive ? { adaptive: { ...acc.adaptive, progress: 100, confirmed: true, pending: false, reviewEnabled: true, progressBasis: "mark" as const } } : {}), lastAt: e.at };
   return {
     ...acc,
     lastAt: e.at,
-    ...(acc.adaptive ? { adaptive: { ...acc.adaptive, progress: 100, confirmed: true, pending: false, reviewEnabled: true } } : {}),
+    ...(acc.adaptive ? { adaptive: { ...acc.adaptive, progress: 100, confirmed: true, pending: false, reviewEnabled: true, progressBasis: "mark" as const } } : {}),
     inRotation: true,
     checkOpen: false,
     mastered: true,

@@ -16,6 +16,11 @@ export interface HistoryEntry {
   after: number;
   statusBefore: ObjectiveStatus;
   statusAfter: ObjectiveStatus;
+  /**
+   * Set when a choice/exact answer moved progress by the fixed rule rather than an assessment
+   * (rules v8): "first" (the first different question right) or "confirmed" (two different ones).
+   */
+  rule?: "first" | "confirmed";
 }
 
 /** Oldest first, in the same order replayObjective folds. */
@@ -29,9 +34,11 @@ export function objectiveHistory(objectiveId: string, events: readonly EvidenceE
   for (const { e, t } of mine) {
     const at = new Date(t);
     const was = stateAt(objectiveId, acc, at);
+    const before = acc.adaptive;
     acc = applyEvidence(acc, e, options);
     const now = stateAt(objectiveId, acc, at);
-    out.push({ event: e, before: masteryPercent(was), after: masteryPercent(now), statusBefore: was.status, statusAfter: now.status });
+    const ruled = e.kind === "answer" && acc.adaptive?.progressBasis === "rule" && (before?.progress !== acc.adaptive.progress || before?.confirmed !== acc.adaptive.confirmed || before?.progressBasis !== "rule");
+    out.push({ event: e, before: masteryPercent(was), after: masteryPercent(now), statusBefore: was.status, statusAfter: now.status, ...(ruled ? { rule: acc.adaptive!.confirmed ? "confirmed" as const : "first" as const } : {}) });
   }
   return out;
 }

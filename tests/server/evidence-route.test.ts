@@ -64,6 +64,8 @@ test("POST /api/evidence refuses work and signal events, claude-graded answers a
       ["a kind of mistake off the list", { kind: "answer", id, courseId: course, questionId: question, outcome: "partial", grader: "rubric", source: "quiz", sessionId: "s", errorType: "laziness" }],
       ["an answer too long to have been graded", { kind: "answer", id, courseId: course, questionId: question, outcome: "incorrect", grader: "exact", source: "quiz", sessionId: "s", response: "x".repeat(10_001) }],
       ["an empty answer", { kind: "answer", id, courseId: course, questionId: question, outcome: "incorrect", grader: "exact", source: "quiz", sessionId: "s", response: "   " }],
+      ["a grade id on a choice answer", { kind: "answer", id, courseId: course, questionId: question, outcome: "correct", grader: "choice", source: "quiz", sessionId: "s", gradeId: "b0000000-0000-4000-8000-000000000001" }],
+      ["a grade id that isn't an id", { kind: "answer", id, courseId: course, questionId: question, outcome: "correct", grader: "rubric", source: "quiz", sessionId: "s", gradeId: "mine" }],
       ["help other than a hint", { kind: "answer", id, courseId: course, questionId: question, outcome: "correct", grader: "choice", source: "quiz", sessionId: "s", help: "none" }],
     ];
     for (const [what, body] of refused) {
@@ -106,6 +108,9 @@ test("POST /api/evidence accepts an answer with its words, a rubric answer with 
       ["a self-marked answer with what was typed", { ...base, outcome: "correct", grader: "self", response: "the sign bit" }],
       ["a rubric answer with the grader's note", { ...base, outcome: "partial", grader: "rubric", response: "copy the top bit", errorType: "concept", graderNote: { feedback: "Close.", satisfied: ["copies the top bit"], misconception: null } }],
       ["an answer given after a hint", { ...base, outcome: "correct", grader: "choice", help: "hint" }],
+      ["a rubric answer with its grade id", { ...base, outcome: "correct", grader: "rubric", response: "copy the top bit", gradeId: "b0000000-0000-4000-8000-000000000001" }],
+      // An assessment the browser makes up is not part of the event: it's dropped, never recorded.
+      ["a rubric answer carrying an assessment of its own", { ...base, outcome: "correct", grader: "rubric", response: "copy the top bit", assessment: { targetProgress: 100, confirmed: true } }],
     ];
     // The request's log line (src/lib/server/log.ts) names the refusal and never carries what the student wrote.
     const lines: string[] = [];

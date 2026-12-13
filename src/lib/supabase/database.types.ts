@@ -289,6 +289,25 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"grade_assessments": {
+                  Row: {
+                    "course_id": string,"created_at": string,"help": string,"id": string,"judgment": NonNullable<Json>,"model": string,"objective_id": string,"outcome": string,"owner_id": string,"question_id": string,"response_hash": string,"revision": number
+                  }
+                  Insert: {
+                    "course_id": string,"created_at"?: string,"help": string,"id": string,"judgment": NonNullable<Json>,"model": string,"objective_id": string,"outcome": string,"owner_id": string,"question_id": string,"response_hash": string,"revision": number
+                  }
+                  Update: {
+                    "course_id"?: string,"created_at"?: string,"help"?: string,"id"?: string,"judgment"?: NonNullable<Json>,"model"?: string,"objective_id"?: string,"outcome"?: string,"owner_id"?: string,"question_id"?: string,"response_hash"?: string,"revision"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grade_assessments_course_id_owner_id_fkey"
+      columns: ["course_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "courses"
+      referencedColumns: ["id","owner_id"]
+    }
+                  ]
                 },"material_pages": {
                   Row: {
                     "material_id": string,"n": number,"owner_id": string,"source": string,"text": string

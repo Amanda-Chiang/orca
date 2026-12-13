@@ -91,6 +91,8 @@ export interface EventData {
   "grade.answer": Record<string, never>;
   "grade.fail": { model: string };
   "grade.lockout": { flaggedAnswers: number };
+  /** An app prose answer was saved but the grader's objective assessment wasn't (reason says why). */
+  "grade.assessment-dropped": Record<string, never>;
   "cram.enter": { via: "app" | "connector"; days: number | null; hoursTotal: number | null; materials: number | null };
   "cram.stop": { via: "app" | "connector"; daysIn: number | null };
   "exam.set": { via: "app" | "connector"; cramming: boolean; removed: boolean };

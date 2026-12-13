@@ -1428,10 +1428,23 @@ test("record_assessment rejects malformed and contradictory input before recordi
   const bad = ["{bad json", null, { ...base, courseId: "course" }, { ...base, objectiveId: "obj" }, { ...base, extra: true }, { ...base, assessment: { ...assessment(), extra: true } }, { ...base, assessment: { ...assessment(), targetProgress: 101 } }, { ...base, assessment: missingQuote }, { ...base, assessment: gaps }, { ...base, assessment: helped }, { ...base, assessment: linked }];
   for (const args of bad) { const r = await send(args); assert.equal(isError(r), true); assert.equal(text(r).code, "invalid-input"); assert.equal(text(r).recorded, undefined); }
   assert.equal(writes, 0);
-  for (const code of ["stale-revision", "idempotency-conflict", "unavailable"] as const) {
+  for (const code of ["stale-revision", "idempotency-conflict", "no-new-evidence", "unavailable"] as const) {
     tools.recordAssessment = async () => ({ code, error: code === "stale-revision" ? "Read course_state and reconsider." : "Retry the original payload or a new key.", status: code === "unavailable" ? 503 : 409, currentRevision: 7 });
     const r = await send(base); assert.equal(isError(r), true); assert.equal(text(r).code, code); assert.equal(text(r).currentRevision, 7); assert.equal(text(r).recorded, undefined);
   }
   tools.recordAssessment = async () => { throw new Error("private storage detail"); };
   const thrown = await send(base); assert.equal(isError(thrown), true); assert.equal(text(thrown).code, "unavailable"); assert.match(String(text(thrown).error), /exact payload/); assert.equal(text(thrown).recorded, undefined);
+});
+
+test("record_assessment tells the chat AI that progress moves only on new evidence, and passes the refusal on", async () => {
+  const { tools, COURSE, OBJ } = fakeTools();
+  const list = await handleRpc(rpc("tools/list"), tools, "s");
+  const description = (list.body as { result: { tools: Array<{ name: string; description: string }> } }).result.tools.find((t) => t.name === "record_assessment")?.description ?? "";
+  assert.match(description, /no-new-evidence/);
+  assert.match(description, /cite the student's new work or keep progress unchanged/);
+  tools.recordAssessment = async () => ({ code: "no-new-evidence", error: "Cite the new evidence or leave progress unchanged.", status: 409 });
+  const r = await handleRpc(call("record_assessment", { courseId: COURSE, objectiveId: OBJ, assessment: assessment() }), tools, "s");
+  assert.equal(isError(r), true);
+  assert.equal(text(r).code, "no-new-evidence");
+  assert.match(String(text(r).error), /new evidence/);
 });

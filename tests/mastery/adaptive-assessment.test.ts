@@ -48,8 +48,9 @@ test("100% after supported work can await independent confirmation without inven
   assert.equal(acc.card, null);
 });
 
-test("new policy answers never accumulate hidden question/day credit gates, while legacy replay remains unchanged", () => {
-  const events = [flag, answer(2), answer(3), answer(4), answer(5), answer(6)];
+test("new policy prose answers never accumulate hidden question/day credit gates, while legacy replay remains unchanged", () => {
+  // Choice and exact app answers confirm by their own fixed rule (tests/mastery/choice-rule.test.ts).
+  const events = [flag, ...[2, 3, 4, 5, 6].map((d) => answer(d, { grader: "rubric" }))];
   const modern = replayObjective("o", events, options);
   assert.equal(modern.mastered, false);
   assert.equal(modern.credit, 0);
@@ -116,7 +117,7 @@ test("unrelated linked assisted evidence cannot suppress a fresh direct independ
 
 test("misses mark reassessment and review need without a fixed deduction; explicit reassessment can explain a decline", () => {
   let acc = applyAssessment(EMPTY_ACCUMULATOR, assessment(1));
-  acc = applyAnswer(acc, answer(2, { outcome: "incorrect" }), options);
+  acc = applyAnswer(acc, answer(2, { outcome: "incorrect", grader: "rubric" }), options);
   let state = stateAt("o", acc, new Date(at(2)));
   assert.equal(state.status, "fading");
   assert.equal(state.assessmentPending, true);
@@ -245,4 +246,12 @@ test("an explained reassessment can confirm the objective from the same partial 
   const after = applyAssessment(before, { ...assessment(1, a), at: at(1, 13) });
   assert.equal(stateAt("o", after, new Date(at(1, 13))).status, "mastered");
   assert.equal(after.card?.reps, before.card?.reps);
+});
+
+test("a stored rubric read back with its keys in another order still counts as unchanged (keeps confirmation)", () => {
+  let acc = applyAssessment(EMPTY_ACCUMULATOR, assessment(1));
+  // As a jsonb snapshot returns it: object keys reordered.
+  acc = JSON.parse(JSON.stringify(acc, (_k, v) => (v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).reverse()) : v)));
+  acc = applyAssessment(acc, { ...assessment(2, { confirmed: false, idempotencyKey: "same" }), id: "assessment-2b" });
+  assert.equal(stateAt("o", acc, new Date(at(2))).status, "mastered");
 });

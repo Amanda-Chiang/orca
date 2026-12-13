@@ -103,6 +103,19 @@ alter table public.assessment_receipts enable row level security;
 create policy "own assessment receipts: read" on public.assessment_receipts for select to authenticated using (owner_id = (select auth.uid()));
 revoke insert, update, delete, truncate on public.assessment_receipts from anon, authenticated;
 
+-- The evidence an assessment cites, keyed as src/lib/mastery/assessment.ts evidenceKey compares it:
+-- the saved event, else the prompt and quote with case and spacing ignored. `supporting` keeps only
+-- evidence behind demonstrated or partial judgments.
+create function private.assessment_evidence_keys(a jsonb, supporting boolean) returns setof text
+language sql immutable set search_path = '' as $$
+  select coalesce('event:' || (e->>'eventId'), 'quote:' || btrim(regexp_replace(lower(e->>'prompt'), '\s+', ' ', 'g')) || E'\n' || btrim(regexp_replace(lower(e->>'quote'), '\s+', ' ', 'g')))
+  from jsonb_array_elements(a->'evidence') as e
+  where not supporting or exists (
+    select 1 from jsonb_array_elements(a->'judgments') as j
+    where j->>'verdict' in ('demonstrated','partial') and j->'evidenceIds' ? (e->>'id'))
+$$;
+revoke execute on function private.assessment_evidence_keys(jsonb, boolean) from public, anon, authenticated;
+
 create function public.record_assessment(owner uuid, event jsonb, accumulator jsonb, rules_version integer, expected_version integer, request_hash text, result jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare receipt public.assessment_receipts; written boolean; course uuid := (event->>'course_id')::uuid; objective uuid := (event->>'objective_id')::uuid; key text := event->'assessment'->>'idempotencyKey';
@@ -117,6 +130,15 @@ begin
   end if;
   if not exists(with recursive topics as (select t.id,t.review,t.merged_into,0 as depth from public.objectives o join public.topics t on t.id=o.topic_id where o.id=objective and o.owner_id=owner and o.course_id=course and o.review <> 'archived' and o.merged_into is null union all select t.id,t.review,t.merged_into,p.depth+1 from topics p join public.topics t on t.id=p.merged_into where p.depth<50 and t.owner_id=owner and t.course_id=course) select 1 from topics where merged_into is null and review <> 'archived' and id=(event->>'topic_id')::uuid) then raise exception 'No such live objective' using errcode='42501'; end if;
   if event->>'policy_version' <> '2' or event->'assessment'->'rubric'->>'objective' <> (select o.name from public.objectives o where o.id=objective) then raise exception 'Assessment objective mismatch' using errcode='22023'; end if;
+  -- A stale judgment is reported as stale before anything else is checked (record_evidence decides it atomically below).
+  if coalesce((select s.version from public.objective_state s where s.owner_id=owner and s.objective_id=objective),0) <> expected_version then return jsonb_build_object('error','stale-revision'); end if;
+  -- Progress moves only on new evidence (backstop for recordAssessment's check, which also follows merges).
+  if (event->'assessment'->>'confirmed')::boolean or (event->'assessment'->>'targetProgress' is not null and (event->'assessment'->>'targetProgress')::numeric is distinct from (select (s.accumulator->'adaptive'->>'progress')::numeric from public.objective_state s where s.owner_id=owner and s.objective_id=objective)) then
+    if not exists (
+      select 1 from private.assessment_evidence_keys(event->'assessment', true) as k(key)
+      where k.key not in (select private.assessment_evidence_keys(prior.assessment, false) from public.evidence_events prior where prior.owner_id=owner and prior.course_id=course and prior.objective_id=objective and prior.kind='assessment')
+    ) then return jsonb_build_object('error','no-new-evidence'); end if;
+  end if;
   written := public.record_evidence(owner,event,objective,accumulator,rules_version,expected_version);
   if not written then return jsonb_build_object('error','stale-revision'); end if;
   insert into public.assessment_receipts(owner_id,course_id,objective_id,idempotency_key,request_hash,event_id,result)
@@ -137,3 +159,25 @@ end;
 $$;
 revoke execute on function private.guard_assessment_receipt() from public,anon,authenticated;
 create trigger assessment_receipts_immutable before update or delete on public.assessment_receipts for each row execute function private.guard_assessment_receipt();
+
+-- What the app's prose grader judged about the objective, kept on the server until the answer it
+-- graded is recorded (POST /api/evidence reads and deletes it by grade id). The browser never sees or
+-- sends the judgment, only the id, so an assessment can't be client-authored. Service role only.
+create table public.grade_assessments (
+  id uuid primary key,
+  owner_id uuid not null references auth.users on delete cascade,
+  course_id uuid not null,
+  objective_id uuid not null,
+  question_id uuid not null,
+  response_hash text not null check (length(response_hash) = 64),
+  help text not null check (help in ('none','hint')),
+  outcome text not null check (outcome in ('correct','partial','incorrect')),
+  revision integer not null check (revision >= 0),
+  model text not null,
+  judgment jsonb not null check (jsonb_typeof(judgment) = 'object'),
+  created_at timestamptz not null default now(),
+  foreign key (course_id,owner_id) references public.courses(id,owner_id) on delete cascade
+);
+create index grade_assessments_owner_created on public.grade_assessments(owner_id, created_at);
+alter table public.grade_assessments enable row level security;
+revoke all on public.grade_assessments from anon, authenticated;

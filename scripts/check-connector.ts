@@ -681,6 +681,17 @@ async function objectiveAssessments(A: Student, link: string, courseId: string) 
   check("direct confirmation does not create a phantom weak point", !weak.isError && !weak.value.objectives?.some((o: { id: string }) => o.id === unflagged.id), weak.value.objectives);
   const summary = await tool(link, "course_state", { courseId, detail: "summary" });
   check("summary remains compact without objective lines", !summary.isError && summary.value.objectives === undefined, summary.value.objectives);
+
+  // Progress moves only on new evidence (owner, 2026-12-13).
+  const revisionNow = async () => (await tool(link, "course_state", { courseId, detail: "full", topicIds: [objective.topicId] })).value.objectives?.find((o: { id: string }) => o.id === objective.id)?.revision as number;
+  const reused = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, idempotencyKey: "reuse-cited-proof", expectedRevision: await revisionNow() } });
+  check("confirming again on evidence an earlier assessment cited is refused with no-new-evidence", reused.isError && reused.value.code === "no-new-evidence" && /new evidence/i.test(reused.value.error), reused.value);
+  const unchanged = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, idempotencyKey: "zero-change", expectedRevision: await revisionNow(), confirmed: false, rationale: "Nothing new: the earlier proof still stands." } });
+  check("an assessment that leaves progress unchanged is accepted on the same evidence", !unchanged.isError && unchanged.value.recorded === true && unchanged.value.progress === 100 && unchanged.value.status === "mastered", { recorded: unchanged.value.recorded, progress: unchanged.value.progress, status: unchanged.value.status, pending: unchanged.value.confirmationPending, error: unchanged.value.error });
+  const fresh = { ...assessment, idempotencyKey: "fresh-proof", expectedRevision: await revisionNow(), evidence: [{ ...assessment.evidence[0], prompt: "Simplify x + xy and explain.", quote: "x + xy = x: factor out x to get x(1 + y), and 1 + y is always one." }] };
+  const accepted2 = await tool(link, "record_assessment", { ...args, assessment: fresh });
+  const retried2 = await tool(link, "record_assessment", { ...args, assessment: fresh });
+  check("new evidence is accepted, and its exact retry returns the original receipt", !accepted2.isError && accepted2.value.recorded === true && !retried2.isError && retried2.value.event?.id === accepted2.value.event?.id, { accepted2: accepted2.value, retried2: retried2.value });
 }
 
 async function anotherStudentsLink(A: Student, B: Student, courseId: string, objectiveIds: string[]) {

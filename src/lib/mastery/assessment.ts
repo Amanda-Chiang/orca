@@ -51,3 +51,36 @@ export function validateAssessment(raw: unknown): { ok: true; assessment: Assess
   const parsed = AssessmentSchema.safeParse(raw);
   return parsed.success ? { ok: true, assessment: parsed.data } : { ok: false, error: parsed.error.issues.map((i) => i.message).join(" ") };
 }
+
+/** A short, stable, non-cryptographic digest (cyrb53): keys only need to tell evidence apart, and the fold runs in the browser too. */
+function digest(text: string): string {
+  let h1 = 0xdeadbeef ^ text.length;
+  let h2 = 0x41c6ce57 ^ text.length;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+const normal = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+
+/** What makes two cited pieces of evidence the same: the saved event, else the prompt and quote (case and spacing ignored). */
+export function evidenceKey(item: Pick<AssessmentPayload["evidence"][number], "eventId" | "prompt" | "quote">): string {
+  return item.eventId ? `event:${item.eventId}` : `quote:${digest(`${normal(item.prompt)}\n${normal(item.quote)}`)}`;
+}
+
+/**
+ * Progress moves only on new evidence (owner, 2026-12-13): an assessment that changes progress or
+ * confirms must ground a demonstrated or partial judgment in evidence no earlier accepted assessment
+ * of this objective cited. Same progress without confirming is always allowed.
+ */
+export function citesNewEvidence(assessment: AssessmentPayload, current: { progress: number | null; cited: readonly string[] }): boolean {
+  const moves = assessment.confirmed || (assessment.targetProgress !== null && assessment.targetProgress !== current.progress);
+  if (!moves) return true;
+  const cited = new Set(current.cited);
+  const supporting = new Set(assessment.judgments.filter((j) => j.verdict === "demonstrated" || j.verdict === "partial").flatMap((j) => j.evidenceIds));
+  return assessment.evidence.some((item) => supporting.has(item.id) && !cited.has(evidenceKey(item)));
+}

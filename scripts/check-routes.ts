@@ -230,6 +230,76 @@ async function dives(A: Student, B: Student, modelUrl: string) {
   check("A relinks a course with no topics: nothing added", relink.status === 200 && body<{ added: number }>(relink).added === 0, relink);
 }
 
+/**
+ * App prose answers (owner, 2026-12-13): the grade call also assesses the objective, kept on the
+ * server under a grade id; the answer posted with that id records it. Nothing the browser sends can
+ * author an assessment, and a judgment that doesn't fit leaves the answer saved and the objective pending.
+ */
+async function appAssessment(A: Student, B: Student, modelUrl: string) {
+  section("App prose answers: the grader's objective assessment (POST /api/grade → POST /api/evidence)");
+  await fakeScenario(modelUrl, {});
+  const course = await createCourse(A, "Assessed course");
+  const topic = randomUUID();
+  const [pending, mastered] = [randomUUID(), randomUUID()];
+  await seed("topics", { id: topic, owner_id: A.id, course_id: course, name: "Boolean algebra", review: "confirmed", sort_order: 0, pos_x: 0, pos_y: 0 });
+  await seed("objectives", [pending, mastered].map((id, i) => ({ id, owner_id: A.id, course_id: course, topic_id: topic, name: i ? "Explain absorption" : "Explain consensus", description: "", origin: "inferred", review: "confirmed" })));
+  const qs = [pending, pending, pending, mastered, mastered].map((objective, i) => ({ id: randomUUID(), owner_id: A.id, course_id: course, topic_id: topic, objective_id: objective, kind: "Short answer", topic_name: "Boolean algebra", prompt: `Explain this law (${i}).`, options: [], answer: -1, exact: null, rubric: { requiredIdeas: ["the covered term adds nothing"], acceptableAlternatives: [], knownMisconceptions: [] }, explanation: "The covered term adds nothing.", sort_order: i }));
+  await seed("questions", qs);
+  const words = "x + xy = x, because whenever xy is 1, x is already 1.";
+  const answer = (questionId: string, response = words, over: Record<string, unknown> = {}) => ({ kind: "answer", id: randomUUID(), courseId: course, questionId, outcome: "correct", grader: "rubric", source: "quiz", sessionId: "s-app", response, ...over });
+  const grade = async (questionId: string, response = words, extra: Record<string, unknown> = {}) => post("/api/grade", A, { questionId, response, ...extra });
+  const assessments = async (objective: string) => (await rows<{ id: string; assessment: { provenance?: { client?: string }; evidence: Array<{ eventId?: string; quote: string }>; confirmed: boolean } }>(`evidence_events?objective_id=eq.${objective}&kind=eq.assessment&select=id,assessment`));
+  const stateOf = async (objective: string) => body<{ objectives: Array<{ objectiveId: string; accumulator: { adaptive?: { progress: number | null; pending: boolean; confirmed: boolean } } }> }>(await get(`/api/state?course=${course}`, A)).objectives.find((o) => o.objectiveId === objective)?.accumulator.adaptive;
+
+  const byB = await post("/api/grade", B, { questionId: qs[0].id, response: words });
+  check("B can't grade A's question (404), so gets no grade id", byB.status === 404 && !("gradeId" in (byB.body as object)), byB);
+  const forged = await post("/api/evidence", A, { ...answer(qs[0].id), assessment: { targetProgress: 100, confirmed: true } });
+  const unknownId = await post("/api/evidence", A, answer(qs[1].id, words, { gradeId: randomUUID() }));
+  check("an assessment or an unknown grade id sent by the browser records no assessment; the answers are saved", forged.status === 201 && body<{ assessment: unknown }>(forged).assessment === null && unknownId.status === 201 && body<{ assessment: unknown }>(unknownId).assessment === null && (await assessments(pending)).length === 0, { forged, unknownId });
+  const onChoice = await post("/api/evidence", A, answer(qs[1].id, words, { grader: "choice", gradeId: randomUUID() }));
+  check("a grade id on an answer that isn't rubric-graded is a 400", onChoice.status === 400, onChoice);
+
+  const malformed = { criteria: [{ id: "whole", description: "Explain consensus", required: true }], judgments: [{ criterionId: "whole", verdict: "demonstrated", explanation: "Fine." }], targetProgress: 100, gaps: ["Still missing the reason"], rationale: "Contradictory.", confirmed: true };
+  await fakeScenario(modelUrl, { assessment: malformed });
+  const contradictory = await grade(qs[2].id);
+  check("a contradictory judgment (confirmed with gaps) still grades the answer, with no grade id", contradictory.status === 200 && body<{ outcome: string }>(contradictory).outcome === "correct" && !("gradeId" in (contradictory.body as object)), contradictory);
+  await fakeScenario(modelUrl, { assessment: { nonsense: true } });
+  const garbled = await grade(qs[2].id);
+  check("a malformed assessment part still grades the answer, with no grade id", garbled.status === 200 && !("gradeId" in (garbled.body as object)), garbled);
+  await fakeScenario(modelUrl, { fail: { step: "grade", status: 400 } });
+  const failed = await grade(qs[2].id);
+  check("a model error is the grade failure it always was: no grade, no grade id", failed.status >= 400 && !("gradeId" in (failed.body as object)), failed);
+  await fakeScenario(modelUrl, {});
+  const leftOut = await post("/api/evidence", A, answer(qs[2].id));
+  const waiting = await stateOf(pending);
+  check("the answer saved without an assessment leaves the objective's assessment pending, progress unknown", leftOut.status === 201 && waiting?.pending === true && waiting.progress === null && (await assessments(pending)).length === 0, waiting);
+
+  const graded = await grade(qs[3].id);
+  const gradeId = body<{ gradeId?: string }>(graded).gradeId;
+  check("A's first answer is graded and its assessment kept under a grade id", graded.status === 200 && typeof gradeId === "string", graded);
+  const other = await post("/api/evidence", A, answer(qs[3].id, "Something else entirely.", { gradeId }));
+  check("the grade id with different words saves the answer but not the assessment (and is used up)", other.status === 201 && body<{ assessment: unknown }>(other).assessment === null && (await assessments(mastered)).length === 0, other);
+  const again = await grade(qs[4].id, words, { hint: false });
+  const id2 = body<{ gradeId?: string }>(again).gradeId;
+  const recorded = await post("/api/evidence", A, answer(qs[4].id, words, { gradeId: id2 }));
+  const event = body<{ event: { id: string }; assessment: { kind: string } | null; snapshot: { accumulator: { adaptive?: { progress: number; confirmed: boolean } } } }>(recorded);
+  const [saved] = await assessments(mastered);
+  check("the answer with its grade id records the grader's assessment: progress 100, confirmed", recorded.status === 201 && event.assessment?.kind === "assessment" && event.snapshot.accumulator.adaptive?.progress === 100 && event.snapshot.accumulator.adaptive.confirmed === true, recorded);
+  check("the stored assessment quotes the saved answer, linked by its id, from orca-app", saved?.assessment.provenance?.client === "orca-app" && saved.assessment.evidence[0].eventId === event.event.id && saved.assessment.evidence[0].quote === words, saved);
+  const reused = await post("/api/evidence", A, answer(qs[4].id, words, { gradeId: id2 }));
+  check("a grade id is used once: a second answer with it records no second assessment", reused.status === 201 && body<{ assessment: unknown }>(reused).assessment === null && (await assessments(mastered)).length === 1, reused);
+  const [kept] = await rows<{ id: string }>(`grade_assessments?owner_id=eq.${A.id}&select=id`);
+  check("kept grader judgments are gone once used, and students can't read the table", kept === undefined && (await db(`/rest/v1/grade_assessments?select=id`, { token: A.token })).status >= 400, kept);
+  // Every drop is a stored warn line with its reason, and never the student's words (logs flush after the reply).
+  const want = ["assessment-invalid", "assessment-missing", "assessment-not-found", "assessment-mismatch"];
+  let logged: Array<{ reason: string | null; metadata: unknown }> = [];
+  for (let i = 0; i < 40 && !want.every((r) => logged.some((l) => l.reason === r)); i++) {
+    await new Promise((r) => setTimeout(r, 250));
+    logged = await rows<{ reason: string | null; metadata: unknown }>(`app_logs?user_id=eq.${A.id}&event=eq.grade.assessment-dropped&select=reason,metadata`);
+  }
+  check("each dropped assessment is logged with its reason code and without the student's words", want.every((r) => logged.some((l) => l.reason === r)) && !JSON.stringify(logged).includes("whenever xy is 1") && !JSON.stringify(logged).includes("Something else entirely"), logged.map((l) => l.reason));
+}
+
 async function studyTime(A: Student, B: Student, courseA: string) {
   section("Study timer (POST /api/study-timer)");
   const courseB = await createCourse(B, "B's course");
@@ -402,6 +472,7 @@ async function main() {
     await runs(A, B);
     await pasted(A, B, modelUrl);
     await dives(A, B, modelUrl);
+    await appAssessment(A, B, modelUrl);
     await studyTime(A, B, courseA);
     await usage(A);
     await clientLog(A, courseA);

@@ -164,7 +164,7 @@ export interface ConfusionEvent {
 }
 
 /** A course-grounded criterion. Rubric definitions are evidence, not per-learner course structure. */
-export interface AssessmentCriterion {
+interface AssessmentCriterion {
   id: string;
   description: string;
   required: boolean;
@@ -174,15 +174,15 @@ export interface ObjectiveRubric {
   objective: string;
   criteria: AssessmentCriterion[];
 }
-export type CriterionVerdict = "demonstrated" | "partial" | "not-demonstrated" | "unknown";
-export interface AssessmentJudgment {
+type CriterionVerdict = "demonstrated" | "partial" | "not-demonstrated" | "unknown";
+interface AssessmentJudgment {
   criterionId: string;
   verdict: CriterionVerdict;
   evidenceIds: string[];
   explanation: string;
 }
 /** The client's verbatim report; authenticity is not implied by structural validation. */
-export interface AssessmentEvidence {
+interface AssessmentEvidence {
   id: string;
   prompt: string;
   quote: string;

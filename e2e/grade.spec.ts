@@ -1,5 +1,5 @@
 import type { QuizQuestion } from "../src/lib/data";
-import { F, FIXTURE_STATE, type SeedState, admin, expect, ids, seedState, stored, test } from "./fixture";
+import { F, FIXTURE_STATE, type SeedState, admin, daysAgo, expect, ids, seedState, stored, struggled, test } from "./fixture";
 import { fakeCalls, fakeModel } from "./fake-model";
 
 /**
@@ -59,7 +59,8 @@ test("a prose answer is graded through the fake API against the stored rubric, k
   const direct = await page.request.post("/api/grade", { data: { questionId: G.prose, response: ANSWER } });
   expect(direct.status()).toBe(200);
   // The reply also names the kind of mistake (cram mode: `errorType`, null when the grader names none).
-  expect(await direct.json()).toEqual({ outcome: "partial", satisfied: ["Add one to the result"], misconception: null, feedback: "Half there: you forgot to invert.", errorType: null });
+  // gradeId: the objective assessment the same call made, kept on the server for the answer (2026-12-13).
+  expect(await direct.json()).toEqual({ outcome: "partial", satisfied: ["Add one to the result"], misconception: null, feedback: "Half there: you forgot to invert.", errorType: null, gradeId: expect.any(String) });
   expect(await fakeCalls()).toEqual(["grade"]);
 
   await page.goto(`/quiz/logic-e2e/${F.twosComplement}`);
@@ -74,6 +75,30 @@ test("a prose answer is graded through the fake API against the stored rubric, k
   await expect(page.getByText("Half there: you forgot to invert.")).toBeVisible();
   const state = await stored(page, student);
   expect(state.evidence).toEqual([expect.objectContaining({ kind: "answer", questionId: G.prose, objectiveId: F.convert, outcome: "partial", grader: "rubric" })]);
+});
+
+test("a prose answer in the app is assessed in the same grading call: after a reload the weak spot is mastered at 100%", async ({ page, student }) => {
+  await seedState(student, { ...STATE, evidence: [struggled(F.course, F.twosComplement, F.convert, daysAgo(1))] });
+  await fakeModel({});
+  await page.goto(`/quiz/logic-e2e/${F.twosComplement}`);
+  await page.getByPlaceholder(/One or two sentences/).fill("Invert every bit, then add one.");
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect.poll(async () => (await stored(page, student)).evidence.map((e) => e.kind)).toEqual(["confusion", "answer", "assessment"]);
+  // One model call graded the answer and assessed the objective.
+  expect(await fakeCalls()).toEqual(["grade"]);
+  const evidence = (await stored(page, student)).evidence;
+  const answer = evidence[1];
+  expect(evidence[2]).toMatchObject({ objectiveId: F.convert, assessment: { targetProgress: 100, confirmed: true, provenance: { client: "orca-app" }, evidence: [{ eventId: answer.id, quote: "Invert every bit, then add one." }] } });
+
+  await page.goto(`/course/logic-e2e/list`);
+  await page.reload();
+  await page.locator("[data-part=list-view]").selectOption("previous");
+  const row = page.locator("[data-part=weak-row]").first();
+  await expect(row).toHaveAttribute("data-status", "mastered");
+  await row.locator("[data-part=weak-row-history]").click();
+  const assessed = page.locator(`[data-part=history-objective][data-objective="${F.convert}"] [data-part=history-assessment]`);
+  await expect(assessed).toContainText("0% → 100%");
+  await expect(assessed).toContainText("Invert every bit, then add one.");
 });
 
 test("when grading fails nothing is recorded, and the student is told it wasn't counted", async ({ page, student }) => {
