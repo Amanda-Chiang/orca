@@ -69,7 +69,11 @@ test("connector requests require an edited note and reuse the feedback dialog", 
   await expect(note).toHaveValue("Request connector for ");
   await expect(note).toBeFocused();
   await expect(send).toBeDisabled();
-  await expect(dialog.getByRole("button", { name: "Good", exact: true })).toHaveCount(0);
+  await expect(dialog).toContainText("How is Orca working for you?");
+  await dialog.getByRole("button", { name: "Good", exact: true }).click();
+  await expect(send).toBeDisabled();
+  await dialog.getByRole("button", { name: "Not good", exact: true }).click();
+  await expect(send).toBeDisabled();
   for (const unchanged of ["", "   ", "Request connector for", "  request   connector FOR  "]) {
     await note.fill(unchanged);
     await expect(send).toBeDisabled();
@@ -79,7 +83,7 @@ test("connector requests require an edited note and reuse the feedback dialog", 
   await expect(send).toBeEnabled();
   await send.click();
   await expect(dialog.locator('[data-part="feedback-thanks"]')).toBeVisible();
-  expect(sent).toEqual([{ spot: "settings", rating: null, note: "Request connector for Obsidian", page: "/settings" }]);
+  expect(sent).toEqual([{ spot: "settings", rating: "down", note: "Request connector for Obsidian", page: "/settings" }]);
   await dialog.getByRole("button", { name: "Send another" }).click();
   await expect(note).toHaveValue("Request connector for ");
   await expect(send).toBeDisabled();
