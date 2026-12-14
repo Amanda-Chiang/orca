@@ -900,7 +900,7 @@ All 11 Figma screens are built. Where things live:
 - `docs/samples/ald/` — the real ALD decks for the extraction scorer, **not committed** (gitignored; removed from the
   history 2026-10-27 before the repo went public: course material isn't ours to publish; `docs/samples/README.md`).
   Tests use the generated stand-in deck `makeDeck()` in `tests/fixtures/pdf.ts`. `docs/OBJECTIVES-ALD.md` is the benchmark.
-- Deploy: Vercel (https://orca.us.com, the GoDaddy domain added 2026-11-10; https://orca-lake-omega.vercel.app still serves) builds `backend-implementation` (Production);
+- Deploy: Vercel (https://orca.us.com, the only address to use, e.g. for `ORCA_MCP_ORIGIN`) builds `backend-implementation` (Production);
   pushes to other branches get Preview deploys at most. **Nobody pushes there by hand any more:**
   `.github/workflows/deploy.yml` merges `main` into it (after pushing new migrations) whenever CI
   on `main` is green, so merging a PR into `main` is the deploy (`docs/SETUP-HOSTED.md` §5 lists
