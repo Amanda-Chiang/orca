@@ -33,7 +33,7 @@ Set up in Settings → Connections. Combine material sources, AI tutoring, and c
 
 | Connection | Use it when | Main capabilities |
 | --- | --- | --- |
-| Claude or ChatGPT | You study in chat | Read course context; create courses; grade/record work; manage settings, exams, and material; save next steps and recap progress. Make a connector link per app. |
+| Claude or ChatGPT | You study in chat | Read course context; create courses; grade/record work; manage settings, exams, and material; build topics and objectives from material added in chat, and change them only after you confirm; save next steps and recap progress. Make a connector link per app. |
 | Canvas / CourseWorks | Your professor posts coursework | Import syllabus, assignments, exam dates, and selected files; import again for new posts. |
 | Google Drive | Slides/notes live in Drive | Pick files or folder contents from Add material; Google documents become PDFs. |
 | Notion | You keep course notes in Notion | Share pages with the Notion integration, then select them to import as course material. |
