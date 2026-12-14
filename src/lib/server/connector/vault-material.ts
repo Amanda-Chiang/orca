@@ -9,7 +9,7 @@
  */
 import type { VaultMaterial } from "@/lib/connector/mcp";
 import type { ExamScope, MaterialType } from "@/lib/data";
-import { REPLY_CHARS, textWindow } from "@/lib/connector/text-window";
+import { REPLY_CHARS, jsonChars, textWindow } from "@/lib/connector/text-window";
 import { LIMITS } from "@/lib/limits";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
@@ -46,19 +46,22 @@ export async function vaultMaterial(db: OrcaSupabase, ownerId: string, courseId:
   if (pagesError || countError) throw new Error(`Couldn't read the material's pages: ${(pagesError ?? countError)!.message}`);
   const totalPages = count ?? 0;
   // Whole pages while they fit; a page that doesn't is the reply's last, in part when it's the first (nextChar says where it stops).
+  // The budget is the reply's JSON size: what the note, ids and each page's own fields take comes off it first.
+  const note = options.forMock ? "The student is sitting this timed: give the problems as written, no hints, then grade it and record each problem with log_evidence." : DO_NOT_REVEAL;
   const out: VaultMaterial["pages"] = [];
-  let budget = REPLY_CHARS;
+  let budget = REPLY_CHARS - jsonChars({ materialId, filename: material.filename, type: material.type, pages: [], nextPage: 1e6, nextChar: 1e7, totalPages, doNotReveal: true, note });
   let next: { nextPage: number; nextChar?: number } | null = null;
   for (const [i, p] of (pages ?? []).entries()) {
     const start = i === 0 && p.n === from ? (options.fromChar ?? 0) : 0;
-    const rest = p.text.length - start;
-    if (rest > budget && out.length) {
+    const frame = jsonChars({ n: p.n, text: "", fromChar: start }) + 1;
+    const rest = jsonChars(p.text.slice(start)) - 2;
+    if (rest + frame > budget && out.length) {
       next = { nextPage: p.n };
       break;
     }
-    const w = textWindow(p.text, start, budget);
+    const w = textWindow(p.text, start, budget - frame);
     out.push({ n: p.n, text: w.text, ...(start ? { fromChar: start } : {}) });
-    budget -= w.text.length;
+    budget -= frame + jsonChars(w.text) - 2;
     if (w.nextChar !== undefined) {
       next = { nextPage: p.n, nextChar: w.nextChar };
       break;
@@ -72,6 +75,6 @@ export async function vaultMaterial(db: OrcaSupabase, ownerId: string, courseId:
     ...(next ?? {}),
     totalPages,
     doNotReveal: true,
-    note: options.forMock ? "The student is sitting this timed: give the problems as written, no hints, then grade it and record each problem with log_evidence." : DO_NOT_REVEAL,
+    note,
   };
 }

@@ -2171,7 +2171,9 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         const size = JSON.stringify(state).length;
         if (size > REPLY_CHARS && detail !== "summary") {
           const summary = await tools.courseState(args.courseId, { detail: "summary", ...rest });
-          if (summary) return toolText({ ...summary, ...chatLine, detailNote: `Detail ${detail} is ${size} characters, more than one reply holds, so this is the summary: ask with topicIds, a few topics at a time, for their objectives' detail.` });
+          // The summary is the course without its objectives' lines; still too big, it says so too (never cut unsaid).
+          const summarySize = summary ? JSON.stringify(summary).length : 0;
+          if (summary) return toolText({ ...summary, ...chatLine, detailNote: `Detail ${detail} is ${size} characters, more than one reply holds, so this is the summary${summarySize > REPLY_CHARS ? ` (itself ${summarySize} characters, more than a chat client may show whole)` : ""}: ask with topicIds, a few topics at a time, for their objectives' detail.` });
         }
         return toolText({ ...state, ...chatLine, ...(size > REPLY_CHARS ? { detailNote: `This reply is ${size} characters, more than a chat client may show whole: ask with topicIds, a few topics at a time.` } : {}) });
       }

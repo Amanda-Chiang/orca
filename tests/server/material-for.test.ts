@@ -121,3 +121,23 @@ test("objectives whose quoted excerpts don't fit in one reply are named in moreO
   assert.deepEqual([...sent, ...(got.moreObjectiveIds ?? [])], ids, "every objective is either sent or named to ask again");
   assert.ok(got.objectives.every((o, i) => o.pieces.some((p) => "quoted" in p && p.text.includes(`MARK${i}`))));
 });
+
+test("one objective quoted in many far-apart places still fits one reply, as JSON: its excerpts keep less around each quote", async () => {
+  const marks = Array.from({ length: 10 }, (_, i) => `MARK${i} is taught "here"\n`);
+  const text = marks.map((m) => `${"line\n".repeat(4_000)}${m}`).join("");
+  const places = marks.map((m) => ({ locator: `chars ${text.indexOf(m)}–${text.indexOf(m) + m.length}`, excerpt: "" }));
+  const d = fakeDb({
+    courses: [{ id: COURSE, owner_id: OWNER, deleted_at: null }],
+    topics: [topicRow("t")],
+    objectives: [objectiveRow("q", [{ materialId: "N", materialType: "Typed notes", places }], { material_id: "N" })],
+    materials: [materialRow("N", { filename: "Notes", type: "Typed notes", stored_whole: true })],
+    material_pages: [{ owner_id: OWNER, material_id: "N", n: 1, text }],
+  });
+  const got = await materialFor(d as never, OWNER, COURSE, ["q"]);
+  assert.ok(got && !("error" in got));
+  assert.ok(JSON.stringify(got).length <= 60_000, `${JSON.stringify(got).length} characters as JSON`);
+  const [piece] = got.objectives[0].pieces;
+  assert.ok("quoted" in piece && marks.every((m) => piece.text.includes(m.trim())), "every quote is still there");
+  const past = await materialFor(d as never, OWNER, COURSE, [], { materialId: "N", fromChar: text.length + 1 });
+  assert.ok(past && "error" in past, "a fromChar past the end is refused, not echoed with no text");
+});
