@@ -118,6 +118,7 @@ export interface EventData {
   "connector.chat-touch": Record<string, never>;
   "connector.review-unreadable": Record<string, never>;
   "connector.edit-structure": { kind: "topics" | "objectives"; actions: string; index?: number; phase?: "preview" | "apply" };
+  "connector.add-questions": { sent: number; added?: number; refused?: number };
   "connector.add-topics": { topics?: number; created?: number; existing?: number; refused?: number; held?: number; anchored?: number; quoted?: number };
   "connector.feedback": { rating: "up" | "down" | null; chars: number };
   "connector.weak-spots": { created: number; newTopics?: number; existing?: number; refused?: number; flagErrors?: number; today?: number };
@@ -141,7 +142,7 @@ export const MILESTONES: ReadonlySet<EventName> = new Set<EventName>([
   "topup.finish", "dive.start", "dive.finish", "relink.finish", "cron.runs",
   "session.finish", "cram.enter", "cram.stop", "exam.set",
   "integration.connect", "integration.disconnect", "integration.token-replaced", "integration.import", "integration.session",
-  "connector.weak-spots", "connector.add-topics", "connector.edit-structure", "connector.feedback", "connector.chat", "connector.recap",
+  "connector.weak-spots", "connector.add-topics", "connector.add-questions", "connector.edit-structure", "connector.feedback", "connector.chat", "connector.recap",
 ]);
 
 /** The connector's real tool names; anything else a caller names is logged as "unknown". */

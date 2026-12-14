@@ -653,7 +653,7 @@ test("add_material takes material with pages page for page, under the student's 
   for (const [code, args] of refusals) {
     const reply = await send({ courseId: COURSE, type: "Lecture", ...args });
     assert.equal(isError(reply), true, JSON.stringify(args).slice(0, 100));
-    assert.deepEqual(seen.pop(), { kind: "tool-fail", tool: "add_material", outcome: "refused", code }, JSON.stringify(args).slice(0, 100));
+    assert.deepEqual(seen.pop(), { kind: "tool-fail", tool: "add_material", outcome: "refused", code, courseId: COURSE }, JSON.stringify(args).slice(0, 100));
   }
   assert.equal(materials.length, 4, "refused calls add nothing");
   const resend = String(text(await send({ courseId: COURSE, type: "Lecture", text: "[Slide 3]\nSPEC.\n[Slide 7]\nAmdahl." })).error);
@@ -663,7 +663,7 @@ test("add_material takes material with pages page for page, under the student's 
   // The server's own refusal keeps its code; the AI sees only the error.
   const other = await handleRpc(call("add_material", { courseId: "c0000000-0000-4000-8000-000000000009", type: "Lecture", pages: deck }), { ...tools, addMaterial: async () => ({ error: "No such course.", code: "no-course" }) }, "s", (o) => seen.push(o));
   assert.deepEqual(text(other), { error: "No such course." });
-  assert.deepEqual(seen.pop(), { kind: "tool-fail", tool: "add_material", outcome: "refused", code: "no-course" });
+  assert.deepEqual(seen.pop(), { kind: "tool-fail", tool: "add_material", outcome: "refused", code: "no-course", courseId: "c0000000-0000-4000-8000-000000000009" });
 });
 
 test("add_material takes pasted text or asks for an upload link, and holds back exam types by default", async () => {
@@ -1408,7 +1408,7 @@ test("chat_recap recaps the chat it's called in, this chat's course unless cours
   assert.deepEqual(recaps, [{ chatId: CHAT, courseId: undefined }, { chatId: CHAT, courseId: COURSE }, { chatId: CHAT, courseId: other }], "another course is a read, not refused by the chat's course; the tool answers for it");
   assert.equal(isError(elsewhere), true, "the tool's own refusal (no such course) is an error");
   assert.equal(text(elsewhere).error, "No such course.");
-  assert.deepEqual(seen.filter((o) => o.kind === "tool-fail"), [{ kind: "tool-fail", tool: "chat_recap", outcome: "refused", code: "no-course" }]);
+  assert.deepEqual(seen.filter((o) => o.kind === "tool-fail"), [{ kind: "tool-fail", tool: "chat_recap", outcome: "refused", code: "no-course", courseId: other }]);
   const off = fakeChats({ id: CHAT, courseId: null, off: true });
   const offReply = await handleRpc(call("chat_recap", { chatId: CHAT }), tools, "s", undefined, { chats: off.chats, client: null });
   assert.equal(isError(offReply), false, "a chat with Orca off can still see its recap");
@@ -1532,4 +1532,18 @@ test("material_for continueFrom reads on in a material sent whole; vault_materia
   for (const bad of [{ fromChar: 5 }, { fromPage: 1, fromChar: -2 }, { fromPage: 1, fromChar: "5" }]) {
     assert.equal(isError(await handleRpc(call("vault_material", { courseId: COURSE, materialId: MATERIAL, ...bad }), tools, "s")), true, JSON.stringify(bad));
   }
+});
+
+test("an argument a tool's schema doesn't list is refused before the tool runs, logged with its own code and the course", async () => {
+  const { tools, topicAdds, COURSE, TOPIC } = fakeTools();
+  const seen: RpcObservation[] = [];
+  const reply = await handleRpc(call("add_topics", { courseId: COURSE, topics: [{ topicId: TOPIC, objectives: [{ name: "Use a K-map" }] }], unexpected: true }), tools, "s", (o) => seen.push(o));
+  assert.equal(isError(reply), true);
+  assert.equal(text(reply).code, "unknown-argument");
+  assert.equal(topicAdds.length, 0, "nothing reached the tools");
+  assert.deepEqual(seen.find((o) => o.kind === "tool-fail"), { kind: "tool-fail", tool: "add_topics", outcome: "refused", code: "unknown-argument", courseId: COURSE });
+  // A handler's own refusal without a code is logged as invalid-input, never with the error's words.
+  const bad = await handleRpc(call("next_questions", { courseId: COURSE, count: "bad" }), tools, "s", (o) => seen.push(o));
+  assert.equal(isError(bad), true, "a count that isn't a whole number is refused, not defaulted");
+  assert.deepEqual(seen.at(-1), { kind: "tool-fail", tool: "next_questions", outcome: "refused", code: "invalid-input", courseId: COURSE });
 });

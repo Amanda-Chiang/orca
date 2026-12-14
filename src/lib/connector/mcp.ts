@@ -1483,6 +1483,7 @@ const TOOL_DEFS = [
         forMock: { type: "boolean", description: "true only when the student is sitting this exam timed now: the one case the reserved exam is returned." },
       },
       required: ["courseId", "materialId"],
+      dependentRequired: { fromChar: ["fromPage"] },
       additionalProperties: false,
     },
   },
@@ -1715,6 +1716,22 @@ function failure(id: RpcRequest["id"], code: number, message: string, status = 2
   return { status, body: { jsonrpc: "2.0", id: id ?? null, error: { code, message } } };
 }
 /** A tool's answer, or its refusal, as MCP content. */
+/**
+ * A refusal's stable code for the log, when the handler didn't pass one: the code Orca's own server answered
+ * with (`{ error, code }`, e.g. add_topics's `no-quote`), `no-course`, else `invalid-input` (the handler's
+ * own argument checks). Never the error's text, which can quote what the student sent.
+ */
+function refusalCode(content: ReadonlyArray<{ text: string }>): string {
+  try {
+    const v = JSON.parse(content[0]?.text ?? "{}") as { code?: unknown; error?: unknown };
+    if (typeof v.code === "string" && /^[a-z0-9-]{1,40}$/.test(v.code)) return v.code;
+    if (v.error === "No such course.") return "no-course";
+  } catch {
+    return "invalid-input";
+  }
+  return "invalid-input";
+}
+
 function toolText(value: unknown, isError = false) {
   return { content: [{ type: "text", text: JSON.stringify(value) }], isError };
 }
@@ -1958,7 +1975,7 @@ function parseQuestion(raw: unknown, i: number): { question: AddQuestion } | { e
 /** What the route logs about a message (2026-11-30): a client opening a session, a tool failing. */
 export type RpcObservation =
   | { kind: "session"; client: unknown }
-  | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown; code?: string }
+  | { kind: "tool-fail"; tool: unknown; outcome: "refused" | "threw"; error?: unknown; code?: string; courseId?: string }
   | { kind: "courses-fail"; step: "initialize" | "tools/list"; error: unknown }
   | { kind: "chat"; tool: unknown; how: ChatHow | RefusalCode; chatId: string | null }
   | { kind: "chat-course"; chatId: string; courseId: string | null }
@@ -2077,8 +2094,18 @@ export async function handleRpc(
           }
         }
         delete args.chatId;
+        const courseId = isUuid(args.courseId) ? { courseId: args.courseId } : {};
+        // The advertised schema is the contract (additionalProperties false): an argument it doesn't list is refused
+        // before anything runs, never ignored (a misspelt one would otherwise change what the call does unseen).
+        // (record_assessment and orca_help parse their arguments strictly themselves, with their own codes.)
+        const advertised = TOOLS.find((t) => t.name === name)?.inputSchema.properties as Record<string, unknown> | undefined;
+        const unknownArg = advertised && isObject(params.arguments) && name !== "record_assessment" && name !== "orca_help" ? Object.keys(args).find((k) => !(k in advertised)) : undefined;
+        if (unknownArg !== undefined) {
+          observe({ kind: "tool-fail", tool: params.name, outcome: "refused", code: "unknown-argument", ...courseId });
+          return result(req.id, toolText({ error: `${String(name)} doesn't take ${unknownArg.slice(0, 40)}; send only the arguments its schema lists.`, code: "unknown-argument" }, true));
+        }
         const out = await callTool({ ...params, arguments: args }, toolsAt(chat?.id ?? null, name), session, observe, chat);
-        if (out.isError && !out.threw) observe({ kind: "tool-fail", tool: params.name, outcome: "refused", ...(out.code ? { code: out.code } : {}) });
+        if (out.isError && !out.threw) observe({ kind: "tool-fail", tool: params.name, outcome: "refused", code: out.code ?? (advertised ? refusalCode(out.content) : "unknown-tool"), ...courseId });
         return result(req.id, { content: out.content, isError: out.isError });
       }
     default:
@@ -2126,7 +2153,9 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         return toolText({ recorded, objectiveId: saved.objectiveId, revision, progress, confirmationPending, assessmentPending, status });
       }
       case "course_state": {
+        if (args.detail !== undefined && args.detail !== "summary" && args.detail !== "weak" && args.detail !== "full") return toolText({ error: "detail is summary, weak or full." }, true);
         if (args.courseId === undefined) {
+          if (args.topicIds !== undefined || args.asOf !== undefined || args.detail !== undefined) return toolText({ error: "detail, topicIds and asOf go with a courseId; without one, course_state lists the courses." }, true);
           const [courses, preferences] = await Promise.all([tools.courses(), tools.preferences()]);
           return toolText({ courses, preferences, ...chatLine });
         }
@@ -2151,8 +2180,11 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         for (const k of ["objectiveIds", "topicIds"] as const) {
           if (args[k] !== undefined && (!Array.isArray(args[k]) || (args[k] as unknown[]).length > 20 || !(args[k] as unknown[]).every(isUuid))) return toolText({ error: `${k} is a list of up to 20 ids from course_state.` }, true);
         }
-        const count = typeof args.count === "number" && Number.isInteger(args.count) ? Math.min(5, Math.max(1, args.count)) : 1;
-        const write = args.write === undefined ? true : args.write === true;
+        // A count out of range is clamped (asking for 9 gets 5); one that isn't a whole number is refused, never defaulted.
+        if (args.count !== undefined && (typeof args.count !== "number" || !Number.isInteger(args.count))) return toolText({ error: "count is a whole number from 1 to 5." }, true);
+        if (args.write !== undefined && typeof args.write !== "boolean") return toolText({ error: "write is true or false." }, true);
+        const count = Math.min(5, Math.max(1, (args.count as number | undefined) ?? 1));
+        const write = (args.write as boolean | undefined) ?? true;
         const next = await tools.nextQuestions(args.courseId, { ...(args.objectiveIds !== undefined ? { objectiveIds: [...new Set(args.objectiveIds as string[])] } : {}), ...(args.topicIds !== undefined ? { topicIds: [...new Set(args.topicIds as string[])] } : {}), count, write });
         return next ? toolText(next) : toolText({ error: "No such course." }, true);
       }
@@ -2320,7 +2352,7 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
           let newTopic: WeakSpotInput["newTopic"];
           if (raw.newTopic !== undefined) {
             const t = raw.newTopic;
-            if (!isObject(t) || typeof t.name !== "string" || t.name.trim().length === 0 || t.name.length > COURSE_NAME_MAX || typeof t.summary !== "string" || t.summary.trim().length === 0 || t.summary.length > TOPIC_SUMMARY_CHARS) {
+            if (!isObject(t) || Object.keys(t).some((k) => k !== "name" && k !== "summary") || typeof t.name !== "string" || t.name.trim().length === 0 || t.name.length > COURSE_NAME_MAX || typeof t.summary !== "string" || t.summary.trim().length === 0 || t.summary.length > TOPIC_SUMMARY_CHARS) {
               return toolText({ error: `${at}.newTopic is { name (1 to ${COURSE_NAME_MAX} characters), summary (1 to ${TOPIC_SUMMARY_CHARS}) }.` }, true);
             }
             const name = await screenText(tools, t.name, COURSE_NAME_MAX, "topic name");
@@ -2438,7 +2470,7 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
           }
           if (raw.newTopic !== undefined) {
             const t = raw.newTopic;
-            if (!isObject(t) || typeof t.name !== "string" || t.name.trim().length === 0 || t.name.length > COURSE_NAME_MAX || typeof t.summary !== "string" || t.summary.trim().length === 0 || t.summary.length > TOPIC_SUMMARY_CHARS) {
+            if (!isObject(t) || Object.keys(t).some((k) => k !== "name" && k !== "summary") || typeof t.name !== "string" || t.name.trim().length === 0 || t.name.length > COURSE_NAME_MAX || typeof t.summary !== "string" || t.summary.trim().length === 0 || t.summary.length > TOPIC_SUMMARY_CHARS) {
               return toolText({ error: `${at}.newTopic is { name (1 to ${COURSE_NAME_MAX} characters), summary (1 to ${TOPIC_SUMMARY_CHARS}) }.` }, true);
             }
             const name = await screenText(tools, t.name, COURSE_NAME_MAX, "topic name");

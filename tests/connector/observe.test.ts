@@ -9,7 +9,7 @@ test("initialize reports the client; an unknown tool is a refused tool failure",
   await handleRpc({ jsonrpc: "2.0", id: 1, method: "initialize", params: { clientInfo: { name: "claude-ai", version: "1" } } }, tools, "s", (o) => seen.push(o));
   await handleRpc({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "drop_tables", arguments: {} } }, tools, "s", (o) => seen.push(o));
   assert.deepEqual(seen[0], { kind: "session", client: "claude-ai" });
-  assert.deepEqual(seen[1], { kind: "tool-fail", tool: "drop_tables", outcome: "refused" });
+  assert.deepEqual(seen[1], { kind: "tool-fail", tool: "drop_tables", outcome: "refused", code: "unknown-tool" });
 });
 
 test("a tool that throws is reported as threw, with the error", async () => {
