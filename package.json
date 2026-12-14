@@ -29,7 +29,10 @@
     "test:uploads:integration": "python3 scripts/test-staged-pipeline.py",
     "pipeline:uploads": "node --experimental-strip-types --import ./tests/support/register.mjs scripts/upload-pipeline.ts",
     "predev": "node scripts/prepare-pdf-worker.mjs",
-    "prebuild": "node scripts/prepare-pdf-worker.mjs"
+    "prebuild": "node scripts/prepare-pdf-worker.mjs",
+    "check:connector-contract": "node --experimental-strip-types --no-warnings scripts/connector-contract.ts",
+    "update:connector-contract": "node --experimental-strip-types --no-warnings scripts/connector-contract.ts --write",
+    "check:connector-discovery": "node --experimental-strip-types --no-warnings scripts/check-connector-discovery.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.131.0",
