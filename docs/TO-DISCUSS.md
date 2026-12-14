@@ -8,46 +8,22 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ### Adaptive learning progress: assumptions (2026-12-13)
 
-- **Who judges.** The chat AI judges in chats (prompted by the guide, its judgment saved, not checked by a second model);
-  Orca's grader judges prose answers in the same grading call; choice/exact answers use a fixed rule. Nothing judges a
-  self-marked answer (grading off or no key): it updates recall but never moves progress.
-- **The choice/exact rule.** 2 different questions right confirm; the first sets progress to at least 50. A partial
-  counts as a miss and resets the count. Dive and warm-up answers count (owner). A struggle flag lowers progress to
-  at most 50 and undoes the mastery without wiping the count; confirming again needs a right answer to a question
-  not answered before the flag (owner: "lower, not all the way"). A chat assessment that lowers progress doesn't
-  reset the count either: the next new question right after it can confirm.
-- **Unflagged and confirmed** reads as verified and is never due (owner: weak points first); a check-me flag opens
-  one check. A later miss puts it back in rotation as fading (still mastered, its check due now), where v1 showed
-  learning. Mixed-up is kept for new evidence (owner): misses on two different questions in a row, an answer seen first
-  counting as one, as in v1.
-- **Mid-session confirmation** skips the session's remaining questions on that objective (owner), in dives too; the
-  button reads Finish when nothing is left. Objectives already confirmed when the session opened are asked in full.
-- **Self-marked and chat answers** show no "Assessment pending" (owner); nothing judges a self-marked answer.
-- **No post-session top-up** for an objective the rule confirmed.
-- **A failed save of the grader's judgment** drops it (grade ids are single use); the answer stays.
-- **No new evidence, no move.** Applies to every assessment. The SQL backstop compares only the objective's own
-  assessment rows (it doesn't follow merges); the code check does.
-- **Stale on rebuild.** An app assessment is dropped as stale if the objective's snapshot was rebuilt between grading
-  and saving; the answer stays and the objective shows "Assessment pending".
-- **Evaluation cases** in `scripts/fixtures/assessment-cases.json` were drafted by Claude; they need an expert's review,
-  and no real-model run has been recorded yet.
-- **Grader output cap** rose from 1,024 to 3,000 tokens for grade calls that also assess.
-- **Pending expires.** "Assessment pending" shows for at most 10 minutes after a prose answer
-  (`MASTERY_RULES.assessmentWaitMs`); a judgment dropped in between stops showing rather than waiting forever.
-  Progress not judged yet shows "—", not 0%.
-- **Keeping a confirmation.** A confirmation made without a rubric (the choice rule, the student's mark) stands
-  under any later rubric while everything required is shown at 100 with no gaps, help aside; one made under a
-  rubric stands only under that rubric (a new version is a new scope). Taking a confirmation away needs new
-  evidence, like lowering progress.
-- **Lowering on a wrong answer.** A lower positive progress may rest on what earlier answers showed, so a
-  judgment with only not-demonstrated verdicts can set 30 after 50.
-- **The app grader** returns verdicts by criterion id when a rubric is stored (Orca keeps the rubric), and
-  writes criteria for the objective's full scope only when none is.
-- **Security screening** of assessments records events only for the student's quoted words, and only from
-  chats (app answers were screened when graded). Text that looks like instructions is still refused, so an
-  answer about prompt injection itself (e.g. a security course) can be refused, as notes are.
-- **Known, not fixed:** an assessment saved under a merged-away objective brings its rubric along on the
-  merge; receipts store the whole snapshot and its id lists grow with the objective's history.
+Contract and the owner's decisions: `docs/ADAPTIVE-PROGRESS.md`. Still open:
+
+- **Chat trust.** The chat AI's judgment is saved without a second check; the student controls the chat, so
+  "new evidence" there can't be proven new. The checks stop accidents and replays, not a determined student.
+- **Two judges disagree** on choice answers: the chat guide treats right picks as fragments, the app's rule
+  confirms on two.
+- **A miss after confirmation** puts an unflagged objective in rotation as fading (check due now), where v1
+  showed learning.
+- **Injection-looking answers are refused**, so an answer about prompt injection itself (a security course)
+  can be, as notes are.
+- **Dropped judgments.** A failed save, or a snapshot rebuilt between grading and saving, drops the grader's
+  judgment (grade ids are single use); the answer stays and the next written answer is new evidence.
+- **Evaluation cases** were drafted by Claude: they need an expert's review and a real-model run.
+- **Known, not fixed:** the SQL backstop doesn't follow merges (the code check does); an assessment saved
+  under a merged-away objective brings its rubric along; receipts store the whole snapshot and their id
+  lists grow with the objective's history.
 
 ### Connector chats and the recap: assumptions (2026-12-13)
 
