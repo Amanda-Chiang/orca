@@ -8,7 +8,7 @@
  * (src/lib/connector/confirm-token.ts); the same changes with that token apply.
  */
 import { hkdfSync } from "node:crypto";
-import { confirmToken, tokenMatches } from "@/lib/connector/confirm-token";
+import { checkToken, confirmToken, structureState } from "@/lib/connector/confirm-token";
 import type { EditResult } from "@/lib/connector/mcp";
 import { pendingReview } from "@/lib/course/review";
 import { applyTopicEdits, type TopicEdit } from "@/lib/course/topic-edits";
@@ -27,29 +27,37 @@ export const PREVIEW_NOTE =
   "Nothing has changed yet. Tell the student exactly these changes and ask whether to make them. Only after they say yes, " +
   "call again with the same changes and this confirmToken. If they change their mind, send the new changes without a token for a new preview.";
 
-export async function editStructure(db: OrcaSupabase, ownerId: string, courseId: string, kind: "topics" | "objectives", edits: TopicEdit[], token?: string): Promise<EditResult | { error: string }> {
+export async function editStructure(db: OrcaSupabase, ownerId: string, courseId: string, kind: "topics" | "objectives", edits: TopicEdit[], token?: string): Promise<EditResult | { error: string; code: string }> {
   const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
   const actions = edits.map((e) => e.action).join(",");
   const store = supabaseJobStore(db, ownerId);
   const loaded = await store.course(courseId);
   if (!loaded) {
     logEvent("warn", "connector.edit-structure", { ...logged, reason: "no-course", data: { kind, actions } });
-    return { error: "No such course." };
+    return { error: "No such course.", code: "no-course" };
   }
   const before = loaded.structure;
   const out = applyTopicEdits(before, edits);
   if ("refused" in out) {
     logEvent("warn", "connector.edit-structure", { ...logged, reason: out.refused.code, data: { kind, actions, index: out.refused.index } });
-    return { error: `Nothing was changed: change ${out.refused.index + 1} can't be made. ${out.refused.reason}` };
+    return { error: `Nothing was changed: change ${out.refused.index + 1} can't be made. ${out.refused.reason}`, code: out.refused.code };
   }
-  const subject = { ownerId, courseId, kind, edits };
+  // The token holds only for the course as the preview saw it: changed since, the student is asked again.
+  const subject = { ownerId, courseId, kind, edits, state: structureState(before) };
   if (token === undefined) {
     logEvent("info", "connector.edit-structure", { ...logged, data: { kind, actions, phase: "preview" } });
     return { preview: out.done, confirmToken: confirmToken(confirmKey(), subject), note: PREVIEW_NOTE };
   }
-  if (!tokenMatches(confirmKey(), subject, token)) {
-    logEvent("warn", "connector.edit-structure", { ...logged, reason: "token-mismatch", data: { kind, actions } });
-    return { error: "Nothing was changed: that confirmToken isn't for these changes. Send the changes without a token for a new preview, and ask the student again." };
+  const checked = checkToken(confirmKey(), subject, token);
+  if (checked !== "ok") {
+    logEvent("warn", "connector.edit-structure", { ...logged, reason: `token-${checked}`, data: { kind, actions } });
+    return {
+      error:
+        checked === "expired"
+          ? "Nothing was changed: that confirmToken has expired (a preview holds 30 minutes). Send the changes without a token for a new preview, and ask the student again."
+          : "Nothing was changed: that confirmToken isn't for these changes, or the course's topics or objectives changed since the preview. Send the changes without a token for a new preview, and ask the student again.",
+      code: `token-${checked}`,
+    };
   }
   const rows = structureRows(before, { ...before, ...out.after });
   // Confirming what's already confirmed changes no row: nothing to save.

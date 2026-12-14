@@ -27,6 +27,7 @@ export function locatorChars(locator: string): [number, number] | null {
   return to > from ? [from, to] : null;
 }
 
+/** One character (a code point) as it's matched. */
 function fold(c: string): string {
   if (/\s/.test(c)) return " ";
   if (/[‘’‚‛′`]/.test(c)) return "'";
@@ -35,17 +36,28 @@ function fold(c: string): string {
   return c.toLowerCase();
 }
 
-/** The text folded for matching, and where each folded character came from in the original. */
-function folded(text: string): { s: string; at: number[] } {
+/**
+ * The text folded for matching, and for each folded UTF-16 unit where its character starts (`at`) and ends
+ * (`end`) in the original. A character can fold to several units ("İ" lowercases to "i" and a combining dot)
+ * and a character can be two units (an emoji): every unit maps back to its whole original character.
+ */
+function folded(text: string): { s: string; at: number[]; end: number[] } {
   let s = "";
   const at: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const c = fold(text[i]);
-    if (c === " " && (s.length === 0 || s.endsWith(" "))) continue;
-    s += c;
-    at.push(i);
+  const end: number[] = [];
+  for (let i = 0; i < text.length; ) {
+    const ch = String.fromCodePoint(text.codePointAt(i)!);
+    const c = fold(ch);
+    if (!(c === " " && (s.length === 0 || s.endsWith(" ")))) {
+      s += c;
+      for (let k = 0; k < c.length; k++) {
+        at.push(i);
+        end.push(i + ch.length);
+      }
+    }
+    i += ch.length;
   }
-  return { s, at };
+  return { s, at, end };
 }
 
 /** Where the quote is in the text (its first occurrence), as [from, to) character offsets; null when it isn't there. */
@@ -55,7 +67,9 @@ export function findQuote(text: string, quote: string): { from: number; to: numb
   const t = folded(text);
   const i = t.s.indexOf(q);
   if (i < 0) return null;
-  return { from: t.at[i], to: t.at[i + q.length - 1] + 1 };
+  const from = t.at[i];
+  const to = t.end[i + q.length - 1];
+  return Number.isInteger(from) && Number.isInteger(to) && from >= 0 && to > from && to <= text.length ? { from, to } : null;
 }
 
 /** Back to the nearest whitespace within a short reach, so a window doesn't start or end mid-word. */

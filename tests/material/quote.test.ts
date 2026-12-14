@@ -28,3 +28,11 @@ test("the excerpt is the text around each place, overlapping windows joined and 
   assert.ok(out.indexOf("FIRST") < out.indexOf("SECOND") && out.indexOf("SECOND") < out.indexOf("THIRD"));
   assert.equal(excerptAround("short text", [[0, 5]]), "short text");
 });
+
+test("a character that folds to several units, or is two units, keeps every offset on the original text", () => {
+  const text = "İ Energy is conserved throughout a closed system. 😀 İstanbul, the end of the line.";
+  assert.deepEqual(findQuote(text, "Energy is conserved throughout a closed system."), { from: 2, to: 49 });
+  const inside = findQuote(text, "😀  İSTANBUL, the end of the line");
+  assert.ok(inside);
+  assert.equal(text.slice(inside.from, inside.to), "😀 İstanbul, the end of the line");
+});

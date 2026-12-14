@@ -655,6 +655,15 @@ async function reviewAndTimer(A: Student, link: string, courseId: string) {
   const renamed = await edit("edit_topics", [{ action: "rename", topicId: topic.id, name: "Boolean algebra basics" }]);
   const [named] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
   check("edit_topics renames a topic", !renamed.isError && named?.name === "Boolean algebra basics", { reply: renamed.value, named });
+  // A token holds only for the course its preview saw: replayed after another change, the student is asked again.
+  const toAway = [{ action: "rename", topicId: topic.id, name: "Renamed" }];
+  const firstPreview = await tool(link, "edit_topics", { courseId, changes: toAway });
+  await tool(link, "edit_topics", { courseId, changes: toAway, confirmToken: firstPreview.value.confirmToken });
+  await edit("edit_topics", [{ action: "rename", topicId: topic.id, name: "Later" }]);
+  const replayed = await tool(link, "edit_topics", { courseId, changes: toAway, confirmToken: firstPreview.value.confirmToken });
+  const [afterReplay] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
+  check("a token replayed after the course changed is refused and changes nothing", replayed.isError && /changed since the preview/.test(String(replayed.value.error)) && afterReplay?.name === "Later", { reply: replayed.value, afterReplay });
+  await edit("edit_topics", [{ action: "rename", topicId: topic.id, name: "Boolean algebra basics" }]);
   const refused = await edit("edit_topics", [{ action: "rename", topicId: topic.id, name: "Half applied" }, { action: "confirm", topicId: randomUUID() }]);
   const [still] = await rows<{ name: string }>(`topics?id=eq.${topic.id}&select=name`);
   check("a list with one change that can't be made changes nothing", refused.isError && /change 2/.test(String(refused.value.error)) && still?.name === "Boolean algebra basics", { reply: refused.value, still });
