@@ -210,7 +210,7 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   before the chat and now, what it added and changed (labelled), timer minutes; every read pages past PostgREST's 1,000
   rows and the rest is counted into `more`. The `study-session-recap` prompt asks for it. `session_id` stays
   `connector:<day>` because the mastery rules read it. Assumptions in `docs/TO-DISCUSS.md`.
-- **Since 2026-12-13: courses built by the chat, and confirmed edits** (owner; connector v0.10, twenty-five tools, no
+- **Since 2026-12-13: courses built by the chat, and confirmed edits** (owner; connector v0.12 (v0.11 is main's record_assessment), twenty-seven tools, no
   migration). **Orca's model builds nothing from material added in the chat:** `add_material` (text or pages) stores the
   material and its pages and starts no upload job (`addTextMaterial` `build: false`); its reply tells Claude to build.
   `add_topics` is how the chat builds (`src/lib/server/connector/add-topics.ts`): each new or existing topic with all its
