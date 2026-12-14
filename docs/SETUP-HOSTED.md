@@ -143,6 +143,14 @@ environment variable, say): Actions → Deploy → Run workflow. It needs these 
 | `VERCEL_PROJECT_ID` | the project's id (`prj_…`; Project → Settings → General) |
 | `SUPABASE_ACCESS_TOKEN` | a personal access token from supabase.com/dashboard/account/tokens |
 | `SUPABASE_DB_PASSWORD` | the project's database password (Supabase → Connect → "Reset database password" if lost) |
+| `ORCA_MCP_CHECK_TOKEN` | token component of a connector link belonging to a dedicated empty test account; never the full URL |
+
+Also set the repository variable `ORCA_MCP_ORIGIN` to the canonical production origin
+(`https://orca.us.com`, no path). The deploy workflow validates these MCP settings before migrations,
+pins deployment to the CI-approved source commit, and checks the complete production tool catalog
+after publication. Missing configuration blocks deployment; a failed post-deploy check marks the
+workflow failed without rolling back SQL. See [MCP releases](MCP-RELEASE.md) for setup, schema tests,
+and the separate ChatGPT connector refresh check.
 
 Without the three Vercel secrets nothing deploys (the run fails first and says why). The two
 Supabase ones are set (since 2026-10-27); without them, a change that adds a migration isn't

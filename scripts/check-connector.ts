@@ -30,6 +30,8 @@
  *
  *   npm run check:connector                                   # local stack; starts next dev + fake model
  */
+import { CATALOG_SHA256, CONNECTOR_CONTRACT, compareContract, type ConnectorContract } from "../src/lib/connector/contract.ts";
+import { RELEASE } from "../src/lib/release.ts";
 import type { AssessmentPayload } from "../src/lib/mastery/types.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -41,6 +43,21 @@ const body = <T>(r: Reply) => r.body as T;
 
 let rpcId = 0;
 const rpc = (path: string, method: string, params?: unknown) => api(path, { method: "POST", body: { jsonrpc: "2.0", id: ++rpcId, method, ...(params === undefined ? {} : { params }) } });
+
+/** Each valid connection discovers its complete contract before the functional flows use it. */
+const catalogs = new Map<string, ConnectorContract>();
+async function discover(path: string) {
+  const initialized = await rpc(path, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "orca-contract-test", version: "1" } });
+  const listed = await rpc(path, "tools/list");
+  const prompts = await rpc(path, "prompts/list");
+  const init = body<{ result: Pick<ConnectorContract, "serverInfo" | "instructions"> }>(initialized).result;
+  const contract = { ...init, tools: body<{ result: Pick<ConnectorContract, "tools"> }>(listed).result?.tools, prompts: body<{ result: Pick<ConnectorContract, "prompts"> }>(prompts).result?.prompts };
+  const differences = compareContract(CONNECTOR_CONTRACT, contract);
+  check("authenticated discovery exposes the complete source contract", initialized.status === 200 && listed.status === 200 && prompts.status === 200 && differences.length === 0, differences);
+  check("discovery identifies the build and static catalog on every response", [initialized, listed, prompts].every((r) => r.headers.get("x-orca-release") === (RELEASE ?? "local") && r.headers.get("x-orca-catalog-sha256") === CATALOG_SHA256), "");
+  if (differences.length) throw new Error(`Discovery must pass before exercising tools: ${differences.join("; ")}`);
+  catalogs.set(path, contract);
+}
 
 interface ToolReply {
   status: number;
@@ -58,6 +75,16 @@ interface ToolOptions {
   meta?: Record<string, unknown>;
 }
 async function send(path: string, name: string, args: Record<string, unknown>, opts: ToolOptions = {}): Promise<ToolReply> {
+  const advertised = catalogs.get(path)?.tools;
+  const definition = CONNECTOR_CONTRACT.tools.find((t) => t.name === name);
+  if (advertised && definition) {
+    const schema = advertised.find((t) => t.name === name)?.inputSchema as { properties?: Record<string, unknown> } | undefined;
+    if (!schema) throw new Error(`Tool is implemented but not advertised: ${name}`);
+    const source = definition.inputSchema as { properties: Record<string, unknown> };
+    for (const key of Object.keys(args)) {
+      if (key in source.properties && !(key in (schema.properties ?? {}))) throw new Error(`Argument is implemented but not advertised: ${name}.${key}`);
+    }
+  }
   const r = await rpc(path, "tools/call", { name, arguments: args, ...(opts.meta ? { _meta: opts.meta } : {}) });
   const result = body<{ result?: { content: Array<{ text: string }>; isError?: boolean } }>(r).result;
   return { status: r.status, isError: result?.isError ?? true, requestId: r.headers.get("x-request-id"), value: result ? JSON.parse(result.content[0].text) : r.body };
@@ -89,7 +116,9 @@ let linkNo = 0;
 async function mintLink(student: Student, name = `Link ${++linkNo}`): Promise<string> {
   const minted = await api("/api/connector", { method: "POST", token: student.token, body: { name } });
   if (minted.status !== 201) throw new Error(`Setup: couldn't mint a connector link: ${JSON.stringify(minted)}`);
-  return new URL(body<{ url: string }>(minted).url).pathname;
+  const path = new URL(body<{ url: string }>(minted).url).pathname;
+  await discover(path);
+  return path;
 }
 
 async function until<T>(what: string, read: () => Promise<T>, done: (v: T) => boolean, ms = 90_000): Promise<T> {
@@ -143,6 +172,8 @@ async function linkLifecycle(A: Student, B: Student): Promise<string> {
   check("a name is stored trimmed", chatgpt.link.name === "ChatGPT", chatgpt.link);
   const stored = await rows<{ token_hash: string }>(`connector_tokens?owner_id=eq.${A.id}&select=*`);
   check("only hashes of the tokens are stored", stored.length === 2 && ![claudePath, chatgptPath].some((p) => JSON.stringify(stored).includes(p.split("/").pop()!)), stored.length);
+  await discover(claudePath);
+  await discover(chatgptPath);
   const both = await listed(A);
   check("Settings lists both, newest first, by name and never by URL", both.connected && both.links.map((l) => l.name).join() === "ChatGPT,Claude" && !JSON.stringify(both).includes("/api/mcp/"), both);
   const init = await rpc(claudePath, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude", version: "1" } });
@@ -775,7 +806,7 @@ async function chatgptStyleClient(C: Student) {
   check("notifications get 202 and no body", note.status === 202 && note.body === "", note);
   const list = await rpc(link, "tools/list");
   const tools = body<{ result: { tools: Array<{ name: string; description: string; inputSchema: { type: string; properties?: object } }> } }>(list).result?.tools ?? [];
-  check("every tool has a name, a description and an object input schema", tools.length >= 14 && tools.every((t) => /^[a-z_]+$/.test(t.name) && t.description.length > 0 && t.inputSchema?.type === "object"), tools.map((t) => t.name));
+  check("every source tool and complete argument schema is exposed to a strict client", compareContract(CONNECTOR_CONTRACT, { ...CONNECTOR_CONTRACT, tools }).length === 0 && tools.every((t) => /^[a-z_]+$/.test(t.name) && t.description.length > 0 && t.inputSchema?.type === "object"), tools.map((t) => t.name));
   check("the tool names are unique", new Set(tools.map((t) => t.name)).size === tools.length, "");
   const batch = await api(link, { method: "POST", body: [{ jsonrpc: "2.0", id: 1, method: "ping" }] });
   check("a JSON-RPC batch is refused as a malformed message (400)", batch.status === 400, batch);

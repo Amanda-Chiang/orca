@@ -1,5 +1,7 @@
 import { dayKeyIn } from "@/lib/mastery/objective-state";
 import { handleRpc } from "@/lib/connector/mcp";
+import { CATALOG_SHA256 } from "@/lib/connector/contract";
+import { RELEASE } from "@/lib/release";
 import { connectorTools } from "@/lib/server/connector";
 import { chatStore } from "@/lib/server/connector/chats";
 import { studentForToken } from "@/lib/server/connector/links";
@@ -30,7 +32,10 @@ const HEADERS = { ...NO_STORE, "content-type": "application/json" };
 const KNOWN_TOOLS: readonly unknown[] = CONNECTOR_TOOLS;
 /** A tool name the caller sent, as logged: one of Orca's, else "unknown" (the name is caller-supplied). */
 const knownTool = (t: unknown) => (KNOWN_TOOLS.includes(t) ? String(t) : "unknown");
-const json = (status: number, body: unknown) => new Response(body === null ? null : JSON.stringify(body), { status, headers: HEADERS });
+const json = (status: number, body: unknown) => new Response(body === null ? null : JSON.stringify(body), {
+  status,
+  headers: status < 300 ? { ...HEADERS, "x-orca-release": RELEASE ?? "local", "x-orca-catalog-sha256": CATALOG_SHA256 } : HEADERS,
+});
 
 export async function POST(request: Request, context: RouteContext<"/api/mcp/[token]">) {
   const { token } = await context.params;

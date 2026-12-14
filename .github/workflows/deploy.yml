@@ -28,6 +28,9 @@ name: Deploy
 # With these two the job code in src/trigger/ is deployed to Trigger.dev's prod environment on
 # every deploy (docs/SETUP-HOSTED.md §2); without them that step is skipped and production keeps
 # running jobs inline (ORCA_JOBS on Vercel decides which the site uses).
+# MCP verification also requires ORCA_MCP_CHECK_TOKEN (secret, dedicated empty test account)
+# and ORCA_MCP_ORIGIN (variable, canonical HTTPS origin). Missing configuration blocks deployment
+# before migrations; failed post-deploy verification fails this workflow without rolling back SQL.
 on:
   workflow_run:
     workflows: [CI]
@@ -57,23 +60,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event.workflow_run.head_sha || 'main' }}
           fetch-depth: 0
 
       - name: The commit being deployed
         id: release
-        run: echo "sha=$(git rev-parse --short origin/main)" >> "$GITHUB_OUTPUT"
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: What main adds to production
         id: diff
         run: |
           git fetch origin backend-implementation
-          if git merge-base --is-ancestor origin/main origin/backend-implementation; then
+          if git merge-base --is-ancestor ${{ steps.release.outputs.sha }} origin/backend-implementation; then
             echo "Production already has everything on main; nothing to deploy."
             echo "nothing=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          migrations=$(git diff --name-only --diff-filter=A origin/backend-implementation...origin/main -- supabase/migrations | tr '\n' ' ')
+          migrations=$(git diff --name-only --diff-filter=A origin/backend-implementation...${{ steps.release.outputs.sha }} -- supabase/migrations | tr '\n' ' ')
           echo "migrations=$migrations" >> "$GITHUB_OUTPUT"
           echo "New migrations: ${migrations:-none}"
 
@@ -89,6 +92,28 @@ jobs:
         run: |
           echo "::error::main adds migrations (${{ steps.diff.outputs.migrations }}) but SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD aren't set as repository secrets, so they can't be pushed from here. Either add the secrets (see the comment at the top of .github/workflows/deploy.yml) and rerun this workflow, or run 'npx supabase db push' on main yourself and then rerun it."
           exit 1
+
+      - uses: actions/setup-node@v4
+        if: steps.diff.outputs.nothing != 'true' || github.event_name == 'workflow_dispatch'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install and verify the approved MCP contract
+        if: steps.diff.outputs.nothing != 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check:connector-contract
+          cp docs/mcp-contract.json "$RUNNER_TEMP/orca-approved-mcp-contract.json"
+
+      # Required before migrations or deployment; this never calls production or prints the token.
+      - name: Validate production MCP check configuration
+        if: steps.diff.outputs.nothing != 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          ORCA_MCP_ORIGIN: ${{ vars.ORCA_MCP_ORIGIN }}
+          ORCA_MCP_CHECK_TOKEN: ${{ secrets.ORCA_MCP_CHECK_TOKEN }}
+          ORCA_EXPECTED_RELEASE: ${{ steps.release.outputs.sha }}
+        run: npm run check:connector-discovery -- --config-only
 
       - uses: supabase/setup-cli@v1
         if: steps.diff.outputs.nothing != 'true' && env.HAVE_SUPABASE_SECRETS == 'true'
@@ -107,19 +132,12 @@ jobs:
           # --yes: the CLI (since late 2026) asks to confirm before applying and can't on a runner.
           supabase db push --linked --yes
 
-      - uses: actions/setup-node@v4
-        if: steps.diff.outputs.nothing != 'true' || github.event_name == 'workflow_dispatch'
-        with:
-          node-version: 24
-          cache: npm
-
       - name: Deploy the job code to Trigger.dev (prod)
         if: steps.diff.outputs.nothing != 'true' && env.HAVE_TRIGGER_SECRETS == 'true'
         env:
           TRIGGER_ACCESS_TOKEN: ${{ secrets.TRIGGER_ACCESS_TOKEN }}
           TRIGGER_PROJECT_REF: ${{ secrets.TRIGGER_PROJECT_REF }}
         run: |
-          npm ci --no-audit --no-fund
           printf 'export const RELEASE: string | null = "%s";\n' "${{ steps.release.outputs.sha }}" > src/lib/release.ts
           npx --yes trigger.dev@4.8.3 deploy --env prod
           git checkout -- src/lib/release.ts
@@ -130,7 +148,8 @@ jobs:
           git config user.name "${{ vars.DEPLOY_AUTHOR_NAME || 'Sophia Huh' }}"
           git config user.email "${{ vars.DEPLOY_AUTHOR_EMAIL || 'sophiahuh@gmail.com' }}"
           git checkout -B backend-implementation origin/backend-implementation
-          git merge --no-ff -m "Deploy: main at $(git rev-parse --short origin/main)" origin/main
+          git merge --no-ff -m "Deploy: main at $(git rev-parse --short ${{ steps.release.outputs.sha }})" ${{ steps.release.outputs.sha }}
+          npm run check:connector-contract
           git push origin backend-implementation
           echo "Pushed $(git rev-parse --short HEAD)."
 
@@ -146,6 +165,16 @@ jobs:
           if [ "${{ steps.diff.outputs.nothing }}" = "true" ]; then
             git checkout --detach origin/backend-implementation
           fi
+          npm run check:connector-contract
+          cmp docs/mcp-contract.json "$RUNNER_TEMP/orca-approved-mcp-contract.json"
           echo "Deploying $(git rev-parse --short HEAD) to production."
           printf 'export const RELEASE: string | null = "%s";\n' "${{ steps.release.outputs.sha }}" > src/lib/release.ts
           npx --yes vercel@66.6.0 deploy --prod --yes --token "$VERCEL_TOKEN"
+
+      - name: Verify production MCP release and complete catalog
+        if: steps.diff.outputs.nothing != 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          ORCA_MCP_ORIGIN: ${{ vars.ORCA_MCP_ORIGIN }}
+          ORCA_MCP_CHECK_TOKEN: ${{ secrets.ORCA_MCP_CHECK_TOKEN }}
+          ORCA_EXPECTED_RELEASE: ${{ steps.release.outputs.sha }}
+        run: npm run check:connector-discovery

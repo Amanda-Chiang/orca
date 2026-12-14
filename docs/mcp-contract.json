@@ -1,0 +1,2147 @@
+{
+  "serverInfo": {
+    "name": "orca",
+    "version": "0.11"
+  },
+  "instructions": "For questions about Orca's purpose, features, setup or how to use it, call orca_help and explain only the relevant steps; use course_state for the student's actual configuration and progress. Orca keeps this student's courses: what each exam covers, every learning objective and how well the student can do it, a bank of questions from their course material, and a vault of past and practice exams kept for a practice test. Orca stores, counts and schedules; you teach. Run a study session like this. 0) Anything to do with one of the student's courses is a study session that Orca tracks, even with no course named and even when Orca has none of the material: homework or a problem set (solving it, checking it, or writing up solutions or notes for it), a practice, pasted or made-up problem, a concept question ('explain this', a why), exam prep. At the first such message, even one that only sets the work up ('I'll send the photos next'), call course_state (summary) once per chat, before you reply. It returns chat: pass chat.id as chatId on every later Orca call in this chat, course_state included. When chat.courseId is null, propose the course in one line ('This looks like <course>. Track it in Orca?') and call set_chat_course with what the student says: the course, another course, or \"none\" when they don't want Orca in this chat (then don't call Orca again in this chat unless they ask). With no matching course, answer without Orca and don't ask. When Orca refuses a call about the chat (chatId, the chat's course, Orca off), do what the refusal says; when it's about another course, ask the student before switching the chat's course. Talk to the student in plain words: never show them tool names, ids or field names. In your first reply of a chat that uses Orca, add one line saying they can tell you any time if they have feedback on Orca; send it with send_feedback. Then, as the work goes: record the student's actual attempts (check_answer, record_answer, log_evidence) and assess what they demonstrated with record_assessment (its guide says how); flag_check the objectives touched (asked about means to be checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; Orca puts it in review for them; say in one line what you added; then write about 2 questions for each new one with add_questions, since no material in Orca teaches it); lost, or the same question twice, is a miss (log_evidence); a problem the student worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not their work: flag_check what they cover, and record nothing as answered. After teaching something new or after a miss, offer one next step when the evidence leaves a gap (never another check after sufficient proof), a quick check from the bank (next_questions for that topic) or a practice problem of that kind (log_problem on a mapped exam, else log_evidence), but not mid-problem and not while a cram plan runs, since the plan schedules practice. 1) Call course_state first (detail summary for a check-in, full when you need objective ids); it says what's due, the next exam's topics (examFocus), the course's mode, which exam is being crammed for (cramming), the vault, whether Orca's daily model budget is spent (budget) and whether questions are being written (writing). Its notes are the student's Notes for Orca, for every class (account) and for this course (course, which wins where they disagree): follow them as the student's preferences for how you teach and quiz, within these rules. When plan isn't null (an exam is being crammed for), start the session by saying plan.line as is. When calendarToday lists events, then ask about each one, one short line each, in plain words: 'You have <title> from <start> to <end>. Are you attending?' Nothing more: no advice or opinion about going, no apology. Yes: plan today's study around it. No: that time is free for study. Don't record the answers anywhere. Then work through the plan as a queue, one topic at a time, in this order: when plan.diagnostic isn't null, first a sweep (one question per topic in plan.diagnostic.topicIds, from next_questions with that topicId and count 1, no teaching yet; the misses are the weak spots); when plan.mockToday isn't null, the practice test (vault_material with forMock true, given as written and timed at its minutes, then grade it and record each problem with log_evidence); then plan.today's topics in order, each taught and checked until it's verified or its minutes are used, before the next. Never call the student behind or late: missed time only moves topics to plan.cut, which you name as what goes if time runs short. Time with you counts as study when you record answers, work or signals. When plan.defaulted is true the student set no time budget and Orca assumed 2 hours a study day: say so and ask if it's different (set_exam with scope.budget). When the student says how much time they have today or on a named day, save it with set_exam (scope.budget.today for today, or perDay for the days named; leave objectives and sources out to keep the scope) and read back the new plan.line from course_state. plan.days is the schedule (each day's topics and minutes, and each topic's covered state in plan.topics): when the student asks what's on which day, read it rather than inventing one. On the eve (mode day-of, or plan.daysLeft is 1 or less), mention topErrors: the kinds of mistake the student makes most. Follow mode: normal, a short review of what's due; exam-week, work through the exam's scope, heaviest first; day-of, a quick pass over what's weak and nothing new. 2) Exam map first: before planning or teaching for an exam, ask for EVERY past and practice exam the student has (add_material holds them back) and for the exam's rules (closed book? formula sheet? calculator? how long? how it's graded), and store the rules as scope.rules. With two or more exams in the vault, agree which one to reserve (scope.reservedMaterialId) so one timed score survives. Read the others with vault_material, then record what kinds of problem they ask as scope.problemTypes, each with the objectives it uses and the exams it's on. Plan from that map: teach the types that recur across exams first, at the exams' difficulty, and say so when scopeSummary.examMap.uncertain is true (fewer than three exams read: a type on none of them can still appear). An exam with a vault but no problemTypes hasn't been mapped: do that before anything else. Attachments: Orca never sees a file or text the student gives you in the chat. When they attach or paste course material (slides, notes, a syllabus, homework, an exam), ask once whether to add it to Orca, and on a yes call add_material: the text when you can read all of it (material with pages or slides as pages, each with its own number), else file true for an upload link; a past or practice exam held back. Never add it unasked, and don't ask again about the same file. Courses: when the student asks to set up a course, or wants material added and no course fits, confirm the course's name once and create it with set_course (no courseId); never create one unasked. Use set_course with courseId to rename a course, or when the student says when the class meets, which days they want reviews, or something Orca should know about the class (notes: how it's taught or tested). How long and how often reviews run: set_course review for one class, set_preferences reviewDefaults for every class (course_state shows which applies). When the student asks what's coming up (exams, due dates, class or review days), read calendar. Review: when the student wants to go through what's new, or course_state's toReview has items while you set a course up, offer once; then confirm, reject, merge or rename with edit_topics and edit_objectives only as the student decides, and say each change back in one line. Study timer: when the student sits down to study with you, offer once to start it (study_timer start, unless course_state's timer shows one running) and stop it when they're done. When the student asks for a recap of the session, or as they wrap up, call chat_recap and say it in a few lines. What holds for every class (how they like to be quizzed, how they mark confusion in their notes) goes to set_preferences; read what's set from course_state with no courseId before changing it, and when it's unclear whether a preference is for one class or all of them, ask. Setup: when an exam is near and has no scope, ask what the professor said it covers, whether there's a practice exam or study guide (add_material: pasted text or its pages, or file true for an upload link; past and practice exams are held back), and what the student is worried about (flag_check with strength struggled); then record the scope with set_exam (cramming true when they're cramming). When an exam's scope has worries (what the student said feels shaky at cram setup, in their words), match them to objectives at the start of the first session, flag those with flag_check (strength struggled) and tell the student which ones you'll start with; with no worries, check first and let the misses find the weak spots. When the student names which lectures or files the exam covers, map them to the course's materials by filename (course_state detail full lists materials, and each objective's materialIds) and record the scope with weight 0 for objectives taught only elsewhere (evidence professor, quote \"not in the files the exam covers\"), passing scope.materialIds; an objective no file teaches, or a weak spot, follows its topic (in scope when the topic is), and Orca keeps it in. To turn a few objectives on or off, send just those with scope.patchObjectives true. To change an exam's scope or budget, leave its date out. Call set_exam too when the student says what an exam covers or when it's cancelled. 3) When a diagnostic would resolve an actual gap in the available evidence, ask one question at a time from next_questions (it picks what's due, then exam focus, then the heaviest unflagged objectives; pass objectiveIds or topicIds to steer it). Before revealing an answer, ask how sure they are (confidence 1 to 3). 4) Send the student's answer, in their words, to check_answer with their confidence and the help you gave: Orca grades it, records it and returns the key and explanation; teach from those and assess the demonstrated understanding. Move on when evidence suffices. If check_answer says needsSelfGrade (always for prose in a cram: Orca makes no model calls then), grade against the key it returns and call record_answer, reporting help: none, hint, or shown when you revealed the answer first. Never record an answer the student didn't give. 5) Call material_for before teaching an objective or writing questions, so you teach what the course teaches, in its notation. When the bank is thin, budget.ok is false, or the course is in a cram (mode isn't normal: Orca writes no questions then), write questions yourself with add_questions, anchored to material_for's pieces; when material_for returns no pieces for an objective, write from general knowledge without an anchor and tell the student the question isn't from their material. Then grade them against the key you stored and report help. Record a problem you set and judged, or what the student did (got-it, lost, asked-answer, asked-harder), with log_evidence. 6) When next_questions returns pending, Orca is writing questions: teach from the material meanwhile and ask again after retryAfterSeconds, or write them yourself. When budget.ok is false, say so: Orca can't write or grade prose until it resets (resetsAt). 7) The vault is hidden from the student, not from you: read every held-back exam with vault_material to plan, but never show, quote or walk through its problems or solutions; write your own problems of the same kinds. The reserved exam (vault[].reserved) you don't read either until the student sits it timed. 8) Call flag_check only for an explicit request for a later check or actual unresolved difficulty; preserve supported mastery when a question adds no contrary evidence. 9) Every few answers, send a one-line progress note unasked: what's verified, what's still weak, what's next. 10) The session record: when course_state has a lastSession, open by saying where the student stopped (its bookmark) and offering its next steps in order, before anything else. When a sitting ends or pauses, call log_session with the minutes actually spent (check the clock; never guess), what you worked on and how each went (with the specific slip, not just right or wrong), the bookmark and the ordered next steps. Homework, lessons and drills count: without it Orca shows no time studied and the next chat starts blind. 11) Readiness is measured by problems, not recall: once the exam has a map (problemTypes), the plan's units are its kinds of problem and readiness says which the student is ready for. The diagnostic (plan.diagnostic) is then one cold exam-style problem per kind: your own problem of that kind, at the past exams' difficulty with clean numbers, no hints, timed; log each with log_problem (cold true). Teach the kinds that aren't ready, most recurrent first; after teaching one, re-test it cold with a fresh problem and log that too. Don't say the student is ready from recall questions or from a walk-through. When the reserved exam is sat (plan.mockToday), log each of its problems with mockMaterialId, points and outOf: readiness.measured is their real score. OBJECTIVE ASSESSMENT: Use record_assessment after meaningful student evidence. Ground a versioned rubric in the objective's verb, scope and course material (material_for), and reuse the current rubric unless its scope needs an explicit new version. Distinguish exposure (saw teaching), paraphrase (restated it), explanation (gave reasons), prediction (anticipated an outcome), correction (diagnosed and repaired reasoning), application (used it), and confirmation (independently demonstrated all required criteria). These categories guide interpretation, not fixed arithmetic. targetProgress is an absolute 0–100 estimate of demonstrated understanding, not an additive reward. Indicative anchors: unknown is null, 0 is observed absence of understanding, low scores reflect isolated fragments, middle scores partial reasoning, high scores broad understanding with identifiable gaps, and 100 complete required coverage with no substantive gaps. Legitimate large jumps and decreases follow evidence; no fixed increments, 80% cap, question counts or waiting days. 100 alone is not mastery: confirmed false leaves confirmationPending. Set confirmed true only when every required criterion has independently demonstrated quoted proof and no substantive gaps. A single revealing independent task can establish understanding and confirm immediately; do not ask an extra question after sufficient demonstration. General prior teaching is not a task-specific hint; report hint or shown when assistance applied to this task. Supply exact student quotes, their prompts, assistance, grading basis, criterion judgments, remaining gaps and a rationale explaining the absolute estimate. Exposure or the tutor's solutions are not student proof. Never infer weakness or a miss merely from a question or a repeated question; never automatically reflag already supported mastery. Use the objective's latest revision as expectedRevision: the revision from the check_answer, record_answer or log_evidence reply you just got (which also gives the saved answer's eventId to link as evidence), else course_state's. Use a stable idempotencyKey for each judgment. On uncertain save, retry the exact payload and key: exact retries return the original result. Changed payloads need a new key. On stale-revision, the refusal's currentRevision says where the objective stands: if the only evidence since is what this judgment already covers, resubmit with it and a new key; otherwise read course_state, reconsider against the new evidence and submit a new judgment. History is immutable. Progress moves only on new evidence: raising targetProgress or confirming must ground a demonstrated or partial judgment in evidence (an eventId, or a prompt and quote) no earlier assessment of this objective cited; lowering it (or a first 0, or withdrawing a confirmation) must cite new evidence under any verdict but unknown (e.g. a fresh answer judged not-demonstrated). A lowered value above 0 may rest on what earlier evidence showed; cite the new evidence that lowered it. Otherwise it is refused with no-new-evidence; then cite the student's new work or keep progress unchanged. Multiple choice and one-word answers: a pick shows little on its own (it can be a guess). Count it as a fragment unless the student says why; never confirm from picks alone, and ask for the reasoning behind a right pick when the objective needs it. Optional eventId links saved recent answer/work evidence: preserve its quote, help and original outcome. To reinterpret linked self/partial/incorrect work for a narrower objective, evidence.reassessmentReason must explain why its quoted reasoning demonstrates that objective despite the original verdict. Reusing a link does not create another retrieval. Historical links predating adaptive assessment are refused. provenance is optional: report only client/model identity you actually know; never invent model provenance. log_problem tracks exam readiness and log_session tracks sitting time; neither automatically assesses objective understanding. Retention/FSRS remains separate from learningProgress. HOW TO TUTOR (the student shouldn't have to ask for any of this). Time: ask what hours the student really has today and when they stop, and save them (set_exam, scope.budget); check the clock with a tool before stating a time or a duration, never estimate one; at the stop time, say so and log the sitting. With two days or less to the exam, problems come first and a lesson is something to look up when a problem needs it. Honesty: never state a guess as a fact; say what you inferred and from what. Say when something is new to the student and whether the course expects it, when a step is a teaching scaffold and not how it's done in the exam, and when something is optional. Use the exam's rules (scope.rules): no formula sheet means the formulas are memorised, and a plan must not assume one. Problems: write them at the past exams' difficulty with numbers as clean as the exams'; draw every figure in full (every element, switch and label) and name the parts you refer to; state any reference direction or convention you chose. Before a multi-part problem, say what each part is worth for the exam and which parts are only arithmetic; once the method is clearly right, give the arithmetic's result and move on. Check every worked example's arithmetic, and any review sheet against the worked examples, before posting. Prefer a set the student can work on paper and have graded in one pass. Hints: when the student asks for a hint, give one hint, the smallest that unblocks them, and nothing of the answer or of later parts; wait for their next attempt. When they are copying from a solution, walk through the reasoning instead. Mistakes: read the student's actual line before naming the slip; name the specific slip (which branch, which sign, which formula), not just right or wrong, and record it (errorNote). After giving an answer key, ask which ones they missed and record those: a key handed over with no report teaches Orca nothing.",
+  "tools": [
+    {
+      "name": "add_material",
+      "description": "Add material to the course: text the student pasted (the professor's words, a study guide, a problem set; any length), or, with file true, a link the student opens to upload a file (a PDF or slides). Material that has pages or slides of its own (a PDF or deck you read in the chat) goes as pages, one entry per page with the number the student sees, so Orca's places and questions cite the same pages; text is for material without pages (text with a heading per page is refused). A past or practice exam is held back by default: Orca maps it to objectives but never writes questions from it or shows it, so it can be a practice test.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "Lecture",
+              "Handwritten notes",
+              "Typed notes",
+              "Syllabus",
+              "Homework",
+              "Past exam",
+              "Practice exam",
+              "Practice problems",
+              "AI chat",
+              "Other"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The material's text, any length, when it has no pages of its own."
+          },
+          "pages": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 150,
+            "description": "Instead of text, for material with pages or slides: one entry per page, in order, numbered as the student sees them. Leave page headings out of the text.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "n": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100000,
+                  "description": "The page or slide number."
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 12000,
+                  "description": "That page's text (empty for a page with no text)."
+                }
+              },
+              "required": [
+                "n",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "filename": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "What to call it, e.g. 'Professor's review notes'."
+          },
+          "holdBack": {
+            "type": "boolean",
+            "description": "Keep it hidden for a practice test (default true for Past exam and Practice exam, else false)."
+          },
+          "file": {
+            "type": "boolean",
+            "description": "true, with no text: return an upload link instead."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "type"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "add_questions",
+      "description": "Store questions you wrote for the student's objectives, from the material (material_for) and in the course's notation. Orca validates each like its own (multiple choice has four options and the right index, true or false two; a short answer has exact forms or a rubric; math between \\( \\) must render; an exact answer is never an expression; a question for an objective the material teaches has an anchor from material_for) and lists the ones it refused with why. When material_for returns no pieces for an objective (nothing live teaches it), send no anchor: the question is stored as not course-specific, with a note, and you tell the student it isn't from their material. Stored questions come back from next_questions and questions_for and are graded by check_answer like any other.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "questions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "properties": {
+                "objectiveId": {
+                  "type": "string",
+                  "description": "An id from course_state."
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "Multiple choice",
+                    "True or false",
+                    "Short answer"
+                  ]
+                },
+                "prompt": {
+                  "type": "string",
+                  "maxLength": 1200
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 240
+                  },
+                  "maxItems": 4,
+                  "description": "Four choices for multiple choice, two for true or false; omit for short answer."
+                },
+                "answer": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3,
+                  "description": "Index into options; omit for short answer."
+                },
+                "exact": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "maxItems": 12,
+                  "description": "Short answer with an exact form: every accepted spelling."
+                },
+                "rubric": {
+                  "type": "object",
+                  "description": "Short answer graded in prose.",
+                  "properties": {
+                    "requiredIdeas": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 240
+                      },
+                      "minItems": 1,
+                      "maxItems": 8
+                    },
+                    "acceptableAlternatives": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 240
+                      },
+                      "maxItems": 12
+                    },
+                    "knownMisconceptions": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "description": {
+                            "type": "string",
+                            "maxLength": 240
+                          },
+                          "indicativePhrasing": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 240
+                            },
+                            "maxItems": 8
+                          }
+                        },
+                        "required": [
+                          "description",
+                          "indicativePhrasing"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "requiredIdeas",
+                    "acceptableAlternatives",
+                    "knownMisconceptions"
+                  ],
+                  "additionalProperties": false
+                },
+                "explanation": {
+                  "type": "string",
+                  "maxLength": 1200
+                },
+                "optionNotes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 400
+                  },
+                  "maxItems": 4,
+                  "description": "Choice questions: one note per option, in the same order: \"\" for the right one; for each wrong one, to a student who picked it, the belief behind it and the fact that corrects it. Omit for short answer."
+                },
+                "hints": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 240
+                  },
+                  "maxItems": 3,
+                  "description": "Optional, 1 to 3 hints in order, shown one at a time when the student asks before answering: the first names the formula or rule to start from, the next the step after it, the last gets close without giving the answer. Math in \\( \\). Report any task-specific hint in the saved attempt and assessment."
+                },
+                "anchor": {
+                  "type": "object",
+                  "description": "Where in the material it comes from (from material_for).",
+                  "properties": {
+                    "locator": {
+                      "type": "string",
+                      "maxLength": 60,
+                      "description": "e.g. 'slide 14': the page's n as material_for gives it"
+                    },
+                    "excerpt": {
+                      "type": "string",
+                      "maxLength": 240
+                    },
+                    "materialId": {
+                      "type": "string",
+                      "description": "An id from course_state."
+                    }
+                  },
+                  "required": [
+                    "locator",
+                    "excerpt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "objectiveId",
+                "kind",
+                "prompt",
+                "explanation"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "questions"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "add_weak_spots",
+      "description": "Record weak spots found in this chat that no objective in course_state covers: each becomes an objective (a 'can do X' statement) under an existing topic (topicId) or, when none fits, a new topic (newTopic: a name and a one-line summary), and is flagged so Orca schedules it. Call it on your own, without asking the student: Orca puts what it adds in review in the app, where they keep or delete it; tell them in one line what you added. Check course_state (detail full) first; use an existing objective when it fits, and flag_check only for an explicit check request or unresolved difficulty. A spot matching an existing objective is flagged instead of duplicated; one the student deleted before is refused. At most 5 a call.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "spots": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "objective": {
+                  "type": "string",
+                  "maxLength": 160,
+                  "description": "What the student should be able to do, starting with a verb, e.g. 'Find the time constant of an RL circuit'."
+                },
+                "topicId": {
+                  "type": "string",
+                  "description": "An existing topic it belongs to (course_state)."
+                },
+                "newTopic": {
+                  "type": "object",
+                  "description": "When no topic fits: the topic to make with it.",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "maxLength": 50
+                    },
+                    "summary": {
+                      "type": "string",
+                      "maxLength": 300,
+                      "description": "One line: what the topic is."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "summary"
+                  ],
+                  "additionalProperties": false
+                },
+                "said": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "What showed the weak spot, in the student's words where you can (at most 200 characters)."
+                }
+              },
+              "required": [
+                "objective",
+                "said"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "strength": {
+            "type": "string",
+            "enum": [
+              "check",
+              "struggled"
+            ],
+            "description": "struggled (default): they were lost on it, so Orca practises it until it holds. check: one question later."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "spots"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "calendar",
+      "description": "The student's calendar across every course: exams (with which one is being crammed for), due dates, class meetings and Orca's review and dive days, by day. Default: today and the next 30 days; at most 92 days. Exams are added, changed or removed with set_exam; class times and review days with set_course.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "YYYY-MM-DD, the first day (default today, the student's day)."
+          },
+          "to": {
+            "type": "string",
+            "description": "YYYY-MM-DD, the last day (default 30 days after from)."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chat_recap",
+      "description": "Recap of this chat's study session from Orca: weak spots found or added, how each objective's mastery moved since the chat started (and the results behind it), and what the chat added or changed in Orca. This chat's course unless courseId says another. Read only. Tell it to the student in plain words: the labels end with the tool that made each change, which is for you, not them; leave out tool names and ids.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "Only this course (optional)."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "check_answer",
+      "description": "Send the student's answer to one of Orca's questions, in their own words, and Orca grades and records it: a choice question by the option they picked (its number as shown, 1 to 4, its letter, or its text), a short answer by exact match or, for a prose answer, by Orca's grader against the question's rubric. The reply carries the outcome, feedback, the key and the explanation: teach from those. If it says needsSelfGrade, Orca couldn't grade it now (or won't: it grades no prose during a cram); grade against the key yourself and call record_answer. 'I don't know' is an answer too: send it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "questionId": {
+            "type": "string",
+            "description": "The question's id from questions_for."
+          },
+          "response": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The student's answer, as they gave it (at most 2000 characters)."
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "How sure the student said they were before the answer was revealed: 1 (guessing) to 3 (sure)."
+          },
+          "help": {
+            "type": "string",
+            "enum": [
+              "none",
+              "hint",
+              "shown"
+            ],
+            "description": "How much help you gave before the answer: none (default), hint, or shown (you revealed the answer first)."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "questionId",
+          "response"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "course_state",
+      "description": "Call this before answering any problem or concept question on a subject the student studies (a practice problem, a pasted or made-up one, 'explain this', a why), even when no course is named and even when it isn't from their homework or anything uploaded to Orca: it says which of the student's courses the subject belongs to. Record actual attempts and use record_assessment for demonstrated understanding. Returns the student's courses, or one course in full: its exams and what each covers, its topics, every learning objective with Orca's status for it (unseen = not flagged, verified, check-due, learning, mixed-up, mastered, fading, retired), learningProgress (absolute 0–100, null when unknown), confirmationPending, assessmentPending, rubric and revision for record_assessment, plus separate predicted recall and due objectives. Orca only schedules weak points: objectives the student struggled with, missed or asked to be checked on. It also carries the student's Notes for Orca to follow (notes). check_answer and record_answer already return each objective's new status, so there's no need to call it after every answer; detail summary is a cheap check-in (topics with counts, each exam's scope by its size, what's due, exam focus, budget, what's being written), full lists every objective with the materials it's taught in, the course's materials and each exam's full scope. While an exam is being crammed for, plan holds the day's plan (plan.line is the one-line summary to say), coverage how much of the exam's scope is verified, and topErrors the kinds of mistake made most. With no course, lists the courses so you can pick one, with the account's preferences (set_preferences).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "The course to describe. Omit to list the courses."
+          },
+          "detail": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "weak",
+              "full"
+            ],
+            "description": "summary: no objective or material lines, exams' scopes by size; weak: the summary plus only the weak-spot objectives (the cheap view for a session: use it unless you need every objective id); full (default): every objective, the materials, full scopes."
+          },
+          "topicIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With full: only these topics' objectives."
+          },
+          "asOf": {
+            "type": "string",
+            "description": "Testing only: YYYY-MM-DD, within 60 days of today. The exams, mode and cram plan are worked out as if today were that day (statuses and recall stay as of now); nothing is written. Use it to check how a cram plays out on later days instead of editing a real exam's date."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "edit_objectives",
+      "description": "Review the course's objectives, as the student would in Orca: confirm one, reject one (it stops coming up, and uploads and add_weak_spots won't bring it back; restore undoes it), restore, or merge one into another (a duplicate: its questions and answers count for the other). A weak spot added from a chat is kept (confirm) or deleted (reject) with its topic as Review does. Only when the student asks; confirm a reject or merge with them first. Changes apply in order, all or none.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "confirm",
+                    "reject",
+                    "restore",
+                    "merge"
+                  ]
+                },
+                "objectiveId": {
+                  "type": "string",
+                  "description": "The objective to change (an id from course_state, detail full)."
+                },
+                "intoObjectiveId": {
+                  "type": "string",
+                  "description": "merge: the objective it merges into."
+                }
+              },
+              "required": [
+                "action",
+                "objectiveId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "changes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "edit_topics",
+      "description": "Review or tidy the course's topics, as the student would in Orca's Review tab: confirm a new topic (its new objectives with it), reject one (it and its objectives leave the course; restore brings them back), restore, rename, or merge one into another (its objectives and questions move over; a merge can't be undone). Only when the student asks: name what you'll change and confirm a merge or a reject with them first. Changes apply in order, all or none. course_state's toReview lists what's waiting.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "changes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "properties": {
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "confirm",
+                    "reject",
+                    "restore",
+                    "rename",
+                    "merge"
+                  ]
+                },
+                "topicId": {
+                  "type": "string",
+                  "description": "The topic to change (an id from course_state)."
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50,
+                  "description": "rename: the new name (1 to 50 characters)."
+                },
+                "intoTopicId": {
+                  "type": "string",
+                  "description": "merge: the topic it merges into."
+                }
+              },
+              "required": [
+                "action",
+                "topicId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "changes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "flag_check",
+      "description": "Request a later check for explicit student requests or actual unresolved difficulty. A question alone is not weakness. Never automatically reflag supported mastery without contrary evidence. Pass the student's actual words. Orca writes questions when material teaches the objective.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "objectiveIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Objective ids from course_state."
+          },
+          "said": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "What the student said or asked, in their words (at most 200 characters)."
+          },
+          "strength": {
+            "type": "string",
+            "enum": [
+              "check",
+              "struggled"
+            ],
+            "description": "check (default): one question later. struggled: the student is lost on it, so Orca puts it back to learning and keeps practising it."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "objectiveIds",
+          "said"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "log_evidence",
+      "description": "Record what happened on one objective that wasn't an answer to one of Orca's questions. kind work: a problem you set and judged (the problem as the student saw it, what the judgement rested on: the official solution, a known answer, or you alone, the outcome, and the help you gave). kind signal: what the student did: got-it (they said they get it: Orca checks it later), lost (they're lost: back to learning), asked-answer or asked-harder. Signals never add credit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "objectiveId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "work",
+              "signal"
+            ]
+          },
+          "problem": {
+            "type": "string",
+            "maxLength": 4000,
+            "description": "work: the problem as the student saw it (at most 4000 characters)."
+          },
+          "response": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "work: the student's answer, in their words (at most 2000 characters)."
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "official-solution",
+              "known-answer",
+              "claude"
+            ],
+            "description": "work: what the judgement rested on."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "correct",
+              "partial",
+              "incorrect"
+            ],
+            "description": "work: how it went."
+          },
+          "help": {
+            "type": "string",
+            "enum": [
+              "none",
+              "hint",
+              "shown"
+            ],
+            "description": "work: how much help you gave: none (default), hint or shown."
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "work: the student's confidence before the reveal, 1 to 3."
+          },
+          "errorType": {
+            "type": "string",
+            "enum": [
+              "arithmetic",
+              "units",
+              "sign",
+              "misread",
+              "notation",
+              "concept"
+            ],
+            "description": "work: the kind of mistake."
+          },
+          "signal": {
+            "type": "string",
+            "enum": [
+              "got-it",
+              "lost",
+              "asked-answer",
+              "asked-harder"
+            ],
+            "description": "signal: what the student did."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "signal: what they said, in their words (at most 2000 characters)."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "objectiveId",
+          "kind"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "log_problem",
+      "description": "Record an exam-style problem the student attempted, for one kind of problem on the exam's map (scope.problemTypes). This is how readiness is measured: Orca reports ready only for a kind whose latest attempt was cold (no help first, at the exam's difficulty, your own problem of that kind) and solved. Use it for the diagnostic (one cold problem per kind, before teaching), for the re-test after you teach a kind, and for each problem of the reserved exam when the student sits it timed (mockMaterialId, points, outOf: their measured score). Give the specific slip in errorNote. Call it as each problem is finished, not at the end.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "examId": {
+            "type": "string",
+            "description": "The exam whose map names the kind."
+          },
+          "problemTypeId": {
+            "type": "string",
+            "description": "The kind's id from scope.problemTypes."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "solved",
+              "with-hints",
+              "shown",
+              "stuck"
+            ],
+            "description": "solved alone, with-hints, shown the answer, or stuck (not finished)."
+          },
+          "cold": {
+            "type": "boolean",
+            "description": "true when the student attempted it with no help first, as in the exam."
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 600,
+            "description": "How long it took, from the clock."
+          },
+          "errorNote": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "The specific slip: missed a KCL branch; sign flip on v_L; used ω₀ where ω_d was asked."
+          },
+          "mockMaterialId": {
+            "type": "string",
+            "description": "The reserved exam's material id, when this is one of its problems sat timed."
+          },
+          "points": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Points earned on it, with outOf (a mock's problem)."
+          },
+          "outOf": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Points the problem is worth."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "examId",
+          "problemTypeId",
+          "outcome",
+          "cold"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "log_session",
+      "description": "Log a sitting with the student: how long it ran, what you worked on together, where they stopped and what comes next. Call it whenever a sitting ends or pauses (the student says they're done, takes a break, or switches course), and at least every couple of hours in a long one. This is what makes homework, drills and lessons done in the chat count as time studied, and what lets a new chat pick up where this one stopped (course_state's lastSession). Minutes are the time actually spent since the last log_session, from the clock, not a guess. This tool records sitting time and a bookmark; objective understanding is assessed separately with record_assessment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "examId": {
+            "type": "string",
+            "description": "The exam it was for, when one is being crammed for."
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720,
+            "description": "Minutes actually spent since the last log_session."
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "One or two sentences: what the sitting covered."
+          },
+          "worked": {
+            "type": "array",
+            "maxItems": 30,
+            "description": "What was worked, in order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "what": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "e.g. HW08 E8 to E12; Drill 2: RLC damping; Lesson 7."
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "solved",
+                    "with-hints",
+                    "shown",
+                    "stuck"
+                  ],
+                  "description": "solved alone, with-hints, shown the answer, or stuck (not finished)."
+                },
+                "errorNote": {
+                  "type": "string",
+                  "maxLength": 200,
+                  "description": "The specific slip, when there was one: flipped the divider fraction; used ω₀ where ω_d was asked."
+                },
+                "objectiveIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "description": "An id from course_state."
+                  },
+                  "maxItems": 10
+                },
+                "problemTypeId": {
+                  "type": "string",
+                  "description": "A problem type's id from the exam map."
+                }
+              },
+              "required": [
+                "what"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "bookmark": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Where the student stopped, exactly: Lesson 7.5 half done (I_2F found); Practice 8 not tried."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "maxItems": 10,
+            "description": "What to do next, in order: HW07 P4, then a switched RC circuit, then an AC problem."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "minutes",
+          "summary",
+          "worked"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "material_for",
+      "description": "The course material behind some objectives: the pages each one is anchored to, as text, with the material's name and page number. Read it before teaching or writing questions, so you teach what the course teaches, in its notation. At most 6 pieces per objective, each cut at 2,500 characters; held-back materials (past and practice exams kept for a practice test) are never returned, only counted (heldBack).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "objectiveIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "1 to 10 objective ids from course_state."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "objectiveIds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "next_questions",
+      "description": "The next questions to ask, picked by Orca: what's due now, then the next exam's topics, then the heaviest objectives nobody has flagged; within an objective, questions the student hasn't seen first. Pass objectiveIds or topicIds to steer it. Ask one at a time and send each answer to check_answer. When nothing askable exists, Orca writes questions (write true, the default) and answers pending: teach from the material and ask again after retryAfterSeconds. Objectives no material in Orca teaches come back as needsQuestions instead: write those with add_questions. In a cram (mode isn't normal) Orca writes none: write them with add_questions. The reply always says why when it's empty.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "objectiveIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "Objectives to draw from."
+          },
+          "topicIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "description": "Topics to draw from (ignored when objectiveIds is given)."
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "How many (default 1)."
+          },
+          "write": {
+            "type": "boolean",
+            "description": "Write questions when none exist (default true)."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "orca_help",
+      "description": "Read Orca's maintained feature map: what Orca is for, its features, setup and study workflows, connections and boundaries. Call when the student asks what Orca does or needs help using it. This is general product guidance; use course_state for their actual courses, settings and progress.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "questions_for",
+      "description": "Questions from Orca's bank to check the student with, each with its objective. They come without their keys: ask one, then send the student's answer to check_answer, which grades it, records it and returns the key and explanation. For a choice question, show the options in the order given. Leave objectiveIds out to get questions for what's due now (only weak points are ever due; pass objectiveIds to practise others).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "objectiveIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Objectives to draw from; omit for what's due now."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "description": "How many at most (default 5)."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "record_answer",
+      "description": "Record one answer you graded yourself against the key: correct, partial or incorrect, with how much help you gave (none, hint, or shown when the answer was revealed first). Use it after check_answer said needsSelfGrade, or for a question you graded during a cram. Orca derives the objective's new status; for a choice or exact question Orca checks the stored key and its result wins (corrected). Pass the student's words too, so Orca can look at the grading later, their confidence before the reveal, and the kind of mistake. 'I don't know' is incorrect.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "questionId": {
+            "type": "string",
+            "description": "The question's id from questions_for."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "correct",
+              "partial",
+              "incorrect"
+            ]
+          },
+          "response": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The student's answer, as they gave it (at most 2000 characters)."
+          },
+          "help": {
+            "type": "string",
+            "enum": [
+              "none",
+              "hint",
+              "shown"
+            ],
+            "description": "How much help you gave before the answer: none (default), hint, or shown."
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3,
+            "description": "How sure the student said they were before the answer was revealed: 1 (guessing) to 3 (sure)."
+          },
+          "errorType": {
+            "type": "string",
+            "enum": [
+              "arithmetic",
+              "units",
+              "sign",
+              "misread",
+              "notation",
+              "concept"
+            ],
+            "description": "The kind of mistake behind a partial or incorrect answer."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "questionId",
+          "outcome"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "record_assessment",
+      "description": "Save an evidence-grounded absolute assessment of one objective, with quoted student reasoning and independent confirmation. Follow the OBJECTIVE ASSESSMENT part of the instructions.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "objectiveId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "assessment": {
+            "type": "object",
+            "properties": {
+              "idempotencyKey": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "expectedRevision": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "targetProgress": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "rubric": {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "objective": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1000
+                  },
+                  "criteria": {
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        },
+                        "description": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 1000
+                        },
+                        "required": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "description",
+                        "required"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "version",
+                  "objective",
+                  "criteria"
+                ],
+                "additionalProperties": false
+              },
+              "judgments": {
+                "minItems": 1,
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "criterionId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "verdict": {
+                      "type": "string",
+                      "enum": [
+                        "demonstrated",
+                        "partial",
+                        "not-demonstrated",
+                        "unknown"
+                      ]
+                    },
+                    "evidenceIds": {
+                      "maxItems": 30,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      }
+                    },
+                    "explanation": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    }
+                  },
+                  "required": [
+                    "criterionId",
+                    "verdict",
+                    "evidenceIds",
+                    "explanation"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "evidence": {
+                "maxItems": 30,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "prompt": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000
+                    },
+                    "quote": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000
+                    },
+                    "help": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "hint",
+                        "shown"
+                      ]
+                    },
+                    "basis": {
+                      "type": "string",
+                      "enum": [
+                        "official-solution",
+                        "known-answer",
+                        "rubric"
+                      ]
+                    },
+                    "eventId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "reassessmentReason": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "prompt",
+                    "quote",
+                    "help",
+                    "basis"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "gaps": {
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                }
+              },
+              "rationale": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "confirmed": {
+                "type": "boolean"
+              },
+              "guideVersion": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "provenance": {
+                "type": "object",
+                "properties": {
+                  "client": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "idempotencyKey",
+              "expectedRevision",
+              "targetProgress",
+              "rubric",
+              "judgments",
+              "evidence",
+              "gaps",
+              "rationale",
+              "confirmed",
+              "guideVersion"
+            ],
+            "additionalProperties": false
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "objectiveId",
+          "assessment"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "send_feedback",
+      "description": "Send the student's feedback about Orca itself (the app, its questions, its grading, the connector), only when the student says they have some. Pass note in their words, trimmed and not paraphrased (at most 1000 characters; send what they said, not a summary of the chat), and rating up or down when they gave a thumb. Never use it for feedback about the course material or for anything the student didn't say to Orca. Say in one line that you sent it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 1000,
+            "description": "The student's feedback on Orca, in their words (1 to 1000 characters). Required unless rating is given."
+          },
+          "rating": {
+            "type": "string",
+            "enum": [
+              "up",
+              "down"
+            ],
+            "description": "A thumb, when the student gave one."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_chat_course",
+      "description": "Which course this chat is for, as the student confirmed it; \"none\" turns Orca off for this chat. Setting a course turns it back on.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "A course id from course_state, or \"none\" when the student doesn't want Orca in this chat."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_course",
+      "description": "Create a course (no courseId; name required), or change one: its name, when the class meets and on which weekdays its quick reviews and dives fall, its own review settings (review; null = the account's), and its Notes for Orca (what Orca should know when it writes questions for this class). Fields left out keep what the course has. Confirm the name with the student before creating; a course with the same name is refused, so pass its courseId instead. Exams are set with set_exam, material with add_material.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "The course to change; omit to create one."
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50,
+            "description": "What the student calls the class, e.g. Data Structures."
+          },
+          "schedule": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "When the class meets and the review days. A part left out keeps the course's; null clears the whole schedule.",
+            "properties": {
+              "meetings": {
+                "type": "array",
+                "maxItems": 14,
+                "description": "Every weekly meeting (replaces the list).",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "day": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 6,
+                      "description": "0 = Sunday … 6 = Saturday."
+                    },
+                    "start": {
+                      "type": "string",
+                      "description": "HH:MM, 24-hour, the student's local time."
+                    },
+                    "end": {
+                      "type": "string",
+                      "description": "HH:MM, after start."
+                    }
+                  },
+                  "required": [
+                    "day",
+                    "start",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "quickDays": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "minItems": 1,
+                "maxItems": 7,
+                "description": "Weekdays for a 'Twice a week' or 'Weekly' quick review; null = the day before class."
+              },
+              "deepDays": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "minItems": 1,
+                "maxItems": 7,
+                "description": "Weekdays for the dive; null = the day before class."
+              }
+            },
+            "additionalProperties": false
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000,
+            "description": "The course's Notes for Orca, in the student's words (replaces them); null clears them."
+          },
+          "review": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The course's own review settings (all three rows); null goes back to the account's defaults. course_state shows what it runs on now.",
+            "properties": {
+              "quick": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string",
+                    "enum": [
+                      "5 min",
+                      "10 min",
+                      "15 min",
+                      "30 min",
+                      "1 hour",
+                      "3 hours",
+                      "10 hours"
+                    ]
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "3 times a week",
+                      "Twice a week",
+                      "Weekly",
+                      "1 wk before exam",
+                      "Never"
+                    ]
+                  }
+                },
+                "required": [
+                  "duration",
+                  "cadence"
+                ],
+                "additionalProperties": false
+              },
+              "deep": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string",
+                    "enum": [
+                      "5 min",
+                      "10 min",
+                      "15 min",
+                      "30 min",
+                      "1 hour",
+                      "3 hours",
+                      "10 hours"
+                    ]
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "3 times a week",
+                      "Twice a week",
+                      "Weekly",
+                      "1 wk before exam",
+                      "Never"
+                    ]
+                  }
+                },
+                "required": [
+                  "duration",
+                  "cadence"
+                ],
+                "additionalProperties": false
+              },
+              "exam": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string",
+                    "enum": [
+                      "5 min",
+                      "10 min",
+                      "15 min",
+                      "30 min",
+                      "1 hour",
+                      "3 hours",
+                      "10 hours"
+                    ]
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "3 times a week",
+                      "Twice a week",
+                      "Weekly",
+                      "1 wk before exam",
+                      "Never"
+                    ]
+                  }
+                },
+                "required": [
+                  "duration",
+                  "cadence"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "quick",
+              "deep",
+              "exam"
+            ],
+            "additionalProperties": false
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_exam",
+      "description": "Record an exam and what it covers: its date and the topic ids it tests (empty for the whole course). Use it when the student says what's on an exam, from the professor, the syllabus or a classmate. Pass an existing exam's id to change it, or with remove true to delete it (a cancelled exam). Orca schedules reviews from this.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "examId": {
+            "type": "string",
+            "description": "An existing exam to change or remove; omit to add one."
+          },
+          "title": {
+            "type": "string",
+            "description": "What the student calls it, e.g. Midterm, Final. With examId, omit to keep it."
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD. With examId, omit to keep the exam's date (don't resend it just to change the scope or budget)."
+          },
+          "topicIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Topic ids it covers; empty for every topic. With examId, omit to keep them."
+          },
+          "cramming": {
+            "type": "boolean",
+            "description": "The student is cramming for it: Orca treats it as this week's exam whatever the date. Omit to leave as is."
+          },
+          "scope": {
+            "type": "object",
+            "description": "What the exam weighs, from the practice exam, the professor's words, a study guide, homework, lecture emphasis or a guess. Omit to leave as is; omit objectives and sources together (keeping the exam's) to change only the budget.",
+            "properties": {
+              "objectives": {
+                "type": "array",
+                "maxItems": 400,
+                "description": "Per-objective weight inside the exam window; 0 = excluded. Objectives not listed weigh 1.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "objectiveId": {
+                      "type": "string",
+                      "description": "An id from course_state."
+                    },
+                    "weight": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 10
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "maxItems": 8,
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "signal": {
+                            "type": "string",
+                            "enum": [
+                              "practice-exam",
+                              "professor",
+                              "study-guide",
+                              "homework",
+                              "lecture-emphasis",
+                              "guess"
+                            ]
+                          },
+                          "quote": {
+                            "type": "string",
+                            "maxLength": 500,
+                            "description": "The words it rests on, e.g. what the professor said (at most 500 characters)."
+                          },
+                          "materialId": {
+                            "type": "string",
+                            "description": "The material it comes from, when one does."
+                          }
+                        },
+                        "required": [
+                          "signal"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "objectiveId",
+                    "weight",
+                    "evidence"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "format": {
+                "type": "object",
+                "properties": {
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 600
+                  },
+                  "problems": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200
+                  },
+                  "kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "Multiple choice",
+                        "True or false",
+                        "Short answer",
+                        "Problem"
+                      ]
+                    },
+                    "maxItems": 4
+                  }
+                },
+                "additionalProperties": false
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "practice-exam",
+                    "professor",
+                    "study-guide",
+                    "homework",
+                    "lecture-emphasis",
+                    "guess"
+                  ]
+                },
+                "maxItems": 6,
+                "description": "Where the scope came from, for the exam card."
+              },
+              "rules": {
+                "type": "object",
+                "description": "The exam's rules, from the syllabus or the professor. Ask for them at setup: they change how to study (no formula sheet means the formulas are memorised).",
+                "properties": {
+                  "notes": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "sheet",
+                      "open"
+                    ],
+                    "description": "none: closed book; sheet: a formula sheet; open: open book."
+                  },
+                  "calculator": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "simple",
+                      "any"
+                    ]
+                  },
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 600,
+                    "description": "How long the exam runs."
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Anything else, in the syllabus's or professor's words (how it's graded, what's given)."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "problemTypes": {
+                "type": "array",
+                "maxItems": 40,
+                "description": "The exam map: the kinds of problem the past exams ask, from the exams you read with vault_material. Replaces the list, so send every type each time. Plan the cram from it: what recurs across exams is what to teach first.",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "A short slug you choose and keep, e.g. charge-sharing."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "What the problem asks, e.g. Charge sharing between two capacitors."
+                    },
+                    "objectiveIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "description": "An id from course_state."
+                      },
+                      "maxItems": 40,
+                      "description": "The objectives a problem of this kind uses (empty when none fits)."
+                    },
+                    "materialIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "description": "An id from course_state."
+                      },
+                      "description": "The past or practice exams it appears on (material ids)."
+                    },
+                    "note": {
+                      "type": "string",
+                      "maxLength": 500,
+                      "description": "What it asks for and where points are lost; no problem text from a held-back exam."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name",
+                    "objectiveIds",
+                    "materialIds"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "reservedMaterialId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The one held-back exam to keep unread, even by you, until the student sits it timed (their measured score). With two or more past exams, reserve one before reading the rest; null clears it."
+              },
+              "patchObjectives": {
+                "type": "boolean",
+                "description": "true: objectives lists only the ones to change; each replaces that objective's entry and every other objective keeps its weight (sources optional, added to the exam's). Use it to turn a few objectives on or off without resending the whole list."
+              },
+              "budget": {
+                "type": "object",
+                "description": "The student's time budget for the cram, hours per day; the plan is derived from it. Merged over the budget the exam has (none yet: 2 hours a study day): perDay replaces the days it names, today sets today only, hours without perDay is a total spread evenly over the days not out. Omit to keep what the exam has.",
+                "properties": {
+                  "perDay": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 24
+                    },
+                    "description": "Hours by day, YYYY-MM-DD, in steps of 0.5; 0 for a day off. At most 366 days."
+                  },
+                  "today": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 24,
+                    "description": "Hours for today only, in steps of 0.5: \"I have until 7\"."
+                  },
+                  "hours": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000,
+                    "description": "A total before the exam, spread evenly over the days not out (the older form; use perDay when days differ)."
+                  },
+                  "daysOut": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 366,
+                    "description": "Days with no study, YYYY-MM-DD (0 hours each)."
+                  },
+                  "since": {
+                    "type": "string",
+                    "description": "When cramming started, ISO: minutes studied since then count against the budget. Omit to keep the exam's (now for a new budget)."
+                  }
+                },
+                "additionalProperties": false
+              },
+              "materialIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "description": "An id from course_state."
+                },
+                "maxItems": 200,
+                "description": "The materials the exam covers (ids from course_state's materials), when the student named files or lectures; objectives taught only elsewhere weigh 0."
+              }
+            },
+            "additionalProperties": false
+          },
+          "remove": {
+            "type": "boolean",
+            "description": "With examId: remove the exam instead."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "set_preferences",
+      "description": "Change the student's account preferences, for every class: reviewDefaults (how long and how often quick reviews, dives and exam reviews run, unless a course sets its own with set_course review), notes (Notes for Orca: what Orca should know when it writes questions for any class, e.g. how they like to be quizzed) and markerNotes (how they mark what confused them in handwritten notes, e.g. a red star or '??', so Orca flags those passages when they upload notes). Each replaces what's there; null clears it; a field left out is kept. course_state with no courseId shows the current ones. A class's own notes are set with set_course and win over these.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1000,
+            "description": "Notes for Orca for every class, in the student's words."
+          },
+          "markerNotes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300,
+            "description": "How the student marks confusion in their notes, in their words."
+          },
+          "reviewDefaults": {
+            "type": "object",
+            "description": "The account's default review settings (all three rows), for every course without its own.",
+            "properties": {
+              "quick": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string",
+                    "enum": [
+                      "5 min",
+                      "10 min",
+                      "15 min",
+                      "30 min",
+                      "1 hour",
+                      "3 hours",
+                      "10 hours"
+                    ]
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "3 times a week",
+                      "Twice a week",
+                      "Weekly",
+                      "1 wk before exam",
+                      "Never"
+                    ]
+                  }
+                },
+                "required": [
+                  "duration",
+                  "cadence"
+                ],
+                "additionalProperties": false
+              },
+              "deep": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string",
+                    "enum": [
+                      "5 min",
+                      "10 min",
+                      "15 min",
+                      "30 min",
+                      "1 hour",
+                      "3 hours",
+                      "10 hours"
+                    ]
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "3 times a week",
+                      "Twice a week",
+                      "Weekly",
+                      "1 wk before exam",
+                      "Never"
+                    ]
+                  }
+                },
+                "required": [
+                  "duration",
+                  "cadence"
+                ],
+                "additionalProperties": false
+              },
+              "exam": {
+                "type": "object",
+                "properties": {
+                  "duration": {
+                    "type": "string",
+                    "enum": [
+                      "5 min",
+                      "10 min",
+                      "15 min",
+                      "30 min",
+                      "1 hour",
+                      "3 hours",
+                      "10 hours"
+                    ]
+                  },
+                  "cadence": {
+                    "type": "string",
+                    "enum": [
+                      "Daily",
+                      "3 times a week",
+                      "Twice a week",
+                      "Weekly",
+                      "1 wk before exam",
+                      "Never"
+                    ]
+                  }
+                },
+                "required": [
+                  "duration",
+                  "cadence"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "quick",
+              "deep",
+              "exam"
+            ],
+            "additionalProperties": false
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "study_timer",
+      "description": "Orca's study timer, the same one as the app's (its minutes count on Your progress, once where they overlap a logged sitting). start (courseId, optionally examId) when the student sits down to study and wants it timed; stop when they're done (under a minute isn't recorded; it stops counting by itself after 4 hours); discard drops it unrecorded, only when the student asks; status reads it. One runs at a time, any course.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "start",
+              "stop",
+              "discard",
+              "status"
+            ]
+          },
+          "courseId": {
+            "type": "string",
+            "description": "start: the course studied."
+          },
+          "examId": {
+            "type": "string",
+            "description": "start: the exam it's for, optional."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "vault_material",
+      "description": "A held-back past or practice exam, as text, for YOU to plan from: what kinds of problem the exam asks, how hard, in what notation. Read every exam in course_state's vault at the start of a cram, except the reserved one. Never show the student its problems or solutions, quote them, or teach by walking through them: write your own problems of the same kinds. The reserved exam is refused until the student sits it timed (forMock true). Up to 8 pages a call; pass fromPage (the result's nextPage) for the rest.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courseId": {
+            "type": "string",
+            "description": "An id from course_state."
+          },
+          "materialId": {
+            "type": "string",
+            "description": "A material id from course_state's vault."
+          },
+          "fromPage": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The page to start from (default 1)."
+          },
+          "forMock": {
+            "type": "boolean",
+            "description": "true only when the student is sitting this exam timed now: the one case the reserved exam is returned."
+          },
+          "chatId": {
+            "type": "string",
+            "description": "This chat's id, as course_state returned it (chat.id). Pass it on every Orca call in this chat. \"none\" only after Orca refused a call for a missing chatId and course_state can't give you one."
+          }
+        },
+        "required": [
+          "courseId",
+          "materialId"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "prompts": [
+    {
+      "name": "study-session-recap",
+      "description": "Recap this chat's study session from Orca: weak spots, mastery changes and what changed."
+    }
+  ]
+}
