@@ -58,7 +58,7 @@ export function piecesFor(o: Objective, topic: Topic | undefined, src: PieceSour
     const material = src.materials.find((m) => m.id === id);
     const pages = src.pages[id];
     if (!material || material.heldBack || !pages?.length) continue;
-    if (pages.length === 1) {
+    if (material.storedWhole && pages.length === 1) {
       if (out.length >= MATERIAL_FOR_RULES.piecesPerObjective) return out;
       const quoted = o.signals.filter((s) => s.materialId === id).flatMap((s) => s.places.flatMap((p) => { const c = locatorChars(p.locator); return c ? [c] : []; }));
       out.push(quoted.length ? { materialId: material.id, filename: material.filename, quoted, text: excerptAround(pages[0].text, quoted) } : { materialId: material.id, filename: material.filename, whole: true });

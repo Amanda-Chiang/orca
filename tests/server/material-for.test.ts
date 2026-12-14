@@ -56,7 +56,7 @@ function wholeDb(chars: number) {
     courses: [{ id: COURSE, owner_id: OWNER, deleted_at: null }],
     topics: [topicRow("t")],
     objectives: [objectiveRow("x", throughout, { material_id: "N" }), objectiveRow("y", throughout, { material_id: "N" }), objectiveRow("z", [{ materialId: "L1", materialType: "Lecture", places: [place("slide 3")] }])],
-    materials: [materialRow("N", { filename: "Notes", type: "Typed notes" }), materialRow("L1"), materialRow("exam", { type: "Past exam", held_back: true })],
+    materials: [materialRow("N", { filename: "Notes", type: "Typed notes", stored_whole: true }), materialRow("L1"), materialRow("exam", { type: "Past exam", held_back: true })],
     material_pages: [{ owner_id: OWNER, material_id: "N", n: 1, text: "word ".repeat(chars / 5) }, ...pageRows("L1", 5), { owner_id: OWNER, material_id: "exam", n: 1, text: "Q1." }],
   });
 }
@@ -110,7 +110,7 @@ test("objectives whose quoted excerpts don't fit in one reply are named in moreO
       const at = text.indexOf(`MARK${i}`);
       return objectiveRow(id, [{ materialId: "N", materialType: "Typed notes", places: [{ locator: `chars ${at}–${at + 20}`, excerpt: "" }] }], { material_id: "N" });
     }),
-    materials: [materialRow("N", { filename: "Notes", type: "Typed notes" })],
+    materials: [materialRow("N", { filename: "Notes", type: "Typed notes", stored_whole: true })],
     material_pages: [{ owner_id: OWNER, material_id: "N", n: 1, text }],
   });
   const got = await materialFor(d as never, OWNER, COURSE, ids);

@@ -58,7 +58,7 @@ export async function materialFor(db: OrcaSupabase, ownerId: string, courseId: s
     if (!m || m.heldBack) return { error: "That isn't a live material of this course (held-back exams are read with vault_material)." };
     const { data, error: pagesError } = await db.from("material_pages").select("n, text").eq("owner_id", ownerId).eq("material_id", m.id).order("n").limit(2);
     if (pagesError) throw new Error(`Couldn't read the material's pages: ${pagesError.message}`);
-    if (data.length !== 1) return { error: "That material has pages: its pieces come by objective, with their page numbers." };
+    if (!m.storedWhole || data.length !== 1) return { error: "That material has pages: its pieces come by objective, with their page numbers." };
     return { objectives: [], materials: [wholeLine(m.id, m.filename, data[0].text, continueFrom.fromChar, REPLY_CHARS)], heldBack: 0 };
   }
 

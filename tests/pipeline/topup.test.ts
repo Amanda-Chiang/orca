@@ -7,7 +7,7 @@ import { deepQuestionCount } from "../../src/lib/deep-review.ts";
 import { locatorPages } from "../../src/lib/course/study.ts";
 import type { GeneratedQuestion, StepInput } from "../../src/lib/pipeline/schemas.ts";
 
-const material = (id: string): Material => ({ id, courseId: "c", filename: `${id}.pdf`, type: "Lecture", assigned: null, due: null, reflect: false, heldBack: false });
+const material = (id: string, extra: Partial<Material> = {}): Material => ({ id, courseId: "c", filename: `${id}.pdf`, type: "Lecture", assigned: null, due: null, reflect: false, heldBack: false, ...extra });
 const topic: Topic = { id: "t", name: "Two's complement", review: "confirmed", pos: { x: 0, y: 0 }, summary: "Signed numbers" };
 const objective = (id: string, extra: Partial<Objective> = {}): Objective => ({
   id,
@@ -279,7 +279,7 @@ test("notes stored whole: top-ups and dives send the model the text around every
   const text = `${"filler ".repeat(6_000)}FIRST quoted line. ${"filler ".repeat(6_000)}SECOND quoted line. ${"filler ".repeat(6_000)}`;
   const at = (s: string) => `chars ${text.indexOf(s)}–${text.indexOf(s) + s.length}`;
   const quoted = (id: string, s: string) => objective(id, { materialId: "N", signals: [{ materialId: "N", materialType: "Typed notes", places: [{ locator: at(s), excerpt: s }] }] });
-  const input = base({ objectives: { a: quoted("a", "FIRST quoted line."), b: quoted("b", "SECOND quoted line.") }, bank: { t: [] }, answered: new Set(), materials: [material("N")], materialPages: { N: [{ n: 1, text }] } });
+  const input = base({ objectives: { a: quoted("a", "FIRST quoted line."), b: quoted("b", "SECOND quoted line.") }, bank: { t: [] }, answered: new Set(), materials: [material("N", { storedWhole: true })], materialPages: { N: [{ n: 1, text }] } });
   const sent = topUpTargets(input).pages.get("N")!;
   assert.equal(sent.length, 1);
   assert.ok(sent[0].text.includes("FIRST quoted line.") && sent[0].text.includes("SECOND quoted line.") && sent[0].text.length < 20_000, `${sent[0].text.length} characters`);

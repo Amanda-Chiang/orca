@@ -249,6 +249,8 @@ export interface Material {
   storagePath?: string;
   /** Mapped to objectives but never used to write questions, never shown to Claude and never listed beyond its name (a past or practice exam kept for a practice test). */
   heldBack: boolean;
+  /** Text from the chat stored whole, with no pages of its own (cited by a quote of it); absent for everything else. */
+  storedWhole?: true;
 }
 
 /** The topics a student sees: everything except archived (rejected or merged-away) ones. */

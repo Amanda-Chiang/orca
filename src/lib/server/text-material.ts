@@ -130,7 +130,7 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
   const id = crypto.randomUUID();
   // The material and its pages in one transaction (2026-12-13): a failed page insert used to leave a "ready"
   // material with no pages, whose hash then answered every retry "duplicate".
-  const { data, error } = await addMaterialWithPages(db, { id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack }, pages);
+  const { data, error } = await addMaterialWithPages(db, { id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack, stored_whole: Boolean(input.whole) && !given }, pages);
   if (error || !data) return { status: 500, body: { error: "Orca couldn't save that text. Try again." }, reason: "save-failed", cause: error ?? new Error("add_material_with_pages returned no row") };
   const generation = build ? await startUploadJob(db, ownerId, id, admissionId) : null;
   attached = true;

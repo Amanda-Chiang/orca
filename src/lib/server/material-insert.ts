@@ -8,7 +8,7 @@ import type { TablesInsert } from "@/lib/supabase/database.types";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 /** The columns the function takes; the rest keep their defaults. */
-export type MaterialInsert = Pick<TablesInsert<"materials">, "id" | "owner_id" | "course_id" | "filename" | "type" | "assigned" | "due" | "reflect" | "status" | "content_hash" | "mime" | "held_back">;
+export type MaterialInsert = Pick<TablesInsert<"materials">, "id" | "owner_id" | "course_id" | "filename" | "type" | "assigned" | "due" | "reflect" | "status" | "content_hash" | "mime" | "held_back" | "stored_whole">;
 
 export async function addMaterialWithPages(db: OrcaSupabase, material: MaterialInsert & { owner_id: string }, pages: ReadonlyArray<{ n: number; text: string }>) {
   return db.rpc("add_material_with_pages", { material, pages: pages.map((p) => ({ n: p.n, text: p.text })) });

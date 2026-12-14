@@ -70,8 +70,11 @@ test("with no anchors in a material, the topic's slide range there is used, else
 
 test("a material stored as one page (text from the chat, no pages of its own) is a whole piece, not cut, whatever the citation", () => {
   const o = objective({ materialId: "N1", signals: [{ materialId: "N1", materialType: "Typed notes", places: [{ locator: "throughout", excerpt: "" }] }] });
-  const got = piecesFor(o, topic, { materials: [material("N1")], pages: { N1: [{ n: 1, text: "z".repeat(90_000) }] } });
+  const got = piecesFor(o, topic, { materials: [material("N1", { storedWhole: true })], pages: { N1: [{ n: 1, text: "z".repeat(90_000) }] } });
   assert.deepEqual(got, [{ materialId: "N1", filename: "N1.pdf", whole: true }]);
+  // A deck sent as one page (its slide 1) is a page, not text stored whole: how it was stored decides, not the count.
+  const deck = piecesFor(objective({ materialId: "N1", signals: [{ materialId: "N1", materialType: "Lecture", places: [{ locator: "page 1", excerpt: "" }] }] }), topic, { materials: [material("N1")], pages: { N1: [{ n: 1, text: "Slide one." }] } });
+  assert.deepEqual(deck, [{ materialId: "N1", filename: "N1.pdf", page: 1, text: "Slide one." }]);
 });
 
 test("Orca's own writer sends a material whole only within the page and character bounds, so one stored whole can't flood a prompt", () => {
@@ -85,11 +88,11 @@ test("a material stored whole gives the text around the places quoted for the ob
   const text = `${"a".repeat(20_000)} Absorption: a + ab = a. ${"b".repeat(20_000)}`;
   const at = text.indexOf("Absorption");
   const quoted = objective({ signals: [{ materialId: "L1", materialType: "Typed notes", places: [{ locator: `chars ${at}–${at + 24}`, excerpt: "Absorption: a + ab = a." }] }] });
-  const written = pagesFor(quoted, undefined, material("L1"), [{ n: 1, text }]);
+  const written = pagesFor(quoted, undefined, material("L1", { storedWhole: true }), [{ n: 1, text }]);
   assert.ok(written && written.length === 1 && written[0].n === 1 && written[0].text.includes("Absorption: a + ab = a.") && written[0].text.length < 10_000, "not the whole text");
-  const [piece] = piecesFor(quoted, undefined, { materials: [material("L1")], pages: { L1: [{ n: 1, text }] } });
+  const [piece] = piecesFor(quoted, undefined, { materials: [material("L1", { storedWhole: true })], pages: { L1: [{ n: 1, text }] } });
   assert.ok("quoted" in piece && piece.quoted[0][0] === at && piece.text === written[0].text);
   // Quoted nowhere: the objective refers to the whole material, as before.
-  const [ref] = piecesFor(objective({ signals: [{ materialId: "L1", materialType: "Typed notes", places: [{ locator: "throughout", excerpt: "" }] }] }), undefined, { materials: [material("L1")], pages: { L1: [{ n: 1, text }] } });
+  const [ref] = piecesFor(objective({ signals: [{ materialId: "L1", materialType: "Typed notes", places: [{ locator: "throughout", excerpt: "" }] }] }), undefined, { materials: [material("L1", { storedWhole: true })], pages: { L1: [{ n: 1, text }] } });
   assert.ok("whole" in ref);
 });

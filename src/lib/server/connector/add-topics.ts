@@ -34,8 +34,8 @@ export const DUPLICATES_NOTE =
 
 export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: string, topics: ChatTopic[]): Promise<AddTopicsResult | { error: string; code?: string }> {
   const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
-  const refuse = (reason: string, error: string) => {
-    logEvent("warn", "connector.add-topics", { ...logged, reason, data: {} });
+  const refuse = (reason: string, error: string, ids: { materialId?: string } = {}) => {
+    logEvent("warn", "connector.add-topics", { ...logged, reason, ...(ids.materialId ? { ids } : {}), data: {} });
     return { error, code: reason };
   };
   const store = supabaseJobStore(db, ownerId);
@@ -47,35 +47,37 @@ export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: str
   const types = new Map<string, MaterialType>();
   const quoted = new Map<ChatObjective, { from: number; to: number; quote: string }>();
   if (cited.length) {
-    const { data: materials, error } = await db.from("materials").select("id, type").eq("owner_id", ownerId).eq("course_id", courseId).eq("status", "ready").in("id", cited);
+    const { data: materials, error } = await db.from("materials").select("id, type, held_back, stored_whole").eq("owner_id", ownerId).eq("course_id", courseId).eq("status", "ready").in("id", cited);
     if (error) throw new Error(`Couldn't read the materials: ${error.message}`);
     for (const m of materials ?? []) types.set(m.id, m.type as MaterialType);
     const missing = cited.find((id) => !types.has(id));
-    if (missing) return refuse("no-material", `Nothing was added: ${missing} isn't a material of this course (use a materialId from add_material or course_state).`);
-    const { data: pages, error: pagesError } = await db.from("material_pages").select("material_id, n").eq("owner_id", ownerId).in("material_id", cited);
+    if (missing) return refuse("no-material", `Nothing was added: ${missing} isn't a material of this course (use a materialId from add_material or course_state).`, { materialId: missing });
+    // A held-back exam teaches nothing the student is quizzed on: its kinds of problem go on the exam's map.
+    const held = (materials ?? []).find((m) => m.held_back);
+    if (held) return refuse("held-back", `Nothing was added: ${held.id} is held back for a practice test, so no topics are built from it. Map the kinds of problem it asks with set_exam scope.problemTypes instead.`, { materialId: held.id });
+    // How each was stored decides how it's cited: text stored whole by a quote of it, material sent as pages by page.
+    const whole = new Set((materials ?? []).filter((m) => m.stored_whole).map((m) => m.id));
+    const { data: pages, error: pagesError } = await db.from("material_pages").select("material_id, n").eq("owner_id", ownerId).in("material_id", cited.filter((id) => !whole.has(id)));
     if (pagesError) throw new Error(`Couldn't read the material's pages: ${pagesError.message}`);
     const have = new Set((pages ?? []).map((p) => `${p.material_id}:${p.n}`));
-    const pageCount = new Map<string, number>();
-    for (const p of pages ?? []) pageCount.set(p.material_id, (pageCount.get(p.material_id) ?? 0) + 1);
-    // A material stored whole is cited by a quote of it, found once here (src/lib/material/quote.ts).
-    const whole = cited.filter((id) => pageCount.get(id) === 1);
     const texts = new Map<string, string>();
-    if (whole.length && topics.some((t) => t.objectives.some((o) => o.taught && o.taught.from === undefined))) {
-      const { data, error: textError } = await db.from("material_pages").select("material_id, text").eq("owner_id", ownerId).in("material_id", whole);
+    if (whole.size) {
+      const { data, error: textError } = await db.from("material_pages").select("material_id, text").eq("owner_id", ownerId).in("material_id", [...whole]);
       if (textError) throw new Error(`Couldn't read the material: ${textError.message}`);
       for (const p of data ?? []) texts.set(p.material_id, p.text);
     }
     for (const t of topics) for (const o of t.objectives) {
       if (!o.taught) continue;
-      if (o.taught.from !== undefined) {
-        if (!have.has(`${o.taught.materialId}:${o.taught.from}`) || !have.has(`${o.taught.materialId}:${o.taught.to ?? o.taught.from}`)) return refuse("no-page", `Nothing was added: "${o.name}" names pages ${o.taught.from}–${o.taught.to ?? o.taught.from}, which that material doesn't have (a material stored whole has no pages: cite it with a quote instead).`);
+      const materialId = o.taught.materialId;
+      if (!whole.has(materialId)) {
+        if (o.taught.quote !== undefined || o.taught.from === undefined) return refuse("pages-needed", `Nothing was added: "${o.name}" cites a material sent as pages; give from (and to), the pages that teach it, instead of a quote.`, { materialId });
+        if (!have.has(`${materialId}:${o.taught.from}`) || !have.has(`${materialId}:${o.taught.to ?? o.taught.from}`)) return refuse("no-page", `Nothing was added: "${o.name}" names pages ${o.taught.from}–${o.taught.to ?? o.taught.from}, which that material doesn't have.`, { materialId });
         continue;
       }
-      const text = texts.get(o.taught.materialId);
-      if (text === undefined) return refuse("pages-needed", `Nothing was added: "${o.name}" cites a material sent as pages without them; give from (and to) instead of a quote.`);
-      if (!o.taught.quote) return refuse("quote-needed", `Nothing was added: "${o.name}" cites a material stored whole; give quote, a sentence of it word for word where it's taught.`);
-      const found = findQuote(text, o.taught.quote);
-      if (!found) return refuse("no-quote", `Nothing was added: the quote for "${o.name}" isn't in that material word for word; copy a sentence from it exactly.`);
+      if (o.taught.from !== undefined) return refuse("quote-needed", `Nothing was added: "${o.name}" names pages of a material stored whole, which has none; give quote, a sentence of it word for word where it's taught, instead of from and to.`, { materialId });
+      if (!o.taught.quote) return refuse("quote-needed", `Nothing was added: "${o.name}" cites a material stored whole; give quote, a sentence of it word for word where it's taught.`, { materialId });
+      const found = findQuote(texts.get(materialId) ?? "", o.taught.quote);
+      if (!found) return refuse("no-quote", `Nothing was added: the quote for "${o.name}" isn't in that material word for word; copy a sentence from it exactly.`, { materialId });
       quoted.set(o, { ...found, quote: o.taught.quote });
     }
   }

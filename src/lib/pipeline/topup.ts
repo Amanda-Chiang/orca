@@ -92,7 +92,7 @@ export function pagesFor(o: Objective, topic: Topic | undefined, material: Mater
   const wanted = new Set<number>();
   const quoted = quotedIn(o, material.id);
   // A material stored whole, at the places Claude quoted (src/lib/material/quote.ts): the text around them, never the whole.
-  if (quoted.length && pages.length === 1) return [{ ...pages[0], text: excerptAround(pages[0].text, quoted) }];
+  if (quoted.length && material.storedWhole && pages.length === 1) return [{ ...pages[0], text: excerptAround(pages[0].text, quoted) }];
   for (const s of o.signals) {
     if (s.materialId !== material.id) continue;
     for (const place of s.places) for (const n of locatorPages(place.locator)) for (let d = -TOP_UP_RULES.neighbours; d <= TOP_UP_RULES.neighbours; d++) wanted.add(n + d);
@@ -113,9 +113,9 @@ function quotedIn(o: Objective, materialId: string): Array<[number, number]> {
  * `pagesFor` picked. A material stored whole is one page whose picks are excerpts, so it's cut again around
  * every objective's quotes together (overlaps joined), or sent whole when one of them is quoted nowhere.
  */
-export function pagesForAll(stored: MaterialPages, materialId: string, picks: ReadonlyArray<{ objective: Objective; pages: MaterialPages }>): MaterialPages {
-  if (stored.length === 1) {
-    const ranges = picks.map((p) => quotedIn(p.objective, materialId));
+export function pagesForAll(stored: MaterialPages, material: Material, picks: ReadonlyArray<{ objective: Objective; pages: MaterialPages }>): MaterialPages {
+  if (material.storedWhole && stored.length === 1) {
+    const ranges = picks.map((p) => quotedIn(p.objective, material.id));
     if (ranges.every((r) => r.length)) return [{ ...stored[0], text: excerptAround(stored[0].text, ranges.flat()) }];
     return stored;
   }
@@ -172,7 +172,7 @@ export function topUpTargets(input: Omit<TopUpInput, "runId" | "model" | "now">)
     byMaterial.set(source, list);
     picks.set(source, [...(picks.get(source) ?? []), { objective: o, pages }]);
   }
-  const pages = new Map([...picks].map(([m, list]) => [m, pagesForAll(input.materialPages[m], m, list)]));
+  const pages = new Map([...picks].map(([m, list]) => [m, pagesForAll(input.materialPages[m], input.materials.find((x) => x.id === m)!, list)]));
   return { byMaterial, pages, skipped };
 }
 
@@ -267,7 +267,7 @@ export async function runDeepReview(input: DeepInput, deps: Pick<RunDeps, "call"
   const dropped: PipelineRun["dropped"] = [];
   const written = await Promise.all(
     [...byMaterial.values()].map(({ material, targets, picks }) =>
-      writeQuestions({ course: input.course, material, pages: pagesForAll(input.materialPages[material.id], material.id, picks), topics, targets, bank: input.bank, deep: true, ...(input.flagged ? { flagged: input.flagged } : {}), ...(input.notes ? { notes: input.notes } : {}) }, deps),
+      writeQuestions({ course: input.course, material, pages: pagesForAll(input.materialPages[material.id], material, picks), topics, targets, bank: input.bank, deep: true, ...(input.flagged ? { flagged: input.flagged } : {}), ...(input.notes ? { notes: input.notes } : {}) }, deps),
     ),
   );
   for (const w of written) {
