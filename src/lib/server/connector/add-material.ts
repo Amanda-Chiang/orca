@@ -21,7 +21,7 @@ export function uploadLink(origin: string, slug: string, type: AddMaterialInput[
 
 /** What Claude does next with material it added: Orca's model doesn't read it. */
 export const BUILD_NOTE = "Stored under its page numbers. Orca builds nothing from it: now build its topics and objectives with add_topics, citing this materialId and the pages (from, to) that teach each objective.";
-export const BUILD_WHOLE_NOTE = "Stored whole: it has no pages. Orca builds nothing from it: now build its topics and objectives with add_topics, citing this materialId alone (no from or to) for each objective it teaches.";
+export const BUILD_WHOLE_NOTE = "Stored whole: it has no pages. Orca builds nothing from it: now build its topics and objectives with add_topics, citing this materialId and a quote (a sentence of it, word for word, where it's taught) for each objective it teaches; no from or to.";
 export const HELD_NOTE = "Stored and held back for a practice test. Build no topics from it: map the kinds of problem it asks on its exam with set_exam scope.problemTypes.";
 
 export async function addMaterial(db: OrcaSupabase, ownerId: string, courseId: string, input: AddMaterialInput): Promise<AddMaterialResult | { error: string; code?: string }> {

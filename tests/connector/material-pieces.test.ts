@@ -18,7 +18,7 @@ const objective = (extra: Partial<Objective> = {}): Objective => ({
   signals: [{ materialId: "L1", materialType: "Lecture", places: [{ locator: "slide 3", excerpt: "x" }] }],
   ...extra,
 });
-const page = (p: MaterialPiece) => ("whole" in p ? { page: null, text: null } : p);
+const page = (p: MaterialPiece) => ("page" in p ? p : { page: null, text: null });
 const pages = (n: number, text = (i: number) => `Page ${i}`) => Array.from({ length: n }, (_, i) => ({ n: i + 1, text: text(i + 1) }));
 
 test("pieces are the objective's anchored pages (with a neighbour either side) in the material's page order, with the file's name", () => {
@@ -79,4 +79,17 @@ test("Orca's own writer sends a material whole only within the page and characte
   const n1 = material("N1");
   assert.equal(pagesFor(o, undefined, n1, [{ n: 1, text: "z".repeat(50_000) }])?.length, 1);
   assert.equal(pagesFor(o, undefined, n1, [{ n: 1, text: "z".repeat(TOP_UP_RULES.wholeMaterialMaxChars + 1) }]), null);
+});
+
+test("a material stored whole gives the text around the places quoted for the objective, for question writing and material_for alike", () => {
+  const text = `${"a".repeat(20_000)} Absorption: a + ab = a. ${"b".repeat(20_000)}`;
+  const at = text.indexOf("Absorption");
+  const quoted = objective({ signals: [{ materialId: "L1", materialType: "Typed notes", places: [{ locator: `chars ${at}–${at + 24}`, excerpt: "Absorption: a + ab = a." }] }] });
+  const written = pagesFor(quoted, undefined, material("L1"), [{ n: 1, text }]);
+  assert.ok(written && written.length === 1 && written[0].n === 1 && written[0].text.includes("Absorption: a + ab = a.") && written[0].text.length < 10_000, "not the whole text");
+  const [piece] = piecesFor(quoted, undefined, { materials: [material("L1")], pages: { L1: [{ n: 1, text }] } });
+  assert.ok("quoted" in piece && piece.quoted[0][0] === at && piece.text === written[0].text);
+  // Quoted nowhere: the objective refers to the whole material, as before.
+  const [ref] = piecesFor(objective({ signals: [{ materialId: "L1", materialType: "Typed notes", places: [{ locator: "throughout", excerpt: "" }] }] }), undefined, { materials: [material("L1")], pages: { L1: [{ n: 1, text }] } });
+  assert.ok("whole" in ref);
 });

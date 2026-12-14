@@ -227,13 +227,19 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   with it apply. Log lines `connector.add-topics` (`held`, `anchored`), `connector.edit-structure` (`phase`,
   `token-mismatch`), `upload.start` with `build: "chat"`. **Text from the chat has no pages** (owner: no artificial
   page breaks): `add_material`'s `text` is stored whole as one `material_pages` row (`addTextMaterial` `whole: true`;
-  only `pages: [{n, text}]` keeps the student's numbering), cited in `add_topics` by `materialId` alone (locator
-  `throughout`, `THROUGHOUT` in `weak-spots.ts`; a page cite on it is refused `no-page`). No per-call caps: replies share
-  one size bound, `REPLY_CHARS` (60,000, what MCP clients take; `src/lib/connector/text-window.ts`), with continuation:
-  `material_for` sends each whole material once per reply (`materials`, objectives point to it) and the rest by
+  only `pages: [{n, text}]` keeps the student's numbering). `add_topics` cites it with a `quote` per objective (a
+  sentence, word for word; refused `quote-needed` / `no-quote`, a page cite `no-page`): Orca finds it once with one
+  search of the stored text, forgiving whitespace, curly quotes, dashes and case (`findQuote`,
+  `src/lib/material/quote.ts`), and keeps the place as `chars a–b` with the quote as its excerpt; the app shows the quote
+  (`whereTaught`). Question writing (`pagesFor`: top-ups, dives) and `material_for` (pieces with `quoted`) send the text
+  around the places, `QUOTE_CONTEXT` either side, never the whole material. No per-call caps: replies share one size
+  bound, `REPLY_CHARS` (60,000, what MCP clients take; `src/lib/connector/text-window.ts`), and say what didn't fit:
+  `material_for` names the objectives left for another call (`moreObjectiveIds`) and reads a whole material on by
   `continueFrom: { materialId, fromChar }` / `nextChar`; `vault_material` sends whole pages while they fit, then
-  `nextPage` / `nextChar` (its 8-page and 4,000-character limits are gone). Orca's top-ups and dives read a whole
-  material when it's at most `TOP_UP_RULES.wholeMaterialMaxChars`.
+  `nextPage` / `nextChar`; `course_state` too big for its detail answers with the summary and `detailNote`. What a
+  top-up skipped is said to the chat: the run's `dropped` carries the objective's id, and `next_questions` /
+  `flag_check` return `notWritten` (why) and leave those to Claude instead of starting another top-up
+  (`src/lib/server/connector/not-written.ts`).
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
   so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its

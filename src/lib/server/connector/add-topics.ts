@@ -7,13 +7,15 @@
  * (src/lib/course/chat-topics.ts): an exact name is reused, or refused when the student rejected it; a
  * close one is held back and returned as `possibleDuplicates` for Claude to judge and send again. The rest
  * is planned by `planWeakSpots` (src/lib/course/weak-spots.ts): proposed, `added_by = 'connector'`, from the
- * material (with the pages Claude named) or inferred. Nothing is flagged and no questions are written. The
+ * material (with the pages Claude named, or the place its quote was found in a material stored whole) or
+ * inferred. Nothing is flagged and no questions are written. The
  * reply lists everything made, by name, so Claude tells the student, who has it reject what isn't needed.
  */
 import { randomUUID } from "node:crypto";
 import type { AddTopicsResult } from "@/lib/connector/mcp";
-import { type ChatTopic, holdLikelyDuplicates } from "@/lib/course/chat-topics";
+import { type ChatObjective, type ChatTopic, holdLikelyDuplicates } from "@/lib/course/chat-topics";
 import { pendingReview } from "@/lib/course/review";
+import { findQuote } from "@/lib/material/quote";
 import { planWeakSpots, type WeakSpotInput } from "@/lib/course/weak-spots";
 import type { MaterialType } from "@/lib/data";
 import { supabaseJobStore } from "@/lib/server/job-store";
@@ -40,9 +42,10 @@ export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: str
   const loaded = await store.course(courseId);
   if (!loaded) return refuse("no-course", "No such course.");
 
-  // Pages Claude names must be pages of a live material of this course.
+  // Pages Claude names must be pages of a live material of this course; a quote must be in the material it cites.
   const cited = [...new Set(topics.flatMap((t) => t.objectives.flatMap((o) => (o.taught ? [o.taught.materialId] : []))))];
   const types = new Map<string, MaterialType>();
+  const quoted = new Map<ChatObjective, { from: number; to: number; quote: string }>();
   if (cited.length) {
     const { data: materials, error } = await db.from("materials").select("id, type").eq("owner_id", ownerId).eq("course_id", courseId).eq("status", "ready").in("id", cited);
     if (error) throw new Error(`Couldn't read the materials: ${error.message}`);
@@ -52,9 +55,28 @@ export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: str
     const { data: pages, error: pagesError } = await db.from("material_pages").select("material_id, n").eq("owner_id", ownerId).in("material_id", cited);
     if (pagesError) throw new Error(`Couldn't read the material's pages: ${pagesError.message}`);
     const have = new Set((pages ?? []).map((p) => `${p.material_id}:${p.n}`));
+    const pageCount = new Map<string, number>();
+    for (const p of pages ?? []) pageCount.set(p.material_id, (pageCount.get(p.material_id) ?? 0) + 1);
+    // A material stored whole is cited by a quote of it, found once here (src/lib/material/quote.ts).
+    const whole = cited.filter((id) => pageCount.get(id) === 1);
+    const texts = new Map<string, string>();
+    if (whole.length && topics.some((t) => t.objectives.some((o) => o.taught && o.taught.from === undefined))) {
+      const { data, error: textError } = await db.from("material_pages").select("material_id, text").eq("owner_id", ownerId).in("material_id", whole);
+      if (textError) throw new Error(`Couldn't read the material: ${textError.message}`);
+      for (const p of data ?? []) texts.set(p.material_id, p.text);
+    }
     for (const t of topics) for (const o of t.objectives) {
-      if (o.taught?.from === undefined) continue;
-      if (!have.has(`${o.taught.materialId}:${o.taught.from}`) || !have.has(`${o.taught.materialId}:${o.taught.to ?? o.taught.from}`)) return refuse("no-page", `Nothing was added: "${o.name}" names pages ${o.taught.from}–${o.taught.to ?? o.taught.from}, which that material doesn't have (a material stored whole has no pages: cite it by materialId alone).`);
+      if (!o.taught) continue;
+      if (o.taught.from !== undefined) {
+        if (!have.has(`${o.taught.materialId}:${o.taught.from}`) || !have.has(`${o.taught.materialId}:${o.taught.to ?? o.taught.from}`)) return refuse("no-page", `Nothing was added: "${o.name}" names pages ${o.taught.from}–${o.taught.to ?? o.taught.from}, which that material doesn't have (a material stored whole has no pages: cite it with a quote instead).`);
+        continue;
+      }
+      const text = texts.get(o.taught.materialId);
+      if (text === undefined) return refuse("pages-needed", `Nothing was added: "${o.name}" cites a material sent as pages without them; give from (and to) instead of a quote.`);
+      if (!o.taught.quote) return refuse("quote-needed", `Nothing was added: "${o.name}" cites a material stored whole; give quote, a sentence of it word for word where it's taught.`);
+      const found = findQuote(text, o.taught.quote);
+      if (!found) return refuse("no-quote", `Nothing was added: the quote for "${o.name}" isn't in that material word for word; copy a sentence from it exactly.`);
+      quoted.set(o, { ...found, quote: o.taught.quote });
     }
   }
 
@@ -65,7 +87,7 @@ export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: str
     t.objectives.map((o) => ({
       objective: o.name,
       ...("topicId" in t ? { topicId: t.topicId } : { newTopic: t.newTopic }),
-      ...(o.taught ? { taught: { ...o.taught, materialType: types.get(o.taught.materialId)! } } : {}),
+      ...(o.taught ? { taught: { materialId: o.taught.materialId, materialType: types.get(o.taught.materialId)!, ...(o.taught.from !== undefined ? { from: o.taught.from, to: o.taught.to ?? o.taught.from } : {}), ...(quoted.has(o) ? { quoted: quoted.get(o)! } : {}) } } : {}),
     })),
   );
   const { after, outcomes } = planWeakSpots(before, spots, randomUUID);
@@ -94,6 +116,7 @@ export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: str
     refused: outcomes.filter((o) => o.status === "refused").length,
     held: held.length,
     anchored: spots.filter((s) => s.taught).length,
+    quoted: quoted.size,
   };
   logEvent("info", "connector.add-topics", { ...logged, data: counts });
   const note = [counts.created || counts.refused ? ADD_TOPICS_NOTE : "", held.length ? DUPLICATES_NOTE : ""].filter(Boolean).join(" ") || "Nothing new: every objective was already in the course.";

@@ -148,7 +148,8 @@ test("an objective that can't be topped up is in the run's left-out list, saying
     throw new Error("no calls expected");
   }) as CallStep;
   const plan = await runTopUp(base({ materialPages: {} }), { call, newId: () => "x" });
-  assert.deepEqual(plan.run.dropped, [{ prompt: 'Objective "Objective a"', reason: "skipped: its material's text isn't stored (it was added without its file); upload the file again" }]);
+  assert.deepEqual(plan.run.dropped, [{ prompt: 'Objective "Objective a"', reason: "skipped: its material's text isn't stored (it was added without its file); upload the file again", objectiveId: plan.skipped[0].objectiveId }]);
+  assert.ok(plan.skipped[0].objectiveId, "the skip names its objective, so the connector can say why");
 });
 
 test("locators name pages or slides; anything else names none", () => {

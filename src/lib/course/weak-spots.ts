@@ -15,6 +15,7 @@ import type { MaterialType, Objective, Topic } from "../data.ts";
 import { laidOut } from "./layout.ts";
 import { exactMatch, type Named } from "./match.ts";
 import { survivingTopic } from "./weights.ts";
+import { charsLocator } from "../material/quote.ts";
 
 export interface WeakSpotInput {
   /** A "can do X" statement, already cleaned and screened. */
@@ -26,9 +27,11 @@ export interface WeakSpotInput {
   /**
    * Where a stored material of the course teaches it (add_topics, 2026-12-13): the objective is then the
    * material's (origin material, with a signal naming those pages) instead of inferred, and a new topic
-   * records the pages as where it's taught. Checked against the material by the caller.
+   * records the pages as where it's taught. In a material stored whole, `quoted` is where the quote Claude
+   * sent was found (src/lib/material/quote.ts), kept as a character range with the quote as its excerpt.
+   * Checked against the material by the caller.
    */
-  taught?: { materialId: string; materialType: MaterialType; from?: number; to?: number };
+  taught?: { materialId: string; materialType: MaterialType; from?: number; to?: number; quoted?: { from: number; to: number; quote: string } };
 }
 
 /** The place of an objective taught in a material that has no pages of its own: names the material, no page (`locatorPages` reads none). */
@@ -105,7 +108,7 @@ export function planWeakSpots(before: WeakSpotStructure, spots: readonly WeakSpo
     const id = newId();
     const t = spot.taught;
     objectives[id] = t
-      ? { id, topicId, name: spot.objective, description: "", origin: "material", review: "proposed", materialId: t.materialId, runId: null, signals: [{ materialId: t.materialId, materialType: t.materialType, places: [{ locator: pagesLocator(t.from, t.to), excerpt: "" }] }], addedBy: "connector" }
+      ? { id, topicId, name: spot.objective, description: "", origin: "material", review: "proposed", materialId: t.materialId, runId: null, signals: [{ materialId: t.materialId, materialType: t.materialType, places: [t.quoted ? { locator: charsLocator(t.quoted.from, t.quoted.to), excerpt: t.quoted.quote } : { locator: pagesLocator(t.from, t.to), excerpt: "" }] }], addedBy: "connector" }
       : { id, topicId, name: spot.objective, description: "", origin: "inferred", review: "proposed", materialId: null, runId: null, signals: [], addedBy: "connector" };
     // A topic the chat made records where it's taught (as an upload's does), so the course's index and pages follow it.
     if (t?.from !== undefined) {

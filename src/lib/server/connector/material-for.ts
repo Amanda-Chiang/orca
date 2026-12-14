@@ -71,9 +71,20 @@ export async function materialFor(db: OrcaSupabase, ownerId: string, courseId: s
     }),
   );
   const src = { materials: live, pages };
-  const lines = resolved.map(({ id, objective }) => ({ objectiveId: id, pieces: objective ? piecesFor(objective, topicById.get(objective.topicId), src) : [] }));
-  // Each material sent whole goes in once, in the order first cited, sharing the reply's budget (page pieces count against it too).
-  let budget = REPLY_CHARS - lines.reduce((n, l) => n + l.pieces.reduce((k, p) => k + ("text" in p ? p.text.length : 0), 0), 0);
+  const all = resolved.map(({ id, objective }) => ({ objectiveId: id, pieces: objective ? piecesFor(objective, topicById.get(objective.topicId), src) : [] }));
+  // One reply holds what MCP clients take (REPLY_CHARS): objectives whose pieces don't fit after the first are named in
+  // `moreObjectiveIds`, to ask for again, never cut off unsaid.
+  const sized = (l: (typeof all)[number]) => l.pieces.reduce((k, p) => k + ("text" in p ? p.text.length : 0), 0);
+  const lines: typeof all = [];
+  let budget = REPLY_CHARS;
+  for (const l of all) {
+    if (lines.length && sized(l) > budget) break;
+    lines.push(l);
+    budget -= sized(l);
+  }
+  const more = all.slice(lines.length).map((l) => l.objectiveId);
+  // Each material sent whole goes in once, in the order first cited, with what's left of the reply's budget.
+  budget = Math.max(0, budget);
   const whole: NonNullable<MaterialFor["materials"]> = [];
   for (const piece of lines.flatMap((l) => l.pieces)) {
     if (!("whole" in piece) || whole.some((x) => x.materialId === piece.materialId)) continue;
@@ -81,5 +92,5 @@ export async function materialFor(db: OrcaSupabase, ownerId: string, courseId: s
     budget -= line.text.length;
     whole.push(line);
   }
-  return { objectives: lines, ...(whole.length ? { materials: whole } : {}), heldBack: heldBackAmong(wanted, live) };
+  return { objectives: lines, ...(whole.length ? { materials: whole } : {}), ...(more.length ? { moreObjectiveIds: more } : {}), heldBack: heldBackAmong(wanted, live) };
 }

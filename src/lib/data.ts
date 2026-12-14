@@ -446,7 +446,8 @@ export interface PipelineRun {
   objectivesAttached: string[];
   questionsAdded: number;
   /** Questions that failed validation or duplicated existing ones, with why. */
-  dropped: Array<{ prompt: string; reason: string }>;
+  /** What was left out and why; a top-up's skipped objective carries its id (read back by the connector, so the chat hears why). */
+  dropped: Array<{ prompt: string; reason: string; objectiveId?: string }>;
   /** An upload's run: text hidden in the file (too small to see) that was dropped when it was read, and where. */
   hiddenText?: { items: number; pages: number[] };
   /**

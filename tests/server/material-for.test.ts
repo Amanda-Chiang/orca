@@ -34,7 +34,7 @@ test("material_for returns each objective's anchored pages from live materials o
   assert.equal(got.heldBack, 1);
   const byId = Object.fromEntries(got.objectives.map((o) => [o.objectiveId, o.pieces]));
   assert.deepEqual(Object.keys(byId), ["a", "b", "merged", "archived", "other", "unknown"], "every id asked for is answered, in order");
-  assert.deepEqual(byId.a.map((p) => ["whole" in p ? null : [p.materialId, p.filename, p.page, p.text]][0]), [["L1", "L1.pdf", 2, "L1 page 2"], ["L1", "L1.pdf", 3, "L1 page 3"], ["L1", "L1.pdf", 4, "L1 page 4"]], "the past exam's pages never appear");
+  assert.deepEqual(byId.a.map((p) => ("page" in p ? [p.materialId, p.filename, p.page, p.text] : null)), [["L1", "L1.pdf", 2, "L1 page 2"], ["L1", "L1.pdf", 3, "L1 page 3"], ["L1", "L1.pdf", 4, "L1 page 4"]], "the past exam's pages never appear");
   assert.deepEqual(byId.b, [], "a removed material has nothing");
   assert.deepEqual(byId.merged, byId.a, "a merged objective answers with its survivor's pages");
   assert.deepEqual(byId.archived, []);
@@ -97,4 +97,27 @@ test("continueFrom refuses a held-back exam, a paged material and an unknown one
     const got = await materialFor(d as never, OWNER, COURSE, [], { materialId, fromChar: 0 });
     assert.ok(got && "error" in got, materialId);
   }
+});
+
+test("objectives whose quoted excerpts don't fit in one reply are named in moreObjectiveIds, never cut off unsaid", async () => {
+  // Ten objectives quoted far apart in long notes: each excerpt is about 8,000 characters, so a reply holds seven.
+  const text = Array.from({ length: 10 }, (_, i) => `${"filler ".repeat(3_000)}MARK${i} is taught here. `).join("");
+  const ids = Array.from({ length: 10 }, (_, i) => `q${i}`);
+  const d = fakeDb({
+    courses: [{ id: COURSE, owner_id: OWNER, deleted_at: null }],
+    topics: [topicRow("t")],
+    objectives: ids.map((id, i) => {
+      const at = text.indexOf(`MARK${i}`);
+      return objectiveRow(id, [{ materialId: "N", materialType: "Typed notes", places: [{ locator: `chars ${at}–${at + 20}`, excerpt: "" }] }], { material_id: "N" });
+    }),
+    materials: [materialRow("N", { filename: "Notes", type: "Typed notes" })],
+    material_pages: [{ owner_id: OWNER, material_id: "N", n: 1, text }],
+  });
+  const got = await materialFor(d as never, OWNER, COURSE, ids);
+  assert.ok(got && !("error" in got));
+  const sent = got.objectives.map((o) => o.objectiveId);
+  const chars = got.objectives.reduce((n, o) => n + o.pieces.reduce((k, p) => k + ("text" in p ? p.text.length : 0), 0), 0);
+  assert.ok(sent.length > 1 && sent.length < 10 && chars <= 60_000, `${sent.length} sent, ${chars} characters`);
+  assert.deepEqual([...sent, ...(got.moreObjectiveIds ?? [])], ids, "every objective is either sent or named to ask again");
+  assert.ok(got.objectives.every((o, i) => o.pieces.some((p) => "quoted" in p && p.text.includes(`MARK${i}`))));
 });

@@ -8,6 +8,7 @@ import { PipelineDeferred } from "../jobs/staged/types.ts";
 import type { FlaggedQuestion, Material, MaterialPages, Objective, PipelineRun, QuizQuestion, Topic } from "../data.ts";
 import { locatorPages } from "../course/study.ts";
 import { pagesIn } from "../course/places.ts";
+import { excerptAround, locatorChars } from "../material/quote.ts";
 import { type RunDeps, type WriteTarget, writeQuestions } from "./run.ts";
 import type { OrcaNotes } from "./notes.ts";
 import { topicsOnly } from "./questions.ts";
@@ -82,12 +83,23 @@ export function materialsFor(o: Objective): string[] {
 
 /**
  * The pages to write an objective's questions from: the places its uploads anchored it to in this
- * material (plus a page either side), else its topic's slide range when the topic came from this
+ * material (plus a page either side; in a material stored whole, the text around the places quoted in
+ * it), else its topic's slide range when the topic came from this
  * material, else the whole material when it is short. Null when none applies (a long material
  * with no anchors): the caller says so rather than sending a whole book.
  */
 export function pagesFor(o: Objective, topic: Topic | undefined, material: Material, pages: MaterialPages): MaterialPages | null {
   const wanted = new Set<number>();
+  const quoted: Array<[number, number]> = [];
+  for (const s of o.signals) {
+    if (s.materialId !== material.id) continue;
+    for (const place of s.places) {
+      const chars = locatorChars(place.locator);
+      if (chars) quoted.push(chars);
+    }
+  }
+  // A material stored whole, at the places Claude quoted (src/lib/material/quote.ts): the text around them, never the whole.
+  if (quoted.length && pages.length === 1) return [{ ...pages[0], text: excerptAround(pages[0].text, quoted) }];
   for (const s of o.signals) {
     if (s.materialId !== material.id) continue;
     for (const place of s.places) for (const n of locatorPages(place.locator)) for (let d = -TOP_UP_RULES.neighbours; d <= TOP_UP_RULES.neighbours; d++) wanted.add(n + d);
@@ -178,7 +190,7 @@ export async function runTopUp(input: TopUpInput, deps: Pick<RunDeps, "call" | "
     }
     dropped.push(...written.dropped);
   }
-  for (const s of skipped) dropped.push({ prompt: `Objective "${input.objectives[s.objectiveId]?.name ?? s.objectiveId}"`, reason: `${SKIPPED_PREFIX}${s.reason}` });
+  for (const s of skipped) dropped.push({ prompt: `Objective "${input.objectives[s.objectiveId]?.name ?? s.objectiveId}"`, reason: `${SKIPPED_PREFIX}${s.reason}`, objectiveId: s.objectiveId });
   const used = [...byMaterial.keys()];
   const run: PipelineRun = {
     id: input.runId,

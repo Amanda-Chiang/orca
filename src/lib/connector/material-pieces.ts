@@ -7,10 +7,12 @@
  * isn't live (removed, or its text not stored) is skipped silently. No model calls.
  *
  * A material stored as one page (2026-12-13: text from the chat is stored whole, with no pages of its own)
- * isn't cut into a piece: the objective refers to it (`whole`), and material_for sends its text once per
- * reply, paged by character offset (src/lib/connector/text-window.ts).
+ * gives the text around the places quoted for the objective (`quoted`); quoted nowhere, the objective refers
+ * to it (`whole`), and material_for sends its text once per reply, paged by character offset
+ * (src/lib/connector/text-window.ts).
  */
 import type { Material, MaterialPages, Objective, Topic } from "../data.ts";
+import { excerptAround, locatorChars } from "../material/quote.ts";
 import { materialsFor, pagesFor } from "../pipeline/topup.ts";
 
 export const MATERIAL_FOR_RULES = {
@@ -20,8 +22,15 @@ export const MATERIAL_FOR_RULES = {
   pieceChars: 2500,
 } as const;
 
-/** A page of the material, cut at `pieceChars`; or a reference to a material sent whole, whose text is in the reply's `materials`. */
-export type MaterialPiece = { materialId: string; filename: string; page: number; text: string } | { materialId: string; filename: string; whole: true };
+/**
+ * A page of the material, cut at `pieceChars`; in a material stored whole, the text around the places quoted
+ * for the objective (`quoted`: the character ranges, src/lib/material/quote.ts); or, for one quoted nowhere, a
+ * reference to the material, whose text is in the reply's `materials`.
+ */
+export type MaterialPiece =
+  | { materialId: string; filename: string; page: number; text: string }
+  | { materialId: string; filename: string; quoted: Array<[number, number]>; text: string }
+  | { materialId: string; filename: string; whole: true };
 
 export interface PieceSource {
   /** The course's ready materials, held back or not. */
@@ -51,7 +60,8 @@ export function piecesFor(o: Objective, topic: Topic | undefined, src: PieceSour
     if (!material || material.heldBack || !pages?.length) continue;
     if (pages.length === 1) {
       if (out.length >= MATERIAL_FOR_RULES.piecesPerObjective) return out;
-      out.push({ materialId: material.id, filename: material.filename, whole: true });
+      const quoted = o.signals.filter((s) => s.materialId === id).flatMap((s) => s.places.flatMap((p) => { const c = locatorChars(p.locator); return c ? [c] : []; }));
+      out.push(quoted.length ? { materialId: material.id, filename: material.filename, quoted, text: excerptAround(pages[0].text, quoted) } : { materialId: material.id, filename: material.filename, whole: true });
       continue;
     }
     const picked = pagesFor(o, topic, material, pages);
