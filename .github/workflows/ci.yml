@@ -26,6 +26,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - run: npm run check:connector-contract
       - run: npm run check:feature-map
       - run: npx next typegen
       - run: npx tsc --noEmit
@@ -76,7 +77,12 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install chromium
       - name: Install Chromium's system packages
-        run: npx playwright install-deps chromium
+        # Chromium's packages come from Ubuntu's archive. The runner image also lists Microsoft's apt feed, which
+        # answered 403 on 2026-12-14 and failed apt's update; the feed isn't needed here, so drop it first.
+        # Signature checks stay on for every source that's left.
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          npx playwright install-deps chromium
 
       - name: Start Supabase
         # The CLI (a devDependency) starts the stack in Docker, which GitHub's Ubuntu runners have.

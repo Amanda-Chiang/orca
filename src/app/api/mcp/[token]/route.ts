@@ -1,5 +1,7 @@
 import { dayKeyIn } from "@/lib/mastery/objective-state";
 import { handleRpc } from "@/lib/connector/mcp";
+import { CATALOG_SHA256 } from "@/lib/connector/contract";
+import { RELEASE } from "@/lib/release";
 import { connectorTools } from "@/lib/server/connector";
 import { chatStore } from "@/lib/server/connector/chats";
 import { studentForToken } from "@/lib/server/connector/links";
@@ -30,7 +32,10 @@ const HEADERS = { ...NO_STORE, "content-type": "application/json" };
 const KNOWN_TOOLS: readonly unknown[] = CONNECTOR_TOOLS;
 /** A tool name the caller sent, as logged: one of Orca's, else "unknown" (the name is caller-supplied). */
 const knownTool = (t: unknown) => (KNOWN_TOOLS.includes(t) ? String(t) : "unknown");
-const json = (status: number, body: unknown) => new Response(body === null ? null : JSON.stringify(body), { status, headers: HEADERS });
+const json = (status: number, body: unknown) => new Response(body === null ? null : JSON.stringify(body), {
+  status,
+  headers: status < 300 ? { ...HEADERS, "x-orca-release": RELEASE ?? "local", "x-orca-catalog-sha256": CATALOG_SHA256 } : HEADERS,
+});
 
 export async function POST(request: Request, context: RouteContext<"/api/mcp/[token]">) {
   const { token } = await context.params;
@@ -106,7 +111,9 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
         logEvent("info", "connector.recap", { ...base, courseId: o.courseId, ids: { chatId: o.chatId, linkId }, data: { courses: o.courses, moves: o.moves, changes: o.changes, more: o.more } });
       } else if (o.kind === "tool-fail") {
         // A refusal's own code (add_material's `pages-order`, a chat's `chat-off`) when the tool gives one, else "refused".
-        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { ...base, ids: { linkId, ...callChat }, reason: o.code ?? o.outcome, error: o.error, data: { tool: knownTool(o.tool), outcome: o.outcome } });
+        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { ...base, ...(o.courseId ? { courseId: o.courseId } : {}), ids: { linkId, ...callChat }, reason: o.code ?? o.outcome, error: o.error, data: { tool: knownTool(o.tool), outcome: o.outcome } });
+        // The request's own line (studentId, tool, ms) carries the refusal's code too, so one line says what and why.
+        log.set({ toolOutcome: o.outcome, toolReason: o.code ?? o.outcome, ...(o.courseId ? { courseId: o.courseId } : {}) });
       }
     }, { chats, client: agent === "other" ? null : agent }));
     if (reply.status >= 400) log.set({ reason: "bad-rpc" });

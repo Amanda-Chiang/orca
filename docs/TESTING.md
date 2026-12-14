@@ -6,6 +6,9 @@ something a student would notice, not a test per function. CLAUDE.md's Fix mode 
 
 ## 1. Pick the layer
 
+MCP catalog or schema changes also require the release checks in [MCP-RELEASE.md](MCP-RELEASE.md).
+Production discovery and the definitions imported by a fresh client must be verified separately.
+
 | What changed | Write | Where |
 | --- | --- | --- |
 | A pure rule: mastery fold, scheduling, weights, grading, parsing, validators | Unit test with plain inputs | `tests/**`, `npm test` |

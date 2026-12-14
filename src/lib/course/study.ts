@@ -1,6 +1,11 @@
 /** Where an objective is taught, as text the student can follow ("L03.pdf, slides 18–20, 24"). */
 import type { Material, Objective, Topic } from "../data.ts";
 import { pagesIn } from "./places.ts";
+import { locatorChars } from "../material/quote.ts";
+
+const QUOTE_LABEL_CHARS = 60;
+/** A quote as a place to find: the opening words, in quotation marks. */
+const quoteLabel = (quote: string) => `“${quote.length > QUOTE_LABEL_CHARS ? `${quote.slice(0, QUOTE_LABEL_CHARS).trimEnd()}…` : quote}”`;
 
 /** Wider than any material Orca stores (150 pages a file, numbered up to 100,000). */
 const LOCATOR_SPAN_MAX = 1_000;
@@ -76,7 +81,8 @@ export function whereTaught(objective: Objective, topic: Topic | undefined, mate
   const byMaterial = new Map<string, string[]>();
   for (const s of objective.signals) {
     if (!s.places.length) continue;
-    byMaterial.set(s.materialId, [...(byMaterial.get(s.materialId) ?? []), ...s.places.map((p) => p.locator)]);
+    // A quoted place in a material stored whole reads as its quote, not its character offsets.
+    byMaterial.set(s.materialId, [...(byMaterial.get(s.materialId) ?? []), ...s.places.map((p) => (locatorChars(p.locator) ? quoteLabel(p.excerpt) : p.locator))]);
   }
   const out: TaughtIn[] = [];
   for (const [materialId, locators] of byMaterial) {

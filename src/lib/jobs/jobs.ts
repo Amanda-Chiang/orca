@@ -401,7 +401,7 @@ export async function deepReview(deps: JobDeps, job: { runId: string; objectiveI
       objectivesAttached: [...new Set(objectiveIds)],
       questionsAdded: written.length,
       questionIds: orderedIds,
-      dropped: [...plan.dropped, ...plan.skipped.map((s) => ({ prompt: `Objective \"${before.objectives[s.objectiveId]?.name ?? s.objectiveId}\"`, reason: `${SKIPPED_PREFIX}${s.reason}` }))],
+      dropped: [...plan.dropped, ...plan.skipped.map((s) => ({ prompt: `Objective \"${before.objectives[s.objectiveId]?.name ?? s.objectiveId}\"`, reason: `${SKIPPED_PREFIX}${s.reason}`, objectiveId: s.objectiveId }))],
     };
     await store.save(run.courseId, structureRows(before, { ...before, bank }, [finished]));
     return { status: "done", run: finished };

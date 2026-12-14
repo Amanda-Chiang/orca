@@ -54,6 +54,41 @@ Connector v0.9 (`connector_chats`, `connector_changes`, `set_chat_course`, `chat
 11. **The recap's change labels name the tool** (e.g. `(edit_topics)`) for Claude's benefit; the instructions tell
     Claude not to show tool names to the student, so it shouldn't echo them.
 
+### Courses built by the chat, and confirmed edits: assumptions (2026-12-13)
+
+Connector v0.12 moves building a course's structure from Orca's model to the student's Claude (owner: the chat's
+tokens, not Orca's). Assumed, for the owner to confirm:
+- `add_material` from the chat never starts Orca's upload job. If Claude stores material and then doesn't call
+  `add_topics`, the material has no topics; nothing in the app says so yet.
+- An upload link (`file: true`) still uses Orca's pipeline (Claude couldn't read the file). Uploads in the app are
+  unchanged.
+- Claude may build topics and objectives without asking first (owner: transparent, then the student rejects what's
+  unneeded); they're proposed, so they also wait in Review. Nothing is flagged and no questions are written.
+- An objective cites one page range of one material. An existing objective matched by name gains no new signal
+  (the pipeline would add one), and an existing topic's `source` isn't extended.
+- Close names are found by shared words (Jaccard ≥ 0.4 on names, `SIMILAR_MIN`), not by a model: reworded duplicates
+  with different words get through, and Claude judges what's flagged. Held items are simply not added; there's no
+  "possible duplicate" mark in Review for them.
+- No weights, topic links or material-type signals beyond the material's type are computed from the chat's build
+  (the pipeline's link step doesn't run); "Find connections" on the Atlas still can.
+- Held-back exams: Claude builds no topics from them and maps them on the exam (`scope.problemTypes`), where the
+  pipeline used to map their objectives.
+- Confirmation is enforced as a preview then a token for exactly those changes; it proves a preview came first, not
+  that the student said yes (only the instructions ask Claude to ask). Confirm and restore need it too.
+- Text from the chat is stored whole (no pages); each objective cites it with a quote, found by one search and kept as a
+  character range. A quote found more than once is placed at its first occurrence. Questions and `material_for` get 4,000
+  characters either side of it. A material sent in several `add_material` calls is several materials; there's no append
+  yet. "Which slides were hard?" has nothing to tap on it.
+- Replies share one size bound (`REPLY_CHARS`, 60,000 characters), chosen for what MCP clients accept; past it the
+  reply says what's left and how to get it. Paged materials' `material_for` pieces are still cut at 2,500 characters.
+- A confirm token lasts 30 minutes and dies with any change to the course's topics or objectives (names, review
+  state, merges), even one unrelated to the previewed edit: Claude previews again.
+- Chat material that looks like instructions to a model is stored and logged, not refused, as uploads are.
+- `topicIds` on `course_state` filters the full detail only; the summary fallback still lists every topic.
+- `add_questions` doesn't check a `chars a–b` locator against the material (it checks pages only).
+- A top-up's skip stands for 7 days or until a later top-up of that objective writes questions; meanwhile the chat is
+  told why and writes them itself. A model failure is never kept as a skip.
+
 ### Flags in List and Review: assumptions (2026-12-13)
 
 The List view's drop-down, flags on topics and objectives there and in Review, and un-flag (rules v6). Assumed:
