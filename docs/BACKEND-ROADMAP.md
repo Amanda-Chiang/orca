@@ -302,7 +302,7 @@ Phase 4), exam proximity in priority (Phase 5). Never run against a real model y
 ### Phase 4 — Supabase ✅ (live)
 Plan: `docs/superpowers/plans/2026-10-05-orca-phase4-supabase.md` (approved 2026-10-05; Tasks 1–9
 built on branch `phase-4` by 2026-10-06, every check green against the local stack). Live since
-2026-10-12 on Vercel (https://orca-lake-omega.vercel.app) with hosted Supabase project
+2026-10-12 on Vercel (now https://orca.us.com) with hosted Supabase project
 `fbbimuspcsytjhbqlzzc`, jobs inline (`ORCA_JOBS=inline`; the Deploy workflow can deploy the
 Trigger.dev tasks since 2026-11-04, but its secrets aren't set yet), OpenAI as the model. Not
 recorded as done (as of 2026-11-04): Task 10's scripted live checks (`check:isolation` against the
