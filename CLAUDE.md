@@ -210,8 +210,8 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   before the chat and now, what it added and changed (labelled), timer minutes; every read pages past PostgREST's 1,000
   rows and the rest is counted into `more`. The `study-session-recap` prompt asks for it. `session_id` stays
   `connector:<day>` because the mastery rules read it. Assumptions in `docs/TO-DISCUSS.md`.
-- **Since 2026-12-13: courses built by the chat, and confirmed edits** (owner; connector v0.12 (v0.11 is main's record_assessment), twenty-seven tools, no
-  migration). **Orca's model builds nothing from material added in the chat:** `add_material` (text or pages) stores the
+- **Since 2026-12-13: courses built by the chat, and confirmed edits** (owner; connector v0.12 (v0.11 is main's record_assessment), twenty-seven tools,
+  migration `20261214110000`). **Orca's model builds nothing from material added in the chat:** `add_material` (text or pages) stores the
   material and its pages and starts no upload job (`addTextMaterial` `build: false`); its reply tells Claude to build.
   `add_topics` is how the chat builds (`src/lib/server/connector/add-topics.ts`): each new or existing topic with all its
   objectives, each citing a stored material and pages (`from`, `to`; checked against `material_pages`), stored as the
@@ -239,7 +239,14 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   `nextPage` / `nextChar`; `course_state` too big for its detail answers with the summary and `detailNote`. What a
   top-up skipped is said to the chat: the run's `dropped` carries the objective's id, and `next_questions` /
   `flag_check` return `notWritten` (why) and leave those to Claude instead of starting another top-up
-  (`src/lib/server/connector/not-written.ts`).
+  (`src/lib/server/connector/not-written.ts`). After the PR #152 audit: `materials.stored_whole` (migration
+  `20261214110000`, set only by `add_material_with_pages`) says a material was sent whole, so a one-page deck is never
+  read as quoted text; `add_topics` refuses a held-back material (`held-back`: map it with `scope.problemTypes`), a quote
+  of a paged one (`pages-needed`) and pages of a whole one (`quote-needed`). Confirm tokens carry their issue time and
+  the course's structure fingerprint (`structureState`): one older than 30 minutes (`token-expired`) or from before
+  another change (`token-mismatch`) is refused. Chat material is screened as an upload is (`security_events` kind
+  `upload`, `upload.start` `screened`). Any argument a tool doesn't advertise is refused (`unknown-argument`; not
+  `record_assessment`, `orca_help`); every refusal's code reaches the request's log line (`toolReason`).
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
   so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its

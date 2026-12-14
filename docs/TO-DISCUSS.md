@@ -56,7 +56,7 @@ Connector v0.9 (`connector_chats`, `connector_changes`, `set_chat_course`, `chat
 
 ### Courses built by the chat, and confirmed edits: assumptions (2026-12-13)
 
-Connector v0.10 moves building a course's structure from Orca's model to the student's Claude (owner: the chat's
+Connector v0.12 moves building a course's structure from Orca's model to the student's Claude (owner: the chat's
 tokens, not Orca's). Assumed, for the owner to confirm:
 - `add_material` from the chat never starts Orca's upload job. If Claude stores material and then doesn't call
   `add_topics`, the material has no topics; nothing in the app says so yet.
@@ -81,6 +81,11 @@ tokens, not Orca's). Assumed, for the owner to confirm:
   yet. "Which slides were hard?" has nothing to tap on it.
 - Replies share one size bound (`REPLY_CHARS`, 60,000 characters), chosen for what MCP clients accept; past it the
   reply says what's left and how to get it. Paged materials' `material_for` pieces are still cut at 2,500 characters.
+- A confirm token lasts 30 minutes and dies with any change to the course's topics or objectives (names, review
+  state, merges), even one unrelated to the previewed edit: Claude previews again.
+- Chat material that looks like instructions to a model is stored and logged, not refused, as uploads are.
+- `topicIds` on `course_state` filters the full detail only; the summary fallback still lists every topic.
+- `add_questions` doesn't check a `chars a–b` locator against the material (it checks pages only).
 - A top-up's skip stands for 7 days or until a later top-up of that objective writes questions; meanwhile the chat is
   told why and writes them itself. A model failure is never kept as a skip.
 
