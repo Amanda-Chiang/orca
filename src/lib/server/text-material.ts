@@ -39,11 +39,23 @@ export interface TextMaterialInput {
   heldBack: boolean;
   /** What to call it; else named after the type and the day ("Syllabus (pasted), Nov 7"). */
   filename?: string;
+  /**
+   * false: store the material and its pages, start no upload job (the connector's add_material, owner
+   * 2026-12-13: the student's Claude builds the topics and objectives with add_topics, so Orca's model isn't
+   * spent on it). Default true.
+   */
+  build?: boolean;
+  /**
+   * true: the text is stored whole, as one page, never cut by length (the connector's add_material, owner
+   * 2026-12-13: text with no pages of its own gets no artificial ones; citations name the material, not a
+   * page). Bounded like a paged material (`pagesPerFile` × `pageChars`). Default false.
+   */
+  whole?: boolean;
 }
 
 export type TextMaterialOutcome =
-  | { status: 201; body: { material: Material; pages: Array<{ n: number; text: string }>; generation: Generation } }
-  | { status: 200; body: { duplicate: { id: string; filename: string }; generation: Generation } }
+  | { status: 201; body: { material: Material; pages: Array<{ n: number; text: string }>; generation: Generation | null } }
+  | { status: 200; body: { duplicate: { id: string; filename: string }; generation: Generation | null } }
   | { status: 429; body: { error: string; retryAfterSeconds: number }; verdict: Extract<RateVerdict, { ok: false }> }
   /** `reason`: the refusal's code for the log line (no-course, chat-pages, pages-order, too-large, ...). */
   | { status: 400 | 404 | 413 | 422 | 500; body: { error: string }; reason: TextMaterialRefusal; /** A database failure behind a 500, for the log line's error fields. */ cause?: unknown };
@@ -57,7 +69,8 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
 
   // Named before admission, so the upload list shows the material's own name from the start.
   const filename = input.filename ? sanitize(input.filename, 255).text.trim() || pastedFilename(input.url ? "AI chat" : input.type) : input.url ? aiChatFilename(input.url) : pastedFilename(input.type);
-  const admissionId = stagedPipeline() ? crypto.randomUUID() : undefined;
+  const build = input.build !== false;
+  const admissionId = build && stagedPipeline() ? crypto.randomUUID() : undefined;
   if (admissionId) await singleton(db, ownerId, input.courseId, admissionId, filename, "text");
   let attached = false;
   try {
@@ -93,7 +106,8 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
     text = sanitize(text).text;
     // Any length of text is taken (owner, 2026-11-24); a chat still needs readable turns, or its transcript wasn't found.
     if (chat ? spokenChars(text) < 80 : text.trim().length === 0) return { status: 422, body: { error: chat ? "Orca couldn't find enough readable chat text. Paste the conversation transcript instead." : "Paste some text for Orca to read." }, reason: "unreadable" };
-    pages = (chat ? chatPages(text) : textPages(text)).map((pageText, i) => ({ n: i + 1, text: pageText }));
+    if (input.whole && text.length > LIMITS.pagesPerFile * LIMITS.pageChars) return { status: 413, body: { error: `This text is too long to store in one go (${text.length.toLocaleString("en-US")} characters; at most ${(LIMITS.pagesPerFile * LIMITS.pageChars).toLocaleString("en-US")}). Send it in parts, each its own material.` }, reason: "too-large" };
+    pages = input.whole ? [{ n: 1, text }] : (chat ? chatPages(text) : textPages(text)).map((pageText, i) => ({ n: i + 1, text: pageText }));
   }
   // Jobs read at most this many pages of any material, so longer text is refused, never cut.
   if (pages.length > LIMITS.pagesPerFile) return { status: 413, body: { error: `This text is too long to read in one go (${pages.length} pages; Orca reads at most ${LIMITS.pagesPerFile}). Paste it in parts.` }, reason: "too-large" };
@@ -109,16 +123,16 @@ export async function addTextMaterial(db: OrcaSupabase, ownerId: string, input: 
     emptyCopy = (count ?? 0) === 0;
   }
   if (same && !emptyCopy) {
-    const generation = await startUploadJob(db, ownerId, same.id, admissionId);
+    const generation = build ? await startUploadJob(db, ownerId, same.id, admissionId) : null;
     attached = true;
     return { status: 200, body: { duplicate: same, generation } };
   }
   const id = crypto.randomUUID();
   // The material and its pages in one transaction (2026-12-13): a failed page insert used to leave a "ready"
   // material with no pages, whose hash then answered every retry "duplicate".
-  const { data, error } = await addMaterialWithPages(db, { id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack }, pages);
+  const { data, error } = await addMaterialWithPages(db, { id, owner_id: ownerId, course_id: input.courseId, filename, type, assigned: input.assigned, due: input.due, reflect: false, status: "ready", content_hash: hash, mime: "text/plain", held_back: input.heldBack, stored_whole: Boolean(input.whole) && !given }, pages);
   if (error || !data) return { status: 500, body: { error: "Orca couldn't save that text. Try again." }, reason: "save-failed", cause: error ?? new Error("add_material_with_pages returned no row") };
-  const generation = await startUploadJob(db, ownerId, id, admissionId);
+  const generation = build ? await startUploadJob(db, ownerId, id, admissionId) : null;
   attached = true;
   return { status: 201, body: { material: materialFromRow(data), pages, generation } };
   } finally {

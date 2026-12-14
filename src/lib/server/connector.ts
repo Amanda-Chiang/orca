@@ -14,6 +14,7 @@ import { chatRecap } from "@/lib/server/connector/recap";
 import { readReview, reviewDefaultsOf, setPreferences } from "@/lib/server/connector/preferences";
 import { addWeakSpots } from "@/lib/server/connector/add-weak-spots";
 import { editStructure } from "@/lib/server/connector/edit-structure";
+import { addTopics } from "@/lib/server/connector/add-topics";
 import { studyTimer } from "@/lib/server/connector/study-timer";
 import { timerLine } from "@/lib/study-timer";
 import { runningTimer } from "@/lib/server/study-timer";
@@ -38,6 +39,7 @@ import { NOT_WEAK } from "@/lib/mastery/cram-plan";
 import { mergeBudget, withPerDay, type DayOf } from "@/lib/mastery/cram-budget";
 import { dayStartIn } from "@/lib/jobs/budget";
 import { startFlagTopUpJob } from "@/lib/server/jobs/start";
+import { notWritten } from "@/lib/server/connector/not-written";
 import { rateLimit } from "@/lib/server/rate-limit";
 import type { QuizQuestion } from "@/lib/data";
 import { cleanAnswer, gradeExact, graderNoteOf, isDontKnow, pickOption } from "@/lib/grading";
@@ -315,6 +317,7 @@ export function connectorTools(db: OrcaSupabase, ownerId: string, now: () => Dat
   };
 /** Why Orca writes no questions for an objective no material in Orca teaches (connector v0.7): Claude writes them. */
 const NO_SOURCE = "No material in Orca teaches these (needsQuestions), so Orca can't write questions for them: write about 2 each with add_questions (no anchor needed), then ask them.";
+const NOT_WRITTEN = "Orca couldn't write questions for these (notWritten says why for each): write about 2 each with add_questions, anchored to material_for's pieces, then ask them.";
 const CRAM_WRITES = "Orca writes no questions during a cram (an exam being crammed for, or within the week): write them with add_questions, anchored to material_for's pieces.";
 
   /** The agenda's weights for the course's live objectives: the course weights, times the exam's scope inside its window (src/lib/course/weights.ts). */
@@ -511,10 +514,13 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
       // (a weak spot added from the chat, say) is Claude's to write for, never a top-up that writes nothing.
       const heldBack = new Set((state.materials ?? []).filter((m) => m.heldBack).map((m) => m.id));
       const writable = (id: string) => (byId.get(id)?.materialIds ?? []).some((m) => !heldBack.has(m));
-      const needsQuestions = missing.filter((id) => !writable(id));
-      const targets = missing.filter(writable);
-      if (!targets.length) return { questions: [], needsQuestions, reason: NO_SOURCE };
-      const also = needsQuestions.length ? { needsQuestions } : {};
+      // What Orca's last top-up couldn't write for is said, with why, and left to Claude, not asked of Orca again.
+      const skips = await notWritten(db, ownerId, courseId, missing.filter(writable), now());
+      const unwritten = [...skips].map(([objectiveId, reason]) => ({ objectiveId, reason }));
+      const needsQuestions = missing.filter((id) => !writable(id) || skips.has(id));
+      const targets = missing.filter((id) => writable(id) && !skips.has(id));
+      if (!targets.length) return { questions: [], needsQuestions, ...(unwritten.length ? { notWritten: unwritten } : {}), reason: unwritten.length ? NOT_WRITTEN : NO_SOURCE };
+      const also = { ...(needsQuestions.length ? { needsQuestions } : {}), ...(unwritten.length ? { notWritten: unwritten } : {}) };
       const inFlight = state.writing.find((w) => w.objectiveIds.some((id) => targets.includes(id)));
       const untilReset = Math.max(60, Math.ceil((Date.parse(state.budget.resetsAt) - now().getTime()) / 1000));
       if (inFlight) {
@@ -604,7 +610,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
       return "error" in recorded || !corrected ? recorded : { ...recorded, corrected: true };
     },
 
-    materialFor: (courseId, objectiveIds) => materialFor(db, ownerId, courseId, objectiveIds),
+    materialFor: (courseId, objectiveIds, continueFrom) => materialFor(db, ownerId, courseId, objectiveIds, continueFrom),
     vaultMaterial: (courseId, materialId, options) => vaultMaterial(db, ownerId, courseId, materialId, options),
     addQuestions: (courseId, questions) => addQuestions(db, ownerId, courseId, questions),
     setCourse: (input) => setCourse(db, ownerId, input),
@@ -614,7 +620,8 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
     logProblem: (courseId, examId, attempt) => logProblem(db, ownerId, courseId, examId, attempt, now),
     addWeakSpots: (courseId, spots, strength) => addWeakSpots(db, ownerId, courseId, spots, strength, (c, ids, said, s) => tools.flagCheck(c, ids, said, s)),
     calendar: (range) => calendar(db, ownerId, range, now()),
-    editStructure: (courseId, kind, edits) => editStructure(db, ownerId, courseId, kind, edits),
+    editStructure: (courseId, kind, edits, token) => editStructure(db, ownerId, courseId, kind, edits, token),
+    addTopics: (courseId, topics) => addTopics(db, ownerId, courseId, topics),
     studyTimer: (action, target) => studyTimer(db, ownerId, action, target, now()),
 
     async screened(hits) {
@@ -678,11 +685,15 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
         const o = objectiveById.get(id)!;
         return objectiveMaterialIds({ materialId: o.material_id, signals: (o.signals as unknown as ObjectiveSignal[] | null) ?? [] }).some((m) => readable.has(m));
       };
-      const toWrite = withoutQuestions.filter(writable);
+      const skips = await notWritten(db, ownerId, courseId, withoutQuestions.filter(writable), now());
+      const unwritten = [...skips].map(([objectiveId, reason]) => ({ objectiveId, reason }));
+      const told = unwritten.length ? { notWritten: unwritten } : {};
+      const toWrite = withoutQuestions.filter((id) => writable(id) && !skips.has(id));
       const needsQuestions = withoutQuestions.filter((id) => !writable(id));
-      if (!toWrite.length) return { flagged, unknown, withoutQuestions, note: NO_SOURCE.replace("(needsQuestions)", "(withoutQuestions)") };
+      const notWrittenNote = unwritten.length ? ` ${NOT_WRITTEN}` : "";
+      if (!toWrite.length) return { flagged, unknown, withoutQuestions, ...told, note: `${needsQuestions.length ? NO_SOURCE.replace("(needsQuestions)", "(withoutQuestions)") : ""}${notWrittenNote}`.trim() };
       const yours = needsQuestions.length ? ` ${NO_SOURCE.replace("these (needsQuestions)", `${needsQuestions.join(", ")}`)}` : "";
-      if (await inCram(courseId)) return { flagged, unknown, withoutQuestions, note: CRAM_WRITES + yours };
+      if (await inCram(courseId)) return { flagged, unknown, withoutQuestions, ...told, note: CRAM_WRITES + yours + notWrittenNote };
       const started = await topUpAfterFlag(db, ownerId, courseId, toWrite);
       // The job itself holds on a spent daily budget (it goes `waiting`), which the hand-off can't
       // see; say so here rather than promising questions in a few minutes (owner, 2026-11-07).
@@ -695,7 +706,7 @@ const CRAM_WRITES = "Orca writes no questions during a cram (an exam being cramm
             : started === "no-model"
               ? "Orca has no AI connected, so it can't write questions for these yet."
               : "Orca will write questions for these with its next batch.";
-      return { flagged, unknown, withoutQuestions, note: note + yours };
+      return { flagged, unknown, withoutQuestions, ...told, note: note + yours + notWrittenNote };
     },
 
     async setExam(courseId, exam): Promise<ExamLine | { error: string }> {

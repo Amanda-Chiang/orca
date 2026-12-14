@@ -58,3 +58,8 @@ test("a locator's pages: a range expands, one wider than any material names only
   assert.equal(locatorInPages("slides 6-7", deck), false);
   assert.equal(locatorInPages("problem 4", deck), true, "names no page: can't be checked");
 });
+
+test("a quoted place in notes stored whole reads as its quote, never its character offsets", () => {
+  const o = objective([{ materialId: "m1", materialType: "Typed notes", places: [{ locator: "chars 120–160", excerpt: "Absorption: x + xy = x." }, { locator: "chars 900–1100", excerpt: "A".repeat(100) }] }]);
+  assert.deepEqual(whereTaught(o, topic, [material("m1", "Notes")]), [{ filename: "Notes", where: `“Absorption: x + xy = x.”; “${"A".repeat(60)}…”` }]);
+});

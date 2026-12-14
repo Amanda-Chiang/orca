@@ -111,7 +111,9 @@ export async function POST(request: Request, context: RouteContext<"/api/mcp/[to
         logEvent("info", "connector.recap", { ...base, courseId: o.courseId, ids: { chatId: o.chatId, linkId }, data: { courses: o.courses, moves: o.moves, changes: o.changes, more: o.more } });
       } else if (o.kind === "tool-fail") {
         // A refusal's own code (add_material's `pages-order`, a chat's `chat-off`) when the tool gives one, else "refused".
-        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { ...base, ids: { linkId, ...callChat }, reason: o.code ?? o.outcome, error: o.error, data: { tool: knownTool(o.tool), outcome: o.outcome } });
+        logEvent(o.outcome === "threw" ? "error" : "warn", "connector.tool-fail", { ...base, ...(o.courseId ? { courseId: o.courseId } : {}), ids: { linkId, ...callChat }, reason: o.code ?? o.outcome, error: o.error, data: { tool: knownTool(o.tool), outcome: o.outcome } });
+        // The request's own line (studentId, tool, ms) carries the refusal's code too, so one line says what and why.
+        log.set({ toolOutcome: o.outcome, toolReason: o.code ?? o.outcome, ...(o.courseId ? { courseId: o.courseId } : {}) });
       }
     }, { chats, client: agent === "other" ? null : agent }));
     if (reply.status >= 400) log.set({ reason: "bad-rpc" });

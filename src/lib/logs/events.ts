@@ -63,7 +63,7 @@ export interface EventData {
   "course.delete": { jobsStopped: number };
   "course.settings": { changed: string[] };
   // Uploads
-  "upload.start": { kind: "pdf" | "pptx" | "docx" | "text" | null; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean };
+  "upload.start": { kind: "pdf" | "pptx" | "docx" | "text" | null; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean; /** "chat": stored without Orca building from it (the connector's add_material). */ build?: "chat"; /** Instruction-like passages the screen found in it (logged as security events, never blocking). */ screened?: number };
   "upload.finish": { protocol: "legacy" | "staged"; pages: number | null; topics: number | null; objectives: number | null; questions: number | null; dropped: number | null; missingPages: number | null; costUsd: number | null };
   "upload.fail": { protocol: "legacy" | "staged"; phase: Phase; step: ModelStep | null; attempt: number | null };
   "upload.pause": { scope: "run" | "course" };
@@ -117,7 +117,9 @@ export interface EventData {
   // A chat's last_call_at couldn't be moved on; the call went ahead (reason "touch").
   "connector.chat-touch": Record<string, never>;
   "connector.review-unreadable": Record<string, never>;
-  "connector.edit-structure": { kind: "topics" | "objectives"; actions: string; index?: number };
+  "connector.edit-structure": { kind: "topics" | "objectives"; actions: string; index?: number; phase?: "preview" | "apply" };
+  "connector.add-questions": { sent: number; added?: number; refused?: number };
+  "connector.add-topics": { topics?: number; created?: number; existing?: number; refused?: number; held?: number; anchored?: number; quoted?: number };
   "connector.feedback": { rating: "up" | "down" | null; chars: number };
   "connector.weak-spots": { created: number; newTopics?: number; existing?: number; refused?: number; flagErrors?: number; today?: number };
   "calendar-feed.fetch": Record<string, never>;
@@ -140,11 +142,11 @@ export const MILESTONES: ReadonlySet<EventName> = new Set<EventName>([
   "topup.finish", "dive.start", "dive.finish", "relink.finish", "cron.runs",
   "session.finish", "cram.enter", "cram.stop", "exam.set",
   "integration.connect", "integration.disconnect", "integration.token-replaced", "integration.import", "integration.session",
-  "connector.weak-spots", "connector.edit-structure", "connector.feedback", "connector.chat", "connector.recap",
+  "connector.weak-spots", "connector.add-topics", "connector.add-questions", "connector.edit-structure", "connector.feedback", "connector.chat", "connector.recap",
 ]);
 
 /** The connector's real tool names; anything else a caller names is logged as "unknown". */
-export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_weak_spots", "calendar", "chat_recap", "check_answer", "course_state", "edit_objectives", "edit_topics", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "orca_help", "questions_for", "record_answer", "record_assessment", "send_feedback", "set_chat_course", "set_course", "set_exam", "set_preferences", "study_timer", "vault_material"] as const;
+export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_topics", "add_weak_spots", "calendar", "chat_recap", "check_answer", "course_state", "edit_objectives", "edit_topics", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "orca_help", "questions_for", "record_answer", "record_assessment", "send_feedback", "set_chat_course", "set_course", "set_exam", "set_preferences", "study_timer", "vault_material"] as const;
 
 /** The MCP client's self-reported name, mapped to a code (it is caller-supplied, so never stored as given). */
 export function connectorClient(name: unknown): ConnectorClient {

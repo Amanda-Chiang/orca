@@ -210,6 +210,43 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   before the chat and now, what it added and changed (labelled), timer minutes; every read pages past PostgREST's 1,000
   rows and the rest is counted into `more`. The `study-session-recap` prompt asks for it. `session_id` stays
   `connector:<day>` because the mastery rules read it. Assumptions in `docs/TO-DISCUSS.md`.
+- **Since 2026-12-13: courses built by the chat, and confirmed edits** (owner; connector v0.12 (v0.11 is main's record_assessment), twenty-seven tools,
+  migration `20261214110000`). **Orca's model builds nothing from material added in the chat:** `add_material` (text or pages) stores the
+  material and its pages and starts no upload job (`addTextMaterial` `build: false`); its reply tells Claude to build.
+  `add_topics` is how the chat builds (`src/lib/server/connector/add-topics.ts`): each new or existing topic with all its
+  objectives, each citing a stored material and pages (`from`, `to`; checked against `material_pages`), stored as the
+  material's (origin `material`, a signal with `page N` / `pages a–b`; a new topic gets `source`), or inferred without
+  pages; proposed, `added_by = 'connector'`, nothing flagged, no questions written. Duplicates are checked as an upload
+  checks them with Claude as the reconciler (`src/lib/course/chat-topics.ts`): an exact name is reused, or refused when
+  the student rejected it (`planWeakSpots`); a close one (`similar` in `match.ts`, Jaccard ≥ 0.4 on names) is held back
+  as `possibleDuplicates` with what it's close to, and Claude sends it again with `notDuplicateOf` when it's new. The
+  reply lists everything made, and Claude tells the student, who has it reject what isn't needed. An upload link's
+  file (`file: true`) still goes through the app's upload page and Orca's pipeline. `edit_topics` and `edit_objectives`
+  need the student's yes for every change: without `confirmToken` nothing changes and the reply is a preview with a
+  token (an HMAC of the student, course, tool and exact changes, `src/lib/connector/confirm-token.ts`); the same changes
+  with it apply. Log lines `connector.add-topics` (`held`, `anchored`), `connector.edit-structure` (`phase`,
+  `token-mismatch`), `upload.start` with `build: "chat"`. **Text from the chat has no pages** (owner: no artificial
+  page breaks): `add_material`'s `text` is stored whole as one `material_pages` row (`addTextMaterial` `whole: true`;
+  only `pages: [{n, text}]` keeps the student's numbering). `add_topics` cites it with a `quote` per objective (a
+  sentence, word for word; refused `quote-needed` / `no-quote`, a page cite `no-page`): Orca finds it once with one
+  search of the stored text, forgiving whitespace, curly quotes, dashes and case (`findQuote`,
+  `src/lib/material/quote.ts`), and keeps the place as `chars a–b` with the quote as its excerpt; the app shows the quote
+  (`whereTaught`). Question writing (`pagesFor`: top-ups, dives) and `material_for` (pieces with `quoted`) send the text
+  around the places, `QUOTE_CONTEXT` either side, never the whole material. No per-call caps: replies share one size
+  bound, `REPLY_CHARS` (60,000, what MCP clients take; `src/lib/connector/text-window.ts`), and say what didn't fit:
+  `material_for` names the objectives left for another call (`moreObjectiveIds`) and reads a whole material on by
+  `continueFrom: { materialId, fromChar }` / `nextChar`; `vault_material` sends whole pages while they fit, then
+  `nextPage` / `nextChar`; `course_state` too big for its detail answers with the summary and `detailNote`. What a
+  top-up skipped is said to the chat: the run's `dropped` carries the objective's id, and `next_questions` /
+  `flag_check` return `notWritten` (why) and leave those to Claude instead of starting another top-up
+  (`src/lib/server/connector/not-written.ts`). After the PR #152 audit: `materials.stored_whole` (migration
+  `20261214110000`, set only by `add_material_with_pages`) says a material was sent whole, so a one-page deck is never
+  read as quoted text; `add_topics` refuses a held-back material (`held-back`: map it with `scope.problemTypes`), a quote
+  of a paged one (`pages-needed`) and pages of a whole one (`quote-needed`). Confirm tokens carry their issue time and
+  the course's structure fingerprint (`structureState`): one older than 30 minutes (`token-expired`) or from before
+  another change (`token-mismatch`) is refused. Chat material is screened as an upload is (`security_events` kind
+  `upload`, `upload.start` `screened`). Any argument a tool doesn't advertise is refused (`unknown-argument`; not
+  `record_assessment`, `orca_help`); every refusal's code reaches the request's log line (`toolReason`).
 - **Since 2026-11-22: cram mode you enter** (plan `docs/superpowers/plans/2026-11-22-cram-mode-immersive.md`; owner):
   while a course crams for an exam (`crammingExam` in `src/lib/course/exam-card.ts`: `cramming` and the date not past,
   so it ends by itself the day after; `useCramming(courseId)` in the store gives the exam and `examTopicIds`), its

@@ -67,6 +67,30 @@ function tokens(item: Pick<Named, "name" | "description">): Set<string> {
  * reconciliation call. Rejected items are included so "same as something rejected" can be caught;
  * merged-away ones are left out (exact matches still find them and stand for their survivor).
  */
+/**
+ * Existing items close enough to `candidate` to ask about (at least `min` of their words shared, Jaccard
+ * on name and description), best first. Orca's own uploads send `shortlist` to a model; the connector's
+ * add_topics sends these to the student's Claude instead, so the bar is higher than any word in common.
+ */
+export function similar(candidate: Pick<Named, "name" | "description">, items: readonly Named[], min = SIMILAR_MIN, n = 5): Named[] {
+  const mine = tokens(candidate);
+  return items
+    .filter((i) => !i.mergedInto && !i.archivedWithMaterial)
+    .map((item) => {
+      const theirs = tokens(item);
+      const shared = [...mine].filter((w) => theirs.has(w)).length;
+      const union = new Set([...mine, ...theirs]).size;
+      return { item, score: union ? shared / union : 0 };
+    })
+    .filter((x) => x.score >= min)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, n)
+    .map((x) => x.item);
+}
+
+/** The share of words two names must have in common for `similar` to call them close. */
+export const SIMILAR_MIN = 0.4;
+
 export function shortlist(candidate: Pick<Named, "name" | "description">, items: readonly Named[], n = 8): Named[] {
   const mine = tokens(candidate);
   return items

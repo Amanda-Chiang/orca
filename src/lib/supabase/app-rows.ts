@@ -373,6 +373,7 @@ export function materialToRow(m: Material): Omit<Row<"materials">, "owner_id" | 
     hidden_text: null,
     reading_since: null,
     held_back: m.heldBack,
+    stored_whole: m.storedWhole === true,
   };
 }
 
@@ -398,6 +399,7 @@ export function materialFromRow(r: Row<"materials">): Material {
     ...(r.hidden_text !== null ? { hiddenText: r.hidden_text as unknown as NonNullable<Material["hiddenText"]> } : {}),
     ...(r.storage_path ? { storagePath: r.storage_path } : {}),
     heldBack: r.held_back,
+    ...(r.stored_whole ? { storedWhole: true as const } : {}),
   };
 }
 

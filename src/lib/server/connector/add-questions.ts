@@ -19,6 +19,7 @@ import { materialFacts } from "@/lib/pipeline/run";
 import { materialsFor } from "@/lib/pipeline/topup";
 import { supabaseJobStore } from "@/lib/server/job-store";
 import { structureRows } from "@/lib/supabase/app-rows";
+import { logEvent } from "@/lib/server/log";
 import type { OrcaSupabase } from "@/lib/supabase/server";
 
 /** The note on a question stored without an anchor because nothing live teaches its objective. */
@@ -27,7 +28,10 @@ export const UNTAUGHT_NOTE = "no course material teaches this objective; stored 
 export async function addQuestions(db: OrcaSupabase, ownerId: string, courseId: string, questions: AddQuestion[]): Promise<AddQuestionsResult | { error: string }> {
   const store = supabaseJobStore(db, ownerId);
   const loaded = await store.course(courseId);
-  if (!loaded) return { error: "No such course." };
+  if (!loaded) {
+    logEvent("warn", "connector.add-questions", { source: "connector", provider: "connector", userId: ownerId, courseId, reason: "no-course", data: { sent: questions.length } });
+    return { error: "No such course." };
+  }
   const before = loaded.structure;
 
   // The course's live materials, and which are held back (a question from one would leak a practice test).
@@ -78,5 +82,7 @@ export async function addQuestions(db: OrcaSupabase, ownerId: string, courseId: 
     added.push({ id: question.id, objectiveId: question.objectiveId, ...(untaught ? { note: UNTAUGHT_NOTE } : {}) });
   }
   if (added.length) await store.save(courseId, structureRows(before, { ...before, bank }));
+  // Counts only, never the questions' text; a call where every question was refused is a warning with its reason.
+  logEvent(added.length ? "info" : "warn", "connector.add-questions", { source: "connector", provider: "connector", userId: ownerId, courseId, ...(added.length ? {} : { reason: "all-refused" }), data: { sent: questions.length, added: added.length, refused: refused.length } });
   return { added, refused };
 }
