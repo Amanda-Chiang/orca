@@ -90,14 +90,7 @@ export function materialsFor(o: Objective): string[] {
  */
 export function pagesFor(o: Objective, topic: Topic | undefined, material: Material, pages: MaterialPages): MaterialPages | null {
   const wanted = new Set<number>();
-  const quoted: Array<[number, number]> = [];
-  for (const s of o.signals) {
-    if (s.materialId !== material.id) continue;
-    for (const place of s.places) {
-      const chars = locatorChars(place.locator);
-      if (chars) quoted.push(chars);
-    }
-  }
+  const quoted = quotedIn(o, material.id);
   // A material stored whole, at the places Claude quoted (src/lib/material/quote.ts): the text around them, never the whole.
   if (quoted.length && pages.length === 1) return [{ ...pages[0], text: excerptAround(pages[0].text, quoted) }];
   for (const s of o.signals) {
@@ -108,6 +101,26 @@ export function pagesFor(o: Objective, topic: Topic | undefined, material: Mater
   if (wanted.size === 0) return pages.length <= TOP_UP_RULES.wholeMaterialMaxPages && pages.reduce((n, p) => n + p.text.length, 0) <= TOP_UP_RULES.wholeMaterialMaxChars ? pages : null;
   const picked = pages.filter((p) => wanted.has(p.n));
   return picked.length ? picked : null;
+}
+
+/** The character ranges quoted for an objective in one material (material stored whole; src/lib/material/quote.ts). */
+function quotedIn(o: Objective, materialId: string): Array<[number, number]> {
+  return o.signals.filter((s) => s.materialId === materialId).flatMap((s) => s.places.flatMap((p) => { const c = locatorChars(p.locator); return c ? [c] : []; }));
+}
+
+/**
+ * What one model call sends for several objectives written from the same material: the pages each one's
+ * `pagesFor` picked. A material stored whole is one page whose picks are excerpts, so it's cut again around
+ * every objective's quotes together (overlaps joined), or sent whole when one of them is quoted nowhere.
+ */
+export function pagesForAll(stored: MaterialPages, materialId: string, picks: ReadonlyArray<{ objective: Objective; pages: MaterialPages }>): MaterialPages {
+  if (stored.length === 1) {
+    const ranges = picks.map((p) => quotedIn(p.objective, materialId));
+    if (ranges.every((r) => r.length)) return [{ ...stored[0], text: excerptAround(stored[0].text, ranges.flat()) }];
+    return stored;
+  }
+  const wanted = new Set(picks.flatMap((p) => p.pages.map((x) => x.n)));
+  return stored.filter((p) => wanted.has(p.n));
 }
 
 /**
@@ -138,7 +151,7 @@ export function topUpTargets(input: Omit<TopUpInput, "runId" | "model" | "now">)
 } {
   const all = Object.values(input.bank).flat();
   const byMaterial = new Map<string, WriteTarget[]>();
-  const pageSets = new Map<string, Set<number>>();
+  const picks = new Map<string, Array<{ objective: Objective; pages: MaterialPages }>>();
   const skipped: TopUpSkip[] = [];
   for (const id of new Set(input.objectiveIds.map((id) => survivorId(id, input.objectives)))) {
     const o = input.objectives[id];
@@ -157,11 +170,9 @@ export function topUpTargets(input: Omit<TopUpInput, "runId" | "model" | "now">)
     const list = byMaterial.get(source) ?? [];
     list.push({ objective: o, existing, need: TOP_UP_RULES.add });
     byMaterial.set(source, list);
-    const set = pageSets.get(source) ?? new Set<number>();
-    for (const p of pages) set.add(p.n);
-    pageSets.set(source, set);
+    picks.set(source, [...(picks.get(source) ?? []), { objective: o, pages }]);
   }
-  const pages = new Map([...pageSets].map(([m, set]) => [m, input.materialPages[m].filter((p) => set.has(p.n))]));
+  const pages = new Map([...picks].map(([m, list]) => [m, pagesForAll(input.materialPages[m], m, list)]));
   return { byMaterial, pages, skipped };
 }
 
@@ -242,21 +253,21 @@ export async function runDeepReview(input: DeepInput, deps: Pick<RunDeps, "call"
       assigned++;
     }
   }
-  const byMaterial = new Map<string, { material: Material; targets: WriteTarget[]; pages: Set<number> }>();
+  const byMaterial = new Map<string, { material: Material; targets: WriteTarget[]; picks: Array<{ objective: Objective; pages: MaterialPages }> }>();
   for (const w of writable) {
     const n = need.get(w.o.id);
     if (!n) continue;
-    const group = byMaterial.get(w.material.id) ?? { material: w.material, targets: [], pages: new Set<number>() };
+    const group = byMaterial.get(w.material.id) ?? { material: w.material, targets: [], picks: [] };
     group.targets.push({ objective: w.o, existing: all.filter((q) => q.objectiveId === w.o.id), need: n });
-    for (const p of w.pages) group.pages.add(p.n);
+    group.picks.push({ objective: w.o, pages: w.pages });
     byMaterial.set(w.material.id, group);
   }
   const topics = new Map(input.course.topics.map((t) => [t.id, t]));
   const questions: Record<string, QuizQuestion[]> = {};
   const dropped: PipelineRun["dropped"] = [];
   const written = await Promise.all(
-    [...byMaterial.values()].map(({ material, targets, pages }) =>
-      writeQuestions({ course: input.course, material, pages: input.materialPages[material.id].filter((p) => pages.has(p.n)), topics, targets, bank: input.bank, deep: true, ...(input.flagged ? { flagged: input.flagged } : {}), ...(input.notes ? { notes: input.notes } : {}) }, deps),
+    [...byMaterial.values()].map(({ material, targets, picks }) =>
+      writeQuestions({ course: input.course, material, pages: pagesForAll(input.materialPages[material.id], material.id, picks), topics, targets, bank: input.bank, deep: true, ...(input.flagged ? { flagged: input.flagged } : {}), ...(input.notes ? { notes: input.notes } : {}) }, deps),
     ),
   );
   for (const w of written) {

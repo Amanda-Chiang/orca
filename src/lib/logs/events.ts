@@ -63,7 +63,7 @@ export interface EventData {
   "course.delete": { jobsStopped: number };
   "course.settings": { changed: string[] };
   // Uploads
-  "upload.start": { kind: "pdf" | "pptx" | "docx" | "text" | null; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean; /** "chat": stored without Orca building from it (the connector's add_material). */ build?: "chat" };
+  "upload.start": { kind: "pdf" | "pptx" | "docx" | "text" | null; via: MaterialVia; materialType: string; pages: number | null; bytes: number | null; heldBack: boolean; handwritten: boolean; /** "chat": stored without Orca building from it (the connector's add_material). */ build?: "chat"; /** Instruction-like passages the screen found in it (logged as security events, never blocking). */ screened?: number };
   "upload.finish": { protocol: "legacy" | "staged"; pages: number | null; topics: number | null; objectives: number | null; questions: number | null; dropped: number | null; missingPages: number | null; costUsd: number | null };
   "upload.fail": { protocol: "legacy" | "staged"; phase: Phase; step: ModelStep | null; attempt: number | null };
   "upload.pause": { scope: "run" | "course" };

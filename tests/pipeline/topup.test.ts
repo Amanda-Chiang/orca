@@ -274,3 +274,25 @@ test("a syllabus only names a topic: a lecture that teaches the objective is use
   const { deepPrompt } = await import("../../src/lib/pipeline/prompts.ts");
   assert.match(deepPrompt(seen[0]).prompt, /Never quote, cite or ask about the syllabus/);
 });
+
+test("notes stored whole: top-ups and dives send the model the text around every objective's quote, never the whole notes", async () => {
+  const text = `${"filler ".repeat(6_000)}FIRST quoted line. ${"filler ".repeat(6_000)}SECOND quoted line. ${"filler ".repeat(6_000)}`;
+  const at = (s: string) => `chars ${text.indexOf(s)}–${text.indexOf(s) + s.length}`;
+  const quoted = (id: string, s: string) => objective(id, { materialId: "N", signals: [{ materialId: "N", materialType: "Typed notes", places: [{ locator: at(s), excerpt: s }] }] });
+  const input = base({ objectives: { a: quoted("a", "FIRST quoted line."), b: quoted("b", "SECOND quoted line.") }, bank: { t: [] }, answered: new Set(), materials: [material("N")], materialPages: { N: [{ n: 1, text }] } });
+  const sent = topUpTargets(input).pages.get("N")!;
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].text.includes("FIRST quoted line.") && sent[0].text.includes("SECOND quoted line.") && sent[0].text.length < 20_000, `${sent[0].text.length} characters`);
+  const seen: string[] = [];
+  const call = (async (_step: string, step: unknown) => {
+    seen.push(JSON.stringify(step));
+    return { questions: [] };
+  }) as CallStep;
+  await runTopUp(input, { call, newId: () => "x" });
+  await runDeepReview({ ...input, count: 2 }, { call, newId: () => "y" });
+  assert.equal(seen.length, 2);
+  for (const s of seen) assert.ok(s.includes("FIRST quoted line.") && s.includes("SECOND quoted line.") && s.length < 30_000 && s.length < text.length, `a model call sent ${s.length} characters`);
+  // One objective quoted nowhere needs the whole notes: the shared call sends them whole, not a cut that leaves it out.
+  const mixed = topUpTargets({ ...input, objectives: { ...input.objectives, b: objective("b", { materialId: "N", signals: [{ materialId: "N", materialType: "Typed notes", places: [{ locator: "throughout", excerpt: "" }] }] }) } }).pages.get("N")!;
+  assert.equal(mixed[0].text, text);
+});
