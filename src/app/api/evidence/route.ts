@@ -3,8 +3,10 @@ import { z } from "zod";
 import { ANSWER_MAX_CHARS, ERROR_TYPES, GRADER_NOTE_MAX_CHARS } from "@/lib/grading";
 import { BROWSER_FLAG_SOURCES } from "@/lib/mastery/flags";
 import { NewerRulesError, type SnapshotStore, VersionConflictError, recordEvent } from "@/lib/mastery/snapshots";
-import type { AnswerEvent, EvidenceEvent } from "@/lib/mastery/types";
+import type { AnswerEvent, AssessmentEvent, EvidenceEvent } from "@/lib/mastery/types";
 import { topUpAfterFlag } from "@/lib/server/flag-top-up";
+import { assessGradedAnswer } from "@/lib/server/grade-assessment";
+import { logEvent } from "@/lib/server/log";
 import { RecordError, readCourseStructure, supabaseSnapshotStore } from "@/lib/server/snapshot-store";
 import type { RequestLog } from "@/lib/server/log";
 import { forStudent, reply } from "@/lib/server/student";
@@ -15,8 +17,11 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
  * step (the only way evidence is written; plan decision 3).
  *
  * An answer: { kind: "answer", id, courseId, questionId, outcome, grader, source, sessionId,
- * response?, graderNote?, errorType?, help? } (graderNote and errorType for rubric-graded answers
- * only; help "hint" when the student opened the question's hints first, which halves the credit). The
+ * response?, graderNote?, errorType?, help?, gradeId? } (graderNote, errorType and gradeId for rubric-graded
+ * answers only; help "hint" when the student opened the question's hints first, which halves the credit).
+ * gradeId is the one POST /api/grade returned: once the answer is recorded, the objective assessment the
+ * grader made in that call (kept on the server, never sent by the browser) is recorded too; when it
+ * can't be, the answer stands and the objective's assessment stays pending. The
  * browser grades choice and exact answers and sends the outcome (decision 13: an edited request can
  * only inflate the student's own record). Prose grading moves server-side in Task 8.
  * A struggle flag (kind "confusion"): { kind, id, courseId, objectiveId, flagSource, materialId?,
@@ -29,7 +34,8 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
  *
  * The server stamps the time (a browser's clock can't be trusted for spacing) and takes the topic,
  * objective and tier from the question or objective rows, not from the request.
- * 201 → { event, countsFor, snapshot, rebuilt, retried }.
+ * 201 → { event, countsFor, snapshot, rebuilt, retried, assessment } (assessment: the recorded
+ * assessment event, else null; snapshot is then the one after it).
  */
 export const runtime = "nodejs";
 
@@ -58,7 +64,9 @@ const Answer = z.object({
   // The student opened one of the question's hints before answering (owner, 2026-12-01): half credit, as a
   // connector hint. Only lowers the student's own credit, so it needs no check against the question.
   help: z.literal("hint").optional(),
-}).refine((b) => (b.graderNote === undefined && b.errorType === undefined) || b.grader === "rubric", "Only a rubric-graded answer carries the grader's note.");
+  // The grade this answer got from POST /api/grade: the server looks up the assessment it kept (an id, never the assessment).
+  gradeId: uuid.optional(),
+}).refine((b) => (b.graderNote === undefined && b.errorType === undefined && b.gradeId === undefined) || b.grader === "rubric", "Only a rubric-graded answer carries the grader's note.");
 const Confusion = z
   .object({
     kind: z.literal("confusion"),
@@ -140,6 +148,7 @@ async function record(request: Request, studentId: string, db: OrcaSupabase, log
     if (!objective) throw new Error(`Question ${body.questionId} points at objective ${q.objective_id}, which isn't in the course`);
     event = {
       kind: "answer",
+      policyVersion: 2,
       id: body.id,
       at,
       courseId: body.courseId,
@@ -190,12 +199,34 @@ async function record(request: Request, studentId: string, db: OrcaSupabase, log
       const flagged = event.objectiveId;
       after(() => topUpAfterFlag(db, studentId, body.courseId, [flagged]));
     }
+    let snapshot = r.objectiveId === null ? null : { objectiveId: r.objectiveId, accumulator: r.accumulator, version: r.version };
+    let assessment: AssessmentEvent | null = null;
+    if (event.kind === "answer" && body.kind === "answer" && body.gradeId) {
+      const answer = event;
+      const gradeId = body.gradeId;
+      // The answer is saved whatever happens here: a dropped assessment leaves it pending, never made up.
+      const drop = (reason: string, error?: unknown) => {
+        log.set({ assessment: reason });
+        logEvent(error === undefined ? "warn" : "error", "grade.assessment-dropped", { source: "api", route: "/api/evidence", method: "POST", requestId: request.headers.get("x-request-id"), userId: studentId, courseId: body.courseId, ids: { questionId: answer.questionId, objectiveId: answer.objectiveId }, reason, ...(error === undefined ? {} : { error }), data: {} });
+      };
+      try {
+        const out = await log.step("assess", () => assessGradedAnswer(db, studentId, answer, gradeId, { objectiveId: r.objectiveId, version: r.version ?? 0 }));
+        if (out.recorded) {
+          log.set({ assessment: "recorded" });
+          assessment = out.accepted.event;
+          snapshot = out.accepted.snapshot;
+        } else drop(out.reason);
+      } catch (e) {
+        drop("assessment-unavailable", e);
+      }
+    }
     return reply(201, {
       event,
       countsFor: r.objectiveId,
-      snapshot: r.objectiveId === null ? null : { objectiveId: r.objectiveId, accumulator: r.accumulator, version: r.version },
+      snapshot,
       rebuilt: r.rebuilt,
       retried: r.retried,
+      assessment,
     });
   } catch (e) {
     if (e instanceof VersionConflictError) {

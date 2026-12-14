@@ -395,6 +395,13 @@ the plan; `docs/SETUP-HOSTED.md` §5).
   callback. Dependencies: none added in Tasks 7b–9 (`worker_threads` and `Intl` are Node's).
 
 ### Since Phase 4 (owner's decisions; the 2026-10-18 to 10-25 ones are under Uploads above)
+
+**Adaptive learning progress (2026-12-13, owner; `docs/ADAPTIVE-PROGRESS.md`).** New evidence no longer meets a fixed
+bar: assessments (from the chat AI, the app's grader in the same grading call, or the choice/exact rule) set progress and
+mastery. Two tables were added, both service-role only: `assessment_receipts` (one row per accepted assessment key, so a
+retry returns the original result: idempotency can't be derived from the append-only log alone once later evidence moves
+the state) and `grade_assessments` (the grader's judgment between `POST /api/grade` and `POST /api/evidence`, so the
+browser never carries an assessment; single use, cleared after 24 hours).
 Exams have their own table (`exams`: course, title, date, optional `topic_ids`), edited from the
 course page and shown on the calendar; hand-added exam calendar entries moved into it. Dives (deep
 review) write their questions when they start, course-wide or for one topic. Course review settings

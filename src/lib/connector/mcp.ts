@@ -1,14 +1,17 @@
 /**
  * The Claude connector: Orca as an MCP server that Claude calls on its own while a student studies
  * in a chat. Claude does the teaching; Orca holds what the exam covers, which objectives are weak,
- * the question bank, and records the answers Claude grades (as self-marked: half credit, never
- * clearing a mix-up). This module is the protocol and the tool contract, pure: the route gives it
+ * the question bank, saved attempts and evidence-grounded objective assessments. This module is the protocol and the tool contract, pure: the route gives it
  * a `ConnectorTools` backed by Supabase, the tests a fake one.
  *
  * Protocol: MCP over "Streamable HTTP" (spec 2025-06-18), one JSON-RPC request per POST, answered
  * as JSON. No server-to-client stream (nothing here is long-running), no sessions.
  */
 
+import { z } from "zod";
+import { AssessmentSchema } from "../mastery/assessment.ts";
+import type { AssessmentReply } from "../server/assessment.ts";
+import type { AssessmentPayload, ObjectiveRubric } from "../mastery/types.ts";
 import { SCOPE_STRENGTH } from "../course/scope.ts";
 import { COURSE_NAME_MAX, MATERIAL_TYPES, type Cadence, type ClassMeeting, type CourseSchedule, type Duration, type ReviewConfig, type CramBudget, type ExamRules, type ExamScope, type MaterialType, type ProblemType, type ScopeEdit, type ScopeEvidence, type ScopeSignal } from "../data.ts";
 import type { ExamMap } from "../course/exam-map.ts";
@@ -30,7 +33,7 @@ import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow,
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-export const SERVER_INFO = { name: "orca", version: "0.10" } as const;
+export const SERVER_INFO = { name: "orca", version: "0.11" } as const;
 
 /** The one prompt Orca offers: a recap of this chat's study session, through chat_recap. */
 export const RECAP_PROMPT = { name: "study-session-recap", description: "Recap this chat's study session from Orca: weak spots, mastery changes and what changed." } as const;
@@ -66,6 +69,21 @@ export const PLAYBOOK =
   "which sign, which formula), not just right or wrong, and record it (errorNote). After giving an answer " +
   "key, ask which ones they missed and record those: a key handed over with no report teaches Orca nothing.";
 
+/** Shared by initialization and the assessment tool; scores are judgments, never rewards. */
+const ASSESSMENT_GUIDE =
+  "OBJECTIVE ASSESSMENT: Use record_assessment after meaningful student evidence. Ground a versioned rubric in the objective's verb, scope and course material (material_for), and reuse the current rubric unless its scope needs an explicit new version. " +
+  "Distinguish exposure (saw teaching), paraphrase (restated it), explanation (gave reasons), prediction (anticipated an outcome), correction (diagnosed and repaired reasoning), application (used it), and confirmation (independently demonstrated all required criteria). These categories guide interpretation, not fixed arithmetic. " +
+  "targetProgress is an absolute 0–100 estimate of demonstrated understanding, not an additive reward. Indicative anchors: unknown is null, 0 is observed absence of understanding, low scores reflect isolated fragments, middle scores partial reasoning, high scores broad understanding with identifiable gaps, and 100 complete required coverage with no substantive gaps. Legitimate large jumps and decreases follow evidence; no fixed increments, 80% cap, question counts or waiting days. " +
+  "100 alone is not mastery: confirmed false leaves confirmationPending. Set confirmed true only when every required criterion has independently demonstrated quoted proof and no substantive gaps. A single revealing independent task can establish understanding and confirm immediately; do not ask an extra question after sufficient demonstration. General prior teaching is not a task-specific hint; report hint or shown when assistance applied to this task. " +
+  "Supply exact student quotes, their prompts, assistance, grading basis, criterion judgments, remaining gaps and a rationale explaining the absolute estimate. Exposure or the tutor's solutions are not student proof. Never infer weakness or a miss merely from a question or a repeated question; never automatically reflag already supported mastery. " +
+  "Use the objective's latest revision as expectedRevision: the revision from the check_answer, record_answer or log_evidence reply you just got (which also gives the saved answer's eventId to link as evidence), else course_state's. Use a stable idempotencyKey for each judgment. On uncertain save, retry the exact payload and key: exact retries return the original result. Changed payloads need a new key. On stale-revision, the refusal's currentRevision says where the objective stands: if the only evidence since is what this judgment already covers, resubmit with it and a new key; otherwise read course_state, reconsider against the new evidence and submit a new judgment. History is immutable. " +
+  "Progress moves only on new evidence: raising targetProgress or confirming must ground a demonstrated or partial judgment in evidence (an eventId, or a prompt and quote) no earlier assessment of this objective cited; lowering it (or a first 0, or withdrawing a confirmation) must cite new evidence under any verdict but unknown (e.g. a fresh answer judged not-demonstrated). A lowered value above 0 may rest on what earlier evidence showed; cite the new evidence that lowered it. Otherwise it is refused with no-new-evidence; then cite the student's new work or keep progress unchanged. " +
+  "Multiple choice and one-word answers: a pick shows little on its own (it can be a guess). Count it as a fragment unless the student says why; never confirm from picks alone, and ask for the reasoning behind a right pick when the objective needs it. " +
+  "Optional eventId links saved recent answer/work evidence: preserve its quote, help and original outcome. To reinterpret linked self/partial/incorrect work for a narrower objective, evidence.reassessmentReason must explain why its quoted reasoning demonstrates that objective despite the original verdict. Reusing a link does not create another retrieval. Historical links predating adaptive assessment are refused. " +
+  "provenance is optional: report only client/model identity you actually know; never invent model provenance. log_problem tracks exam readiness and log_session tracks sitting time; neither automatically assesses objective understanding. Retention/FSRS remains separate from learningProgress. ";
+
+const RecordAssessmentInput = z.object({ courseId: z.uuid(), objectiveId: z.uuid(), assessment: AssessmentSchema }).strict();
+
 export const INSTRUCTIONS =
   "For questions about Orca's purpose, features, setup or how to use it, call orca_help and explain only the relevant steps; use course_state for the student's actual configuration and progress. " +
   "Orca keeps this student's courses: what each exam covers, every learning objective and how well " +
@@ -83,11 +101,11 @@ export const INSTRUCTIONS =
   "course, answer without Orca and don't ask. When Orca refuses a call about the chat (chatId, the chat's course, Orca " +
   "off), do what the refusal says; when it's about another course, ask the student before switching the chat's course. Talk to the student in plain words: never show them tool names, ids or field names. " +
   "In your first reply of a chat that uses Orca, add one line saying they can tell you any time if they have feedback on Orca; send it with send_feedback. " +
-  "Then, as the work goes: flag_check the objectives touched (asked about means to be " +
+  "Then, as the work goes: record the student's actual attempts (check_answer, record_answer, log_evidence) and assess what they demonstrated with record_assessment (its guide says how); flag_check the objectives touched (asked about means to be " +
   "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +
   "Orca puts it in review for them; say in one line what you added; then write about 2 questions for each new one with add_questions, since no material in Orca teaches it); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
   "worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not " +
-  "their work: flag_check what they cover, and record nothing as answered. After teaching something new or after a miss, offer one next step, a quick check " +
+  "their work: flag_check what they cover, and record nothing as answered. After teaching something new or after a miss, offer one next step when the evidence leaves a gap (never another check after sufficient proof), a quick check " +
   "from the bank (next_questions for that topic) or a practice problem of that kind (log_problem on a " +
   "mapped exam, else log_evidence), but not mid-problem and not while a cram plan runs, since the plan " +
   "schedules practice. 1) Call course_state first (detail summary for a check-in, full when " +
@@ -144,12 +162,12 @@ export const INSTRUCTIONS =
   "covers\"), passing scope.materialIds; an objective no file teaches, or a weak spot, follows its topic (in " +
   "scope when the topic is), and Orca keeps it in. To turn a few objectives on or off, send just those with " +
   "scope.patchObjectives true. To change an exam's scope or budget, leave its date out. Call set_exam too when the " +
-  "student says what an exam covers or when it's cancelled. 3) Check first: before explaining, ask " +
+  "student says what an exam covers or when it's cancelled. 3) When a diagnostic would resolve an actual gap in the available evidence, ask " +
   "one question at a time from next_questions (it picks what's due, then exam focus, then the " +
   "heaviest unflagged objectives; pass objectiveIds or topicIds to steer it). Before revealing an " +
   "answer, ask how sure they are (confidence 1 to 3). 4) Send the student's answer, in their words, " +
   "to check_answer with their confidence and the help you gave: Orca grades it, records it and " +
-  "returns the key and explanation; teach from those, then go to the next question. If " +
+  "returns the key and explanation; teach from those and assess the demonstrated understanding. Move on when evidence suffices. If " +
   "check_answer says needsSelfGrade (always for prose in a cram: Orca makes no model calls then), " +
   "grade against the key it returns and call record_answer, " +
   "reporting help: none, hint, or shown when you revealed the answer first. Never record an answer " +
@@ -166,9 +184,7 @@ export const INSTRUCTIONS =
   "Orca can't write or grade prose until it resets (resetsAt). 7) The vault is hidden from the " +
   "student, not from you: read every held-back exam with vault_material to plan, but never show, " +
   "quote or walk through its problems or solutions; write your own problems of the same kinds. The " +
-  "reserved exam (vault[].reserved) you don't read either until the student sits it timed. 8) Call flag_check " +
-  "only for objectives the student asked about or got wrong in this chat; when no objective fits, add_weak_spots (an existing " +
-  "topic if one fits, else a new one). 9) Every few answers, " +
+  "reserved exam (vault[].reserved) you don't read either until the student sits it timed. 8) Call flag_check only for an explicit request for a later check or actual unresolved difficulty; preserve supported mastery when a question adds no contrary evidence. 9) Every few answers, " +
   "send a one-line progress note unasked: what's verified, what's still weak, what's next. 10) The " +
   "session record: when course_state has a lastSession, open by saying where the student stopped " +
   "(its bookmark) and offering its next steps in order, before anything else. When a sitting ends or " +
@@ -183,7 +199,7 @@ export const INSTRUCTIONS =
   "teaching one, re-test it cold with a fresh problem and log that too. Don't say the student is ready " +
   "from recall questions or from a walk-through. When the reserved exam is sat (plan.mockToday), log each " +
   "of its problems with mockMaterialId, points and outOf: readiness.measured is their real score. " +
-  PLAYBOOK;
+  ASSESSMENT_GUIDE + PLAYBOOK;
 
 const isWeekday = (v: unknown): v is ClassMeeting["day"] => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 6;
 const isClock = (v: unknown): v is string => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
@@ -233,6 +249,13 @@ export interface ObjectiveLine {
   name: string;
   /** Orca's derived status: unseen (not flagged), verified, check-due, learning, mixed-up, mastered, fading, retired. */
   status: string;
+  /** Absolute demonstrated understanding; null means no supported estimate. */
+  learningProgress: number | null;
+  confirmationPending: boolean;
+  assessmentPending: boolean;
+  rubric: ObjectiveRubric | null;
+  /** Snapshot revision for record_assessment.expectedRevision. */
+  revision: number;
   /** Predicted chance of recalling it now, 0–1, or null before any answer. */
   recall: number | null;
   /** How many questions Orca has for it (0: it can't be checked until some are written). */
@@ -486,7 +509,7 @@ export interface AnswerKey {
   optionNotes?: Array<{ option: string; note: string }>;
 }
 
-/** An answer Orca graded and recorded (full credit, with Orca's own grader). */
+/** An answer Orca graded and recorded with its own grader. */
 export interface CheckedAnswer extends AnswerKey {
   recorded: true;
   outcome: Outcome;
@@ -495,6 +518,10 @@ export interface CheckedAnswer extends AnswerKey {
   /** The kind of mistake the rubric grader named, from the fixed list; null for choice and exact answers, or when none fits. */
   errorType: ErrorType | null;
   objectiveId: string;
+  /** The saved event, for record_assessment's evidence `eventId`. */
+  eventId?: string;
+  /** The objective's revision after it, for record_assessment's `expectedRevision`. */
+  revision?: number;
   /** The objective's status after the answer. */
   status: string;
   note?: string;
@@ -509,6 +536,10 @@ export interface SelfGradeNeeded extends AnswerKey {
 export interface RecordedAnswer {
   recorded: boolean;
   objectiveId: string;
+  /** The saved event, for record_assessment's evidence `eventId`. */
+  eventId?: string;
+  /** The objective's revision after it, for record_assessment's `expectedRevision`. */
+  revision?: number;
   /** The objective's status after the answer. */
   status: string;
   /** The stored key for a choice or exact question disagreed with the outcome sent: Orca's result was recorded instead. */
@@ -662,6 +693,10 @@ export type EvidenceEntry =
 export interface LoggedEvidence {
   recorded: true;
   objectiveId: string;
+  /** The saved event, for record_assessment's evidence `eventId`. */
+  eventId?: string;
+  /** The objective's revision after it, for record_assessment's `expectedRevision`. */
+  revision?: number;
   /** The objective's status after the event. */
   status: string;
 }
@@ -680,6 +715,7 @@ export interface FlagCheckResult {
 export interface ConnectorTools {
   /** The shared product guide; reads no student data and changes nothing. */
   orcaHelp(): Promise<string>;
+  recordAssessment(courseId: string, objectiveId: string, assessment: AssessmentPayload, sessionId: string): Promise<AssessmentReply>;
   courses(): Promise<CourseSummary[]>;
   /** The course in full, or a summary without the objective lines (or only some topics' objectives). Null: no such course. */
   courseState(courseId: string, options?: { detail?: "summary" | "weak" | "full"; topicIds?: string[]; asOf?: string }): Promise<CourseState | null>;
@@ -689,9 +725,9 @@ export interface ConnectorTools {
   removeExam(courseId: string, examId: string): Promise<{ removed: true } | { error: string }>;
   /** The questions, and which of the objectives asked for have none (deep-review questions don't count). Null: no such course. */
   questionsFor(courseId: string, objectiveIds: string[] | null, limit: number): Promise<{ questions: QuestionLine[]; withoutQuestions: string[] } | null>;
-  /** Grade the student's answer with Orca's own graders and record it (full credit); or say Orca can't right now and hand over the key. `response` arrives cleaned. `report`: the help given and the student's confidence, when Claude says. */
+  /** Grade the student's answer with Orca's own graders and record the attempt; or say Orca can't right now and hand over the key. `response` arrives cleaned. `report`: the help given and the student's confidence, when Claude says. */
   checkAnswer(courseId: string, questionId: string, response: string, sessionId: string, report?: Partial<AnswerReport>): Promise<CheckedAnswer | SelfGradeNeeded | { error: string }>;
-  /** An answer Claude graded against the key: recorded with the help it reports (none = full credit). `response`, when given, is the student's words, cleaned and screened. */
+  /** An answer Claude graded against the key: recorded with the help it reports. `response`, when given, is the student's words, cleaned and screened. */
   recordAnswer(courseId: string, questionId: string, outcome: Outcome, sessionId: string, response: string | undefined, report: AnswerReport): Promise<RecordedAnswer | { error: string }>;
   setExam(courseId: string, exam: { id?: string; title?: string; date?: string; topicIds?: string[]; cramming?: boolean; scope?: ScopeInput }): Promise<ExamLine | { error: string }>;
   /** One flag per known live objective: check (source connector) or struggled (source connector-struggled). `said` arrives cleaned and screened. */
@@ -798,11 +834,10 @@ const TOOL_DEFS = [
       "Call this before answering any problem or concept question on a subject the student studies (a " +
       "practice problem, a pasted or made-up one, 'explain this', a why), even when no course is named and " +
       "even when it isn't from their homework or anything uploaded to Orca: it says which of the student's " +
-      "courses the subject belongs to, so the work counts toward their mastery (then flag_check or " +
-      "log_evidence what was touched). " +
+      "courses the subject belongs to. Record actual attempts and use record_assessment for demonstrated understanding. " +
       "Returns the student's courses, or one course in full: its exams and what each covers, its topics, every " +
       "learning objective with Orca's status for it (unseen = not flagged, verified, check-due, learning, " +
-      "mixed-up, mastered, fading, retired) and predicted recall, and which objectives are due now. Orca " +
+      "mixed-up, mastered, fading, retired), learningProgress (absolute 0–100, null when unknown), confirmationPending, assessmentPending, rubric and revision for record_assessment, plus separate predicted recall and due objectives. Orca " +
       "only schedules weak points: objectives the student struggled with, missed or asked to be checked " +
       "on. It also carries the student's Notes for Orca to follow (notes). check_answer and record_answer already return each objective's new status, so " +
       "there's no need to call it after every answer; detail summary is a cheap check-in (topics with " +
@@ -1100,11 +1135,15 @@ const TOOL_DEFS = [
     },
   },
   {
+    name: "record_assessment",
+    description: "Save an evidence-grounded absolute assessment of one objective, with quoted student reasoning and independent confirmation. Follow the OBJECTIVE ASSESSMENT part of the instructions.",
+    inputSchema: z.toJSONSchema(RecordAssessmentInput),
+  },
+  {
     name: "record_answer",
     description:
       "Record one answer you graded yourself against the key: correct, partial or incorrect, with how much " +
-      "help you gave (help: none = full credit, hint = half credit, shown = you revealed the answer first, so it " +
-      "counts as a miss). Use it after check_answer said needsSelfGrade, or for a question you graded during a " +
+      "help you gave (none, hint, or shown when the answer was revealed first). Use it after check_answer said needsSelfGrade, or for a question you graded during a " +
       "cram. Orca derives the objective's new status; for a choice or exact question Orca checks the stored key " +
       "and its result wins (corrected). Pass the student's words too, so Orca can look at the grading later, " +
       "their confidence before the reveal, and the kind of mistake. 'I don't know' is incorrect.",
@@ -1126,10 +1165,8 @@ const TOOL_DEFS = [
   {
     name: "flag_check",
     description:
-      "Ask Orca to check the student later on objectives they asked about or got wrong in this chat: each gets one " +
-      "check-me question in their next quick review (a miss makes it a weak point Orca keeps practising). Flag only " +
-      "what the student asked about or got wrong, never everything the chat touched. Pass what they said, in their " +
-      "words. Orca writes questions for any objective that has none yet.",
+      "Request a later check for explicit student requests or actual unresolved difficulty. A question alone is not weakness. " +
+      "Never automatically reflag supported mastery without contrary evidence. Pass the student's actual words. Orca writes questions when material teaches the objective.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1149,8 +1186,8 @@ const TOOL_DEFS = [
       "(a 'can do X' statement) under an existing topic (topicId) or, when none fits, a new topic (newTopic: a name " +
       "and a one-line summary), and is flagged so Orca schedules it. Call it on your own, without asking the student: " +
       "Orca puts what it adds in review in the app, where they keep or delete it; tell them in one line what you added. " +
-      "Check course_state (detail full) first and use flag_check when an objective already fits. A spot matching an " +
-      "existing objective is flagged instead of duplicated; one the student deleted before is refused.",
+      "Check course_state (detail full) first; use an existing objective when it fits, and flag_check only for an explicit check request or unresolved difficulty. A spot matching an " +
+      "existing objective is flagged instead of duplicated; one the student deleted before is refused. At most 5 a call.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1359,7 +1396,7 @@ const TOOL_DEFS = [
               },
               explanation: { type: "string", maxLength: TEXT_CHARS },
               optionNotes: { type: "array", items: { type: "string", maxLength: OPTION_NOTE_CHARS }, maxItems: 4, description: "Choice questions: one note per option, in the same order: \"\" for the right one; for each wrong one, to a student who picked it, the belief behind it and the fact that corrects it. Omit for short answer." },
-              hints: { type: "array", items: { type: "string", maxLength: HINT_CHARS }, maxItems: 3, description: "Optional, 1 to 3 hints in order, shown one at a time when the student asks before answering: the first names the formula or rule to start from, the next the step after it, the last gets close without giving the answer. Math in \\( \\). An answer after a hint counts for half credit." },
+              hints: { type: "array", items: { type: "string", maxLength: HINT_CHARS }, maxItems: 3, description: "Optional, 1 to 3 hints in order, shown one at a time when the student asks before answering: the first names the formula or rule to start from, the next the step after it, the last gets close without giving the answer. Math in \\( \\). Report any task-specific hint in the saved attempt and assessment." },
               anchor: {
                 type: "object",
                 description: "Where in the material it comes from (from material_for).",
@@ -1450,7 +1487,7 @@ const TOOL_DEFS = [
       "switches course), and at least every couple of hours in a long one. This is what makes homework, drills and " +
       "lessons done in the chat count as time studied, and what lets a new chat pick up where this one stopped " +
       "(course_state's lastSession). Minutes are the time actually spent since the last log_session, from the clock, " +
-      "not a guess. Objective-level results still go through check_answer, record_answer and log_evidence.",
+      "not a guess. This tool records sitting time and a bookmark; objective understanding is assessed separately with record_assessment.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1939,6 +1976,17 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
         if ((params.arguments !== undefined && !isObject(params.arguments)) || Object.keys(args).length > 0) return toolText({ error: "orca_help accepts only the optional chatId." }, true);
         return toolText({ guide: await tools.orcaHelp() });
       }
+      case "record_assessment": {
+        const parsed = RecordAssessmentInput.safeParse(params.arguments);
+        if (!parsed.success) return { ...toolText({ error: parsed.error.issues.map((i) => i.message).join(" "), code: "invalid-input" }, true), code: "invalid-input" };
+        const { courseId, objectiveId, assessment } = parsed.data;
+        if (assessment.evidence.some((e) => e.eventId !== undefined && !isUuid(e.eventId))) return { ...toolText({ error: "eventId must be a saved answer/work UUID.", code: "invalid-input" }, true), code: "invalid-input" };
+        const saved = await tools.recordAssessment(courseId, objectiveId, assessment, session);
+        if ("error" in saved) return { ...toolText(saved, true), code: saved.code };
+        // The chat needs Orca's verdict, not the stored event or the whole snapshot.
+        const { recorded, revision, progress, confirmationPending, assessmentPending, status } = saved;
+        return toolText({ recorded, objectiveId: saved.objectiveId, revision, progress, confirmationPending, assessmentPending, status });
+      }
       case "course_state": {
         if (args.courseId === undefined) {
           const [courses, preferences] = await Promise.all([tools.courses(), tools.preferences()]);
@@ -2362,6 +2410,6 @@ async function callTool(params: Record<string, unknown>, tools: ConnectorTools, 
   } catch (e) {
     // A tool that threw is reported to Claude as the tool's failure, not a protocol error.
     observe({ kind: "tool-fail", tool: name, outcome: "threw", error: e });
-    return { ...toolText({ error: e instanceof Error ? e.message : "Orca couldn't do that." }, true), threw: true };
+    return { ...toolText(name === "record_assessment" ? { error: "Orca couldn't save this assessment. Retry the exact payload and idempotency key.", code: "unavailable" } : { error: e instanceof Error ? e.message : "Orca couldn't do that." }, true), threw: true };
   }
 }

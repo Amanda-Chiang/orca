@@ -194,5 +194,5 @@ test("a right answer on a weak point moves the display percent at once (the 0% â
   const was = masteryPercent(courseMastery({ ...base, evidence: store.events, snapshots: store.accumulators(), now }).objectives.get("a"));
   const shown = masteryPercent(guess(store, right, "a"));
   assert.equal(was, 0);
-  assert.ok(shown > 0, `the guess moves past 0% (${shown}%)`);
+  assert.ok(shown! > 0, `the guess moves past 0% (${shown}%)`);
 });

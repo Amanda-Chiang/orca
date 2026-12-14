@@ -11,7 +11,7 @@ import type { EvidenceSource, Grader, Outcome } from "@/lib/mastery/types";
 import { useDayKey, useMasteryByCourse, useOrca, useStreak, useTodos } from "@/lib/store";
 import { useNow } from "@/hooks/useNow";
 import { isInRotation } from "@/lib/mastery/flags";
-import { masteryPercent, reviewPhrase } from "@/lib/mastery/percent";
+import { isConfirmed, masteryPercent, progressNote, reviewPhrase } from "@/lib/mastery/percent";
 import { todoHref } from "@/components/layout/Sidebar";
 import { Feedback } from "@/components/quiz/Feedback";
 import { ResultBanner } from "@/components/quiz/ResultBanner";
@@ -124,7 +124,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   /** Objectives that already got a sibling question this session (one each). */
   const siblinged = useRef(new Set<string>());
   /** The objective's display percent before the answer was recorded (Figma: Your mastery, 60% → 52%). */
-  const [before, setBefore] = useState(0);
+  const [before, setBefore] = useState<number | null>(0);
   /** The result banner's outcome; the nonce restarts its timer for each answer. */
   const [banner, setBanner] = useState<{ outcome: Outcome; line: string | null; nonce: number }>({ outcome: "correct", line: null, nonce: 0 });
   const [correct, setCorrect] = useState(resume?.correct ?? 0);
@@ -210,6 +210,16 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
   const total = questions.length;
   const objective = q ? liveObjectiveOf(q, catalogue ?? {}) : null;
   const objectiveState = objective ? masteryByCourse[course.id]?.objectives.get(objective.id) : undefined;
+  // Objectives already confirmed when the session opened: a dive over them asks every question. One
+  // confirmed during the session skips its remaining questions (owner, 2026-12-13: don't slow a fast learner).
+  // Taken once the course's states exist; until then nothing is skipped.
+  const startStates = masteryByCourse[course.id]?.objectives;
+  const [confirmedAtStart, setConfirmedAtStart] = useState<Set<string> | null>(null);
+  if (confirmedAtStart === null && startStates) {
+    setConfirmedAtStart(new Set([...startStates].filter(([, st]) => isConfirmed(st)).map(([id]) => id)));
+  }
+  const confirmedNow = !subset && objective !== null && confirmedAtStart !== null && isConfirmed(objectiveState) && !confirmedAtStart.has(objective.id);
+  const leftAfter = confirmedNow ? items.slice(index + 1).filter((i) => liveObjectiveOf(i.question, catalogue ?? {})?.id !== objective!.id).length : items.length - index - 1;
   const showResult = useCallback(
     (outcome: Outcome, line: string | null) => {
       setBefore(masteryPercent(objectiveState));
@@ -244,7 +254,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
 
   /** One graded answer → one evidence event. Called only after grading has finished. */
   const logAnswer = useCallback(
-    (at: RunnerItem, outcome: Outcome, grader: Grader, said?: { response?: string; grade?: GradeResult }) => {
+    (at: RunnerItem, outcome: Outcome, grader: Grader, said?: { response?: string; grade?: GradeResult & { gradeId?: string } }) => {
       // One id per run; the "review missed" restart stays in the same session.
       sessionId.current ??= crypto.randomUUID();
       const objective = liveObjectiveOf(at.question, catalogue ?? {});
@@ -269,7 +279,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
               ...(said.grade.errorType ? { errorType: said.grade.errorType } : {}),
             }
           : {}),
-      });
+      }, grader === "rubric" ? said?.grade?.gradeId : undefined);
     },
     [course.id, mode, catalogue, recordEvidence, hintsOpen],
   );
@@ -305,7 +315,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     gradingOff ?? (serverStatus === undefined ? null : serverStatus.serverModel === null ? "no AI connected" : serverStatus.grading === "self" ? "model grading is off for your account" : null);
 
   const settle = useCallback(
-    (result: GradeResult, grader: Grader | null, gaveUp = false, response?: string) => {
+    (result: GradeResult & { gradeId?: string }, grader: Grader | null, gaveUp = false, response?: string) => {
       if (!item || checked) return;
       setGrade(result);
       setChecked(true);
@@ -338,9 +348,9 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         const res = await fetch("/api/grade", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ questionId: q.id, response }),
+          body: JSON.stringify({ questionId: q.id, response, ...(hintsOpen > 0 ? { hint: true } : {}) }),
         });
-        const data = (await res.json()) as GradeResult & { error?: string; graded?: "self" };
+        const data = (await res.json()) as GradeResult & { gradeId?: string; error?: string; graded?: "self" };
         if (data.graded === "self") {
           // Not graded, not counted: the key is shown and the student marks it (ShortAnswer's self-report panel).
           setGradingOff(res.status === 403 ? "model grading is off for your account" : "no AI connected");
@@ -361,7 +371,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         setGrading(false);
       }
     },
-    [q, checked, grading, settle],
+    [q, checked, grading, settle, hintsOpen],
   );
 
   /**
@@ -376,7 +386,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
       else if (q.rubric) {
         setGrading(true);
         try {
-          const res = await fetch("/api/grade", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ questionId: q.id, response }) });
+          const res = await fetch("/api/grade", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ questionId: q.id, response, practice: true }) });
           const data = (await res.json()) as GradeResult & { error?: string; graded?: "self" };
           if (res.ok && !data.error && !data.graded) result = data;
         } catch {
@@ -482,6 +492,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
 
   const advance = useCallback(() => {
     if (!item) return;
+    let length = total;
     if (checked) {
       const asked = item.question;
       const shown: Outcome = asked.kind === "Short answer" ? (grade?.outcome ?? "incorrect") : selected === asked.answer ? "correct" : "incorrect";
@@ -500,12 +511,20 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
         reviewLine: reviewPhrase(objectiveState, new Date(nowMs), dayKey),
       };
       setPast((xs) => [...xs, snapshot]);
+      if (confirmedNow && objective) {
+        const other = (i: RunnerItem) => liveObjectiveOf(i.question, catalogue ?? {})?.id !== objective.id;
+        const next = [...items.slice(0, index + 1), ...items.slice(index + 1).filter(other)];
+        if (next.length < items.length) {
+          setAllItems(next);
+          length = next.length;
+        }
+      }
     } else {
       // Skipped: offered again in "review missed", but no answer is recorded and it isn't scored.
       setMissed((m) => [...m, item]);
       setSkipped((n) => n + 1);
     }
-    if (index + 1 >= total) {
+    if (index + 1 >= length) {
       setFinished(true);
       window.scrollTo(0, 0);
       return;
@@ -513,7 +532,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
     setIndex((i) => i + 1);
     clearAnswer();
     bodyRef.current?.scrollTo({ top: 0 });
-  }, [checked, index, total, item, clearAnswer, grade, selected, retryGrade, retryPick, objective, before, objectiveState, nowMs, dayKey]);
+  }, [checked, index, total, item, clearAnswer, grade, selected, retryGrade, retryPick, objective, before, objectiveState, nowMs, dayKey, items, catalogue, confirmedNow]);
 
   useEffect(() => {
     if (checked && stage === "solution") solutionAt.current = Date.now();
@@ -753,6 +772,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
                   before={before}
                   after={masteryPercent(objectiveState)}
                   reviewLine={reviewPhrase(objectiveState, new Date(nowMs), dayKey)}
+                  progressNote={progressNote(objectiveState)}
                   suggested={suggested}
                 />
               )}
@@ -818,7 +838,7 @@ export function QuizRunner({ course, items: firstItems, mode, title, backHref, a
           </Button>
         ) : checked ? (
           <Button size="sm" onClick={advance}>
-            {index + 1 >= total ? "Finish" : "Continue"}
+            {index + 1 >= total || leftAfter === 0 ? "Finish" : "Continue"}
           </Button>
         ) : q.kind === "Short answer" && q.deep ? (
           // A dive's Check sits here, across from Skip. Once the answer is being self-marked (no AI to

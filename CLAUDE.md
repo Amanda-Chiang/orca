@@ -1,5 +1,8 @@
 # Orca — study app (v1 web prototype)
 
+> **2026-12-13: adaptive learning progress.** For new evidence (rules v8) assessments, not the fixed bar, set
+> progress and mastery: [ADAPTIVE-PROGRESS.md](docs/ADAPTIVE-PROGRESS.md). Older mastery-rule notes below are v1.
+
 Orca turns every college class into an "island" on a knowledge map. Inside an island is a
 Duolingo-style trail of topics; topics run quizzes; the orca mascot nudges reviews on a cadence the
 student configures per class. Tagline: "Mastery Made Easy."
@@ -245,6 +248,11 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   empty or half-filled one flags the rest (`manual` flags), a filled one asks first, then un-flags its weak spots: an `unflag` evidence event
   (mastery rules v6, `applyUnflag`: out of rotation, credit kept; migration `20261213100000`, `POST /api/evidence`).
   Assumptions in `docs/TO-DISCUSS.md`.
+- **Adaptive learning progress** (2026-12-13, owner; `docs/ADAPTIVE-PROGRESS.md`): `assessment` evidence
+  (`applyAssessment`, `src/lib/mastery/assessment.ts`), recorded by `recordAssessment` (`src/lib/server/assessment.ts`;
+  migration `20261214100000`, pgTAP 38) from MCP `record_assessment` or the app's prose grader (`gradeId`,
+  `src/lib/server/grade-assessment.ts`); choice/exact answers use the rule in `applyAdaptiveAttempt`.
+  `npm run check:assessments` (under the lock), `npm run eval:assessments` (real model, offline).
 - **After a wrong answer** (2026-11-22, owner; `src/lib/quiz/after-miss.ts`, `src/components/quiz/AfterMiss.tsx`): the
   miss is recorded at once, then the solution waits: a second try (practice only, nothing recorded; `retry-prompt`,
   `show-solution`), then "What went wrong?" chips beside the key (shown against the grader's `errorType`, not saved;

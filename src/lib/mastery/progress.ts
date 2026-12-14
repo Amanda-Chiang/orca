@@ -33,7 +33,7 @@ export function topicProgress(objectiveIds: readonly string[], states: ReadonlyM
     if (!s) throw new Error(`No state computed for objective ${id}`);
     return s;
   });
-  const rotating = list.filter((s) => isInRotation(s.status));
+  const rotating = list.filter((s) => s.inRotation ?? isInRotation(s.status));
   const mastered = rotating.filter(held).length;
   const checks = list.filter((s) => s.status === "check-due").length;
   const openCheck = checks > 0;
@@ -49,7 +49,7 @@ export const ISLAND_THRESHOLDS = { growing: 1 / 3, thriving: 2 / 3 } as const;
 
 /** No weak spots (nothing in rotation, no open check) is uncharted ("No weak spots flagged yet"); otherwise the share of weak spots held. */
 export function islandLevel(states: readonly ObjectiveState[]): IslandLevel {
-  const weak = states.filter((s) => isInRotation(s.status) || s.status === "check-due");
+  const weak = states.filter((s) => (s.inRotation ?? isInRotation(s.status)) || s.status === "check-due");
   if (weak.length === 0) return "uncharted";
   const share = weak.filter(held).length / weak.length;
   if (share >= ISLAND_THRESHOLDS.thriving) return "thriving";
@@ -70,7 +70,7 @@ export function weakSpotStatus(objectiveIds: readonly string[], states: Readonly
   const progress = topicProgress(objectiveIds, states);
   if (progress.weak === 0) return null;
   if (progress.status === "done") return "mastered";
-  const weak = objectiveIds.map((id) => states.get(id)!).filter((s) => isInRotation(s.status) || s.status === "check-due");
-  const started = weak.some((s) => s.credit > 0 || s.status === "mastered" || s.status === "fading" || s.status === "retired");
+  const weak = objectiveIds.map((id) => states.get(id)!).filter((s) => (s.inRotation ?? isInRotation(s.status)) || s.status === "check-due");
+  const started = weak.some((s) => (s.learningProgress ?? 0) > 0 || s.credit > 0 || s.status === "mastered" || s.status === "fading" || s.status === "retired");
   return started ? "in-progress" : "needs-review";
 }

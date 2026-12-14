@@ -68,8 +68,10 @@ test("a practice exam is held back by default: its upload maps objectives but wr
   const flag = page.locator("[data-part=flag-hard]").first();
   await flag.getByRole("button", { name: "This is hard" }).click();
   await expect(flag).toHaveText("In review");
+  // Both the browser and the server ask after a flag (and a top-up queues a follow-up for flags that
+  // arrived while it ran), so on a slow runner more than one top-up can finish: each must skip it.
   await expect
-    .poll(async () => (await stored(page, student)).runs.filter((r) => r.kind === "top-up" && r.status === "done").flatMap((r) => r.dropped.map((d) => d.reason)), { timeout: 60_000 })
+    .poll(async () => [...new Set((await stored(page, student)).runs.filter((r) => r.kind === "top-up" && r.status === "done").flatMap((r) => r.dropped.map((d) => d.reason)))], { timeout: 60_000 })
     .toEqual(["skipped: its material is held back for a practice test, so Orca writes nothing from it"]);
   const after = await stored(page, student);
   expect(Object.values(after.questionBank[course.id] ?? {}).flat()).toHaveLength(0);

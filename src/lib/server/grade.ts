@@ -17,9 +17,11 @@
  * list, or null), kept to the list by `validateGrade`; the connector's check_answer returns it.
  */
 import type { AnswerRubric } from "@/lib/data";
-import { GRADE_SYSTEM, GradeSchema, type GradeResult, RubricSchema, cleanAnswer, gradePrompt, parseGradeLoose, validateGrade } from "@/lib/grading";
+import { ASSESS_SYSTEM, GRADE_SYSTEM, GradeSchema, GradeWithAssessmentSchema, type GradeResult, type ObjectiveJudgment, RubricSchema, assessPrompt, cleanAnswer, gradePrompt, parseAssessedGradeLoose, parseGradeLoose, validateGrade } from "@/lib/grading";
 import { LlmError, completeJson } from "@/lib/llm-server";
 import { PipelineDeferred } from "@/lib/jobs/staged/types";
+import { readAssessmentContext } from "@/lib/server/assessment";
+import { type DropReason, judgmentToKeep, keepJudgment } from "@/lib/server/grade-assessment";
 import { gradeConfig, meter, type ModelCtx } from "@/lib/server/model";
 import { rateLimit } from "@/lib/server/rate-limit";
 import { flaggedCount, recordSecurityEvents, summaryHit } from "@/lib/server/security";
@@ -30,9 +32,12 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
 
 export interface GradeReply {
   status: number;
-  body: GradeResult | { error: string; graded?: "self"; retryAfterSeconds?: number };
+  /** `gradeId`: the app's answer carries it to POST /api/evidence, which records the kept assessment. */
+  body: (GradeResult & { gradeId?: string }) | { error: string; graded?: "self"; retryAfterSeconds?: number };
   /** For the caller's log line (never sent): why it wasn't graded. */
   reason?: string;
+  /** For the caller's log line: why the objective assessment asked for wasn't kept. */
+  assessmentReason?: DropReason;
 }
 
 export const NO_MODEL_FOR_GRADING = "No AI is connected, so Orca can't grade this answer. Compare it with the key and mark it yourself.";
@@ -55,8 +60,12 @@ function strongFlags(db: OrcaSupabase, ownerId: string, now = new Date()): Promi
 /** Where a grading's log rows come from: the app's /api/grade, or the connector's check_answer. */
 export type GradeCaller = "api" | "connector";
 
-/** `requestId`: the request's x-request-id, so a failure's row joins the route's line. */
-export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId: string, response: string, caller: GradeCaller = "api", requestId: string | null = null): Promise<GradeReply> {
+/**
+ * `requestId`: the request's x-request-id, so a failure's row joins the route's line. `assess`: the
+ * app's first answer to a question (not a practice retry, not the connector) also asks the grader to
+ * assess the whole objective, in the same call; `help` is whether a hint was opened first.
+ */
+export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId: string, response: string, caller: GradeCaller = "api", requestId: string | null = null, assess: { help: "none" | "hint" } | null = null): Promise<GradeReply> {
   const answer = cleanAnswer(response);
   if (!answer) return { status: 400, body: { error: "Type an answer first." }, reason: "empty-answer" };
   const config = gradeConfig();
@@ -66,7 +75,7 @@ export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId:
   // database); their answers are applied in order: the question, the rate limit, the budgets
   // (decision 10), then whether this student's grading is off (decision 13).
   const [{ data: q, error }, rate, budget, flags] = await Promise.all([
-    db.from("questions").select("id, kind, prompt, rubric, exact").eq("owner_id", ownerId).eq("id", questionId).maybeSingle(),
+    db.from("questions").select("id, kind, prompt, rubric, exact, course_id, objective_id").eq("owner_id", ownerId).eq("id", questionId).maybeSingle(),
     rateLimit(db, ownerId, "grade"),
     checkBudget(db, ownerId, 0),
     strongFlags(db, ownerId),
@@ -91,16 +100,24 @@ export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId:
     logEvent("warn", "grade.lockout", { ...where, userId: ownerId, ids: { questionId }, reason: "repeat-flags", data: { flaggedAnswers: REPEAT_OFFENDER.flags } });
   }
 
+  // The objective as it stands, for the assessment part (its stored rubric, progress and revision).
+  // Without it the answer is still graded; the assessment is left out.
+  const context = assess ? await readAssessmentContext(db, ownerId, q.course_id, q.objective_id, undefined, questionId) : null;
+  const objective = context && !("error" in context) ? context : null;
+
   // One ctx for the call and its meter, so the attempt id and usage time reach model_usage.
   const ctx: ModelCtx = { ownerId, kind: "grade" };
   try {
-    const result = await completeJson(config, GRADE_SYSTEM, gradePrompt(q.prompt, rubric.data as AnswerRubric, answer), GradeSchema, parseGradeLoose, {
-      effort: "low",
-      maxTokens: 1024,
-      ctx,
-      onUsage: meter(ctx, db, config.model),
-    });
-    return { status: 200, body: validateGrade(result, rubric.data as AnswerRubric) };
+    const opts = { effort: "low" as const, maxTokens: objective ? 3000 : 1024, ctx, onUsage: meter(ctx, db, config.model) };
+    const prompt = gradePrompt(q.prompt, rubric.data as AnswerRubric, answer);
+    if (!objective) {
+      const result = await completeJson(config, GRADE_SYSTEM, prompt, GradeSchema, parseGradeLoose, opts);
+      return { status: 200, body: validateGrade(result, rubric.data as AnswerRubric), ...(assess ? { assessmentReason: "assessment-context" as const } : {}) };
+    }
+    const { assessment: part, ...result } = await completeJson(config, GRADE_SYSTEM + ASSESS_SYSTEM, prompt + assessPrompt({ objective: objective.name, rubric: objective.state.rubric ?? null, progress: objective.state.learningProgress ?? null, help: assess!.help }), GradeWithAssessmentSchema, parseAssessedGradeLoose, opts);
+    const grade = validateGrade(result, rubric.data as AnswerRubric);
+    const kept = await keptGrade(db, { ownerId, courseId: q.course_id, objectiveId: objective.objectiveId, questionId, response: answer, help: assess!.help, revision: objective.revision, model: config.model, objective: objective.name, stored: objective.state.rubric ?? null, prompt: q.prompt }, grade, part);
+    return { status: 200, body: { ...grade, ...("gradeId" in kept ? { gradeId: kept.gradeId } : {}) }, ...("reason" in kept ? { assessmentReason: kept.reason } : {}) };
   } catch (e) {
     if (e instanceof LlmError) {
       // The quiz (or Claude) self-marks this answer instead.
@@ -110,5 +127,18 @@ export async function gradeAnswer(db: OrcaSupabase, ownerId: string, questionId:
     // The staged pipeline's model allowance (provider slots or a budget) is full right now.
     if (e instanceof PipelineDeferred) return { status: 429, body: { error: `${e.message} Mark this answer yourself for now.`, retryAfterSeconds: 30 }, reason: `deferred-${e.reason}` };
     throw e;
+  }
+}
+
+/** Check and keep the grader's objective judgment; a failure here costs only the assessment, never the grade. */
+async function keptGrade(db: OrcaSupabase, a: { ownerId: string; courseId: string; objectiveId: string; questionId: string; response: string; help: "none" | "hint"; revision: number; model: string; objective: string; stored: Parameters<typeof judgmentToKeep>[1]["stored"]; prompt: string }, grade: GradeResult, part: ObjectiveJudgment | null): Promise<{ gradeId: string } | { reason: DropReason }> {
+  if (!part) return { reason: "assessment-missing" };
+  const checked = judgmentToKeep(part, { objective: a.objective, stored: a.stored, outcome: grade.outcome, help: a.help, prompt: a.prompt, quote: a.response, model: a.model });
+  if (!checked.ok) return { reason: checked.reason };
+  try {
+    return { gradeId: await keepJudgment(db, { ...a, outcome: grade.outcome, judgment: checked.judgment }) };
+  } catch (e) {
+    logEvent("error", "grade.assessment-dropped", { source: "api", userId: a.ownerId, courseId: a.courseId, ids: { questionId: a.questionId, objectiveId: a.objectiveId }, reason: "assessment-save-failed", error: e, data: {} });
+    return { reason: "assessment-save-failed" };
   }
 }

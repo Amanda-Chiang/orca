@@ -10,12 +10,19 @@ import type { EvidenceEvent, ObjectiveStatus } from "./types.ts";
 
 export interface HistoryEntry {
   event: EvidenceEvent;
-  /** 0–100 just before the event, at its time. */
-  before: number;
-  /** 0–100 just after it. */
-  after: number;
+  /** 0–100 just before the event, at its time; null when not judged yet. */
+  before: number | null;
+  /** 0–100 just after it; null when not judged yet. */
+  after: number | null;
   statusBefore: ObjectiveStatus;
   statusAfter: ObjectiveStatus;
+  /** After it: understanding shown in full but not yet confirmed unaided ("100% · Confirmation needed"). */
+  confirmationPendingAfter: boolean;
+  /**
+   * Set when a choice/exact answer moved progress by the fixed rule rather than an assessment
+   * (rules v8): "first" (the first different question right) or "confirmed" (two different ones).
+   */
+  rule?: "first" | "confirmed";
 }
 
 /** Oldest first, in the same order replayObjective folds. */
@@ -29,9 +36,11 @@ export function objectiveHistory(objectiveId: string, events: readonly EvidenceE
   for (const { e, t } of mine) {
     const at = new Date(t);
     const was = stateAt(objectiveId, acc, at);
+    const before = acc.adaptive;
     acc = applyEvidence(acc, e, options);
     const now = stateAt(objectiveId, acc, at);
-    out.push({ event: e, before: masteryPercent(was), after: masteryPercent(now), statusBefore: was.status, statusAfter: now.status });
+    const ruled = e.kind === "answer" && acc.adaptive?.progressBasis === "rule" && (before?.progress !== acc.adaptive.progress || before?.confirmed !== acc.adaptive.confirmed || before?.progressBasis !== "rule");
+    out.push({ event: e, before: masteryPercent(was), after: masteryPercent(now), statusBefore: was.status, statusAfter: now.status, confirmationPendingAfter: now.confirmationPending === true && now.learningProgress === 100, ...(ruled ? { rule: acc.adaptive!.confirmed ? "confirmed" as const : "first" as const } : {}) });
   }
   return out;
 }

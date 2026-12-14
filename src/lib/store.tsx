@@ -201,7 +201,8 @@ interface OrcaActions {
   addMaterial: (m: Material, opts?: { saved?: boolean }) => void;
   recordQuiz: (r: Omit<QuizResult, "finishedAt">) => void;
   /** Append one graded answer. The only way learner state changes. Not counted if it can't be saved. */
-  recordEvidence: (e: Omit<AnswerEvent, "id" | "at" | "kind">) => void;
+  /** `gradeId`: what POST /api/grade returned for a rubric-graded answer, so the server records the assessment it kept. */
+  recordEvidence: (e: Omit<AnswerEvent, "id" | "at" | "kind">, gradeId?: string) => void;
   /** A homework reflection: one confusion event per objective the student confirmed, and the note kept on the material. */
   recordReflection: (materialId: string, note: string, events: Array<Omit<ConfusionEvent, "id" | "at" | "kind" | "materialId" | "note" | "flagSource" | "page">>) => void;
   /** "This is hard": one struggled flag from `manual` per objective (random ids, so flagging again later is recorded again). */
@@ -299,7 +300,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return out;
 }
 
-type Recorded = { event: EvidenceEvent; countsFor: string | null; snapshot: { objectiveId: string; accumulator: ObjectiveAccumulator } | null };
+type Recorded = { event: EvidenceEvent; countsFor: string | null; snapshot: { objectiveId: string; accumulator: ObjectiveAccumulator } | null; assessment?: EvidenceEvent | null };
 
 /** One course's snapshots through GET /api/state (stale ones are rebuilt there). */
 async function fetchSnapshots(courseId: string): Promise<Record<string, ObjectiveAccumulator>> {
@@ -837,10 +838,11 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
       }
       throw e;
     }
-    reportGuessDrift(stateRef.current, local, out);
+    // The browser can't guess the grader's assessment, so only an answer alone is compared.
+    if (!out.assessment) reportGuessDrift(stateRef.current, local, out);
     setState((s) => ({
       ...s,
-      evidence: s.evidence.map((e) => (e.id === local.id ? out.event : e)),
+      evidence: [...s.evidence.map((e) => (e.id === local.id ? out.event : e)), ...(out.assessment ? [out.assessment] : [])],
       pendingEvidence: s.pendingEvidence.filter((id) => id !== local.id),
       snapshots: out.snapshot
         ? { ...s.snapshots, [out.event.courseId]: { ...s.snapshots[out.event.courseId], [out.snapshot.objectiveId]: out.snapshot.accumulator } }
@@ -849,8 +851,9 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const recordEvidence = useCallback<OrcaActions["recordEvidence"]>(
-    (e) => {
-      const event: EvidenceEvent = { ...e, kind: "answer", id: crypto.randomUUID(), at: new Date().toISOString() };
+    (e, gradeId) => {
+      // policyVersion 2, as the server stamps every app answer, so the browser's guess folds it by the same rules.
+      const event: EvidenceEvent = { ...e, kind: "answer", policyVersion: 2, id: crypto.randomUUID(), at: new Date().toISOString() };
       setState((s) => ({ ...s, evidence: [...s.evidence, event], pendingEvidence: [...s.pendingEvidence, event.id] }));
       save(
         () =>
@@ -867,6 +870,7 @@ export function OrcaProvider({ children }: { children: React.ReactNode }) {
             ...(e.grader === "rubric" && e.graderNote ? { graderNote: e.graderNote } : {}),
             ...(e.grader === "rubric" && e.errorType ? { errorType: e.errorType } : {}),
             ...(e.help === "hint" ? { help: "hint" as const } : {}),
+            ...(e.grader === "rubric" && gradeId ? { gradeId } : {}),
           }),
         { onFail: () => failedSessions.current.add(e.sessionId), op: "recordEvidence" },
       );

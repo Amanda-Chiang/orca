@@ -6,6 +6,25 @@ in the doc it affects (usually `docs/BACKEND-ROADMAP.md`) and move it to "Decide
 
 ## Open
 
+### Adaptive learning progress: assumptions (2026-12-13)
+
+Contract and the owner's decisions: `docs/ADAPTIVE-PROGRESS.md`. Still open:
+
+- **Chat trust.** The chat AI's judgment is saved without a second check; the student controls the chat, so
+  "new evidence" there can't be proven new. The checks stop accidents and replays, not a determined student.
+- **Two judges disagree** on choice answers: the chat guide treats right picks as fragments, the app's rule
+  confirms on two.
+- **A miss after confirmation** puts an unflagged objective in rotation as fading (check due now), where v1
+  showed learning.
+- **Injection-looking answers are refused**, so an answer about prompt injection itself (a security course)
+  can be, as notes are.
+- **Dropped judgments.** A failed save, or a snapshot rebuilt between grading and saving, drops the grader's
+  judgment (grade ids are single use); the answer stays and the next written answer is new evidence.
+- **Evaluation cases** were drafted by Claude: they need an expert's review and a real-model run.
+- **Known, not fixed:** the SQL backstop doesn't follow merges (the code check does); an assessment saved
+  under a merged-away objective brings its rubric along; receipts store the whole snapshot and their id
+  lists grow with the objective's history.
+
 ### Connector chats and the recap: assumptions (2026-12-13)
 
 Connector v0.9 (`connector_chats`, `connector_changes`, `set_chat_course`, `chat_recap`; plan
