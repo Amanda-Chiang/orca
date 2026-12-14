@@ -16,3 +16,12 @@ or journey changes. Edit an existing entry before adding one. Use short, plain w
 For each connection, state its main capabilities and when to use it.
 Exclude implementation details, change history, roadmap items, and repeated explanations.
 Link to detailed docs instead of expanding the guide. Run `npm run check:feature-map` after edits.
+
+## MCP contract
+
+When changing MCP tools, parameter schemas, descriptions, server instructions, version, or prompts,
+follow `docs/MCP-RELEASE.md`. Keep the advertised schema, dispatcher, and implementation aligned;
+extend the connector HTTP flow to verify discovery and the resulting behavior. Run
+`npm run update:connector-contract`, review the generated `docs/mcp-contract.json` diff, and commit
+it with the change. Never edit the generated contract by hand. Run `npm run check:connector-contract`
+and the relevant connector tests. Update the feature map too when the user-facing capability changes.
