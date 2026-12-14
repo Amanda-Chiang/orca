@@ -8,7 +8,8 @@ import { expect, test, F, FIXTURE_STATE, seedState } from "./fixture";
 
 test("Settings → Canvas refuses a site Orca can't send a token to, with the reason", async ({ page }) => {
   await page.goto("/settings?section=connections");
-  // The site and token are entered in the tile's pop-up.
+  await page.getByRole("button", { name: /Canvas/ }).click();
+  // The site and token are entered in the connection's pop-up.
   await page.locator('[data-part="canvas-connection"] [data-part="canvas-setup"]').click();
   const card = page.locator('[data-part="canvas-setup-dialog"]');
   await card.locator('[data-part="canvas-site"]').fill("http://canvas.test");
@@ -62,6 +63,7 @@ test("connected, Settings says who, and offers the import; the import page lists
 
   await page.goto("/settings?section=connections");
   const card = page.locator('[data-part="canvas-connection"]');
+  await card.getByRole("button", { name: /Canvas/ }).click();
   await expect(card.locator('[data-part="canvas-status"]')).toHaveText(/Connected as Sophia Test/);
   await card.locator('[data-part="canvas-import-link"]').click();
   await expect(page).toHaveURL(/\/import\/canvas$/);

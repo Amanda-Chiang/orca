@@ -8,6 +8,7 @@ import { DueCard } from "@/components/ui/DueCard";
 import { MathText } from "@/components/ui/MathText";
 import { cn } from "@/lib/cn";
 import { fadeUp } from "@/lib/motion";
+import { percentText } from "@/lib/mastery/percent";
 
 /**
  * Figma: Feedback (04a · Quiz — Feedback (wrong), 138:511; 04b correct): the Solution (the
@@ -25,9 +26,11 @@ export interface FeedbackProps {
   /** The wrong options the student picked (the first try, then the second), whose notes answer their mistake. */
   wrongPicks?: readonly number[];
   /** Display percents (src/lib/mastery/percent.ts) before and after this answer. */
-  before: number;
-  after: number;
+  before: number | null;
+  after: number | null;
   reviewLine: string;
+  /** "Confirmation needed" at 100% not yet shown unaided, or "Assessment pending"; null otherwise. */
+  progressNote?: string | null;
   suggested?: { course: string; title: string; detail?: string | null; href: string; kind: string } | null;
 }
 
@@ -35,14 +38,15 @@ function Divider() {
   return <div className="h-[2px] w-full bg-alice" />;
 }
 
-export function Feedback({ question: q, outcome, grade, objectiveName, wrongPicks = [], before, after, reviewLine, suggested }: FeedbackProps) {
+export function Feedback({ question: q, outcome, grade, objectiveName, wrongPicks = [], before, after, reviewLine, progressNote = null, suggested }: FeedbackProps) {
   // Each distinct wrong pick's own note (optionNotes, owner 2026-11-29), first try first; none on older questions.
   const pickNotes = [...new Set(wrongPicks)].flatMap((i) => (i !== q.answer && q.optionNotes?.[i] ? [{ option: q.options[i], note: q.optionNotes[i] }] : []));
-  const delta = after - before;
-  const up = delta > 0;
-  const down = delta < 0;
-  const lo = Math.min(before, after);
-  const hi = Math.max(before, after);
+  // Not judged yet (null) draws as an empty bar and no change, and reads "—".
+  const delta = (after ?? 0) - (before ?? 0);
+  const up = after !== null && delta > 0;
+  const down = after !== null && before !== null && delta < 0;
+  const lo = Math.min(before ?? 0, after ?? 0);
+  const hi = Math.max(before ?? 0, after ?? 0);
   return (
     <motion.section
       variants={fadeUp}
@@ -101,10 +105,10 @@ export function Feedback({ question: q, outcome, grade, objectiveName, wrongPick
               up ? "bg-good-tint text-good-text" : down ? "bg-bad-tint text-bad-text" : "bg-alice text-prussian",
             )}
           >
-            {up ? `+${delta}%` : down ? `−${-delta}%` : "±0%"}
+            {up ? `+${delta}%` : down ? `−${-delta}%` : after === null ? "—" : "±0%"}
           </span>
         </div>
-        <div className="relative h-[14px] w-full overflow-hidden rounded-[7px] bg-alice" role="img" aria-label={`${before}% to ${after}% mastered`}>
+        <div className="relative h-[14px] w-full overflow-hidden rounded-[7px] bg-alice" role="img" aria-label={`${percentText(before)} to ${percentText(after)} mastered`}>
           <div className="absolute inset-y-0 left-0 bg-wisteria" style={{ width: `${lo}%` }} />
           {hi > lo && (
             <div
@@ -114,7 +118,7 @@ export function Feedback({ question: q, outcome, grade, objectiveName, wrongPick
           )}
         </div>
         <p className="text-[15px] font-medium text-[#4a5578]">
-          {before}% → {after}% mastered · {reviewLine}
+          {percentText(before)} → {percentText(after)}{progressNote ? <span data-part="progress-note"> · {progressNote}</span> : " mastered"} · {reviewLine}
         </p>
       </div>
 

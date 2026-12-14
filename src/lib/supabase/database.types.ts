@@ -44,6 +44,37 @@ export type Database = {
                   Relationships: [
                     
                   ]
+                },"assessment_receipts": {
+                  Row: {
+                    "course_id": string,"event_id": string,"idempotency_key": string,"objective_id": string,"owner_id": string,"request_hash": string,"result": NonNullable<Json>
+                  }
+                  Insert: {
+                    "course_id": string,"event_id": string,"idempotency_key": string,"objective_id": string,"owner_id": string,"request_hash": string,"result": NonNullable<Json>
+                  }
+                  Update: {
+                    "course_id"?: string,"event_id"?: string,"idempotency_key"?: string,"objective_id"?: string,"owner_id"?: string,"request_hash"?: string,"result"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "assessment_receipts_course_id_owner_id_fkey"
+      columns: ["course_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "courses"
+      referencedColumns: ["id","owner_id"]
+    },{
+      foreignKeyName: "assessment_receipts_event_id_fkey"
+      columns: ["event_id"]
+isOneToOne: true
+      referencedRelation: "evidence_events"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "assessment_receipts_objective_id_course_id_fkey"
+      columns: ["objective_id","course_id"]
+isOneToOne: false
+      referencedRelation: "objectives"
+      referencedColumns: ["id","course_id"]
+    }
+                  ]
                 },"calendar_events": {
                   Row: {
                     "course_id": string | null,"created_at": string,"date": string,"id": string,"kind": string,"material_id": string | null,"owner_id": string,"title": string
@@ -173,13 +204,13 @@ isOneToOne: false
                   ]
                 },"evidence_events": {
                   Row: {
-                    "at": string,"basis": string | null,"chat_id": string | null,"confidence": number | null,"course_id": string,"error_type": string | null,"flag_source": string | null,"grader": string | null,"grader_note": Json | null,"help": string | null,"id": string,"kind": string,"material_id": string | null,"note": string | null,"objective_id": string,"outcome": string | null,"owner_id": string,"page": number | null,"problem": string | null,"question_id": string | null,"session_id": string | null,"signal": string | null,"source": string | null,"tier": string | null,"topic_id": string
+                    "assessment": Json | null,"at": string,"basis": string | null,"chat_id": string | null,"confidence": number | null,"course_id": string,"error_type": string | null,"flag_source": string | null,"grader": string | null,"grader_note": Json | null,"help": string | null,"id": string,"kind": string,"material_id": string | null,"note": string | null,"objective_id": string,"outcome": string | null,"owner_id": string,"page": number | null,"policy_version": number | null,"problem": string | null,"question_id": string | null,"session_id": string | null,"signal": string | null,"source": string | null,"tier": string | null,"topic_id": string
                   }
                   Insert: {
-                    "at": string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id": string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id": string,"kind": string,"material_id"?: string | null,"note"?: string | null,"objective_id": string,"outcome"?: string | null,"owner_id": string,"page"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id": string
+                    "assessment"?: Json | null,"at": string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id": string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id": string,"kind": string,"material_id"?: string | null,"note"?: string | null,"objective_id": string,"outcome"?: string | null,"owner_id": string,"page"?: number | null,"policy_version"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id": string
                   }
                   Update: {
-                    "at"?: string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id"?: string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"note"?: string | null,"objective_id"?: string,"outcome"?: string | null,"owner_id"?: string,"page"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id"?: string
+                    "assessment"?: Json | null,"at"?: string,"basis"?: string | null,"chat_id"?: string | null,"confidence"?: number | null,"course_id"?: string,"error_type"?: string | null,"flag_source"?: string | null,"grader"?: string | null,"grader_note"?: Json | null,"help"?: string | null,"id"?: string,"kind"?: string,"material_id"?: string | null,"note"?: string | null,"objective_id"?: string,"outcome"?: string | null,"owner_id"?: string,"page"?: number | null,"policy_version"?: number | null,"problem"?: string | null,"question_id"?: string | null,"session_id"?: string | null,"signal"?: string | null,"source"?: string | null,"tier"?: string | null,"topic_id"?: string
                   }
                   Relationships: [
                     {
@@ -257,6 +288,25 @@ isOneToOne: false
                   }
                   Relationships: [
                     
+                  ]
+                },"grade_assessments": {
+                  Row: {
+                    "course_id": string,"created_at": string,"help": string,"id": string,"judgment": NonNullable<Json>,"model": string,"objective_id": string,"outcome": string,"owner_id": string,"question_id": string,"response_hash": string,"revision": number
+                  }
+                  Insert: {
+                    "course_id": string,"created_at"?: string,"help": string,"id": string,"judgment": NonNullable<Json>,"model": string,"objective_id": string,"outcome": string,"owner_id": string,"question_id": string,"response_hash": string,"revision": number
+                  }
+                  Update: {
+                    "course_id"?: string,"created_at"?: string,"help"?: string,"id"?: string,"judgment"?: NonNullable<Json>,"model"?: string,"objective_id"?: string,"outcome"?: string,"owner_id"?: string,"question_id"?: string,"response_hash"?: string,"revision"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "grade_assessments_course_id_owner_id_fkey"
+      columns: ["course_id","owner_id"]
+isOneToOne: false
+      referencedRelation: "courses"
+      referencedColumns: ["id","owner_id"]
+    }
                   ]
                 },"material_pages": {
                   Row: {
@@ -1016,8 +1066,6 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            slide_flags_context: { Args: { owner: string; course: string; material: string; event_ids: string[] }; Returns: Json },
-            commit_slide_flags: { Args: { owner: string; course: string; material: string; revision: number; structure: Json; writes: Json }; Returns: undefined },
             "add_material_with_pages":
 { Args: { "material": Json,"pages": Json }; Returns: {
               "assigned": string | null,
@@ -1055,7 +1103,6 @@ isOneToOne: false
 { Args: { "p_limit": number,"p_offset": number }; Returns: Json
                            },
 "admin_feedback":
-
 { Args: { "down_only"?: boolean,"lim"?: number,"off"?: number,"owner"?: string,"reason"?: string }; Returns: Json
                            },
 "admin_feedback_counts":
@@ -1087,6 +1134,9 @@ isOneToOne: false
                            },
 "app_feedback_spots":
 { Args: { "p_owner": string }; Returns: Json
+                           },
+"commit_slide_flags":
+{ Args: { "course": string,"material": string,"owner": string,"revision": number,"structure": Json,"writes": Json }; Returns: undefined
                            },
 "course_structure":
 { Args: { "course": string,"owner": string }; Returns: Json
@@ -1202,6 +1252,9 @@ isOneToOne: false
 "record_app_feedback":
 { Args: { "p_dismissed": boolean,"p_note": string,"p_owner": string,"p_page": string,"p_rating": string,"p_spot": string }; Returns: string
                            },
+"record_assessment":
+{ Args: { "accumulator": Json,"event": Json,"expected_version": number,"owner": string,"request_hash": string,"result": Json,"rules_version": number }; Returns: Json
+                           },
 "record_evidence":
 { Args: { "accumulator": Json,"event": Json,"expected_version": number,"objective": string,"owner": string,"rules_version": number }; Returns: boolean
                            },
@@ -1213,6 +1266,9 @@ isOneToOne: false
                            },
 "save_structure_rows":
 { Args: { "course": string,"rows": Json }; Returns: undefined
+                           },
+"slide_flags_context":
+{ Args: { "course": string,"event_ids": (string)[],"material": string,"owner": string }; Returns: Json
                            },
 "touch_activity":
 { Args: { "p_owner": string }; Returns: undefined

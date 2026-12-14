@@ -34,7 +34,7 @@ const lower = (v: unknown) => (typeof v === "string" ? v.toLowerCase() : v);
 
 /** Calls that save something; every other tool only reads. */
 export const WRITE_TOOLS: ReadonlySet<string> = new Set([
-  "set_exam", "set_course", "set_preferences", "check_answer", "record_answer", "flag_check", "add_weak_spots",
+  "set_exam", "set_course", "set_preferences", "check_answer", "record_answer", "record_assessment", "flag_check", "add_weak_spots",
   "edit_topics", "edit_objectives", "study_timer", "add_questions", "add_material", "log_problem", "log_session",
   "log_evidence", "set_chat_course",
 ]);

@@ -30,6 +30,7 @@
  *
  *   npm run check:connector                                   # local stack; starts next dev + fake model
  */
+import type { AssessmentPayload } from "../src/lib/mastery/types.ts";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { type Reply, type Student, call, check, createCourse, createUser, db, deleteUsers, fakeScenario, report, rows, section, seed, startApp, startFakeModel, stopChildren } from "./support/http-check.ts";
@@ -636,6 +637,78 @@ async function chatsAndRecap(A: Student, B: Student, link: string, courseId: str
   check("the chat's exam is removed again", !removed.isError, removed.value);
 }
 
+const assessmentPayload = (objective: string, expectedRevision: number): AssessmentPayload => ({
+  idempotencyKey: "mcp-independent-proof", expectedRevision, targetProgress: 100,
+  rubric: { objective, version: "mcp-1", criteria: [{ id: "method", description: "Apply the objective and explain the reasoning", required: true }] },
+  judgments: [{ criterionId: "method", verdict: "demonstrated", evidenceIds: ["proof"], explanation: "The quoted work gives the result and its reason." }],
+  evidence: [{ id: "proof", prompt: "Simplify a + ab and explain.", quote: "a + ab = a because when a is zero both terms are zero, and when a is one the sum is already one.", help: "none", basis: "known-answer" }],
+  gaps: [], rationale: "The independent application and explanation demonstrate the complete required criterion.", confirmed: true, guideVersion: "1",
+});
+
+async function objectiveAssessments(A: Student, link: string, courseId: string) {
+  section("2e. Adaptive objective assessment: quoted proof, state, immutable retry and refusals");
+  const initial = await tool(link, "course_state", { courseId, detail: "full" });
+  const objective = initial.value.objectives?.find((o: { name: string }) => o.name === "Simplify with absorption");
+  if (!objective) throw new Error("Setup: absorption objective is missing");
+  check("unassessed progress is unknown, with a snapshot revision", objective.learningProgress === null && Number.isInteger(objective.revision) && objective.rubric === null, objective);
+  const assessment = assessmentPayload(objective.name, objective.revision);
+  const args = { courseId, objectiveId: objective.id, assessment };
+  const accepted = await tool(link, "record_assessment", args);
+  check("a standalone independent task immediately confirms mastery through MCP", !accepted.isError && accepted.value.recorded === true && accepted.value.progress === 100 && accepted.value.status === "mastered", accepted.value);
+  const after = await tool(link, "course_state", { courseId, detail: "full", topicIds: [objective.topicId] });
+  const line = after.value.objectives?.find((o: { id: string }) => o.id === objective.id);
+  check("course_state exposes saved progress, rubric, confirmation and revision", line?.learningProgress === 100 && line.confirmationPending === false && line.assessmentPending === false && line.revision === accepted.value.revision && line.rubric?.version === "mcp-1", line);
+  const stored = await rows<{ assessment: AssessmentPayload; source: string; session_id: string }>(`evidence_events?course_id=eq.${courseId}&objective_id=eq.${objective.id}&kind=eq.assessment&select=assessment,source,session_id`);
+  check("exact student quote and rationale are stored with connector session and no invented provenance", stored.length === 1 && stored[0].assessment.evidence[0].quote === assessment.evidence[0].quote && stored[0].assessment.rationale === assessment.rationale && stored[0].source === "connector" && Boolean(stored[0].session_id) && stored[0].assessment.provenance === undefined, stored);
+  const retry = await tool(link, "record_assessment", args);
+  const conflict = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, rationale: "A different judgment." } });
+  const stale = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, idempotencyKey: "stale-mcp" } });
+  const invalid = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, targetProgress: 101 } });
+  check("an exact retry returns the original event without duplicating evidence", !accepted.isError && !retry.isError && retry.value.recorded === true && retry.value.revision === accepted.value.revision && (await rows(`evidence_events?course_id=eq.${courseId}&objective_id=eq.${objective.id}&kind=eq.assessment&select=id`)).length === 1, retry.value);
+  check("changed-key payload, stale revision and malformed score are actionable tool errors", conflict.isError && conflict.value.code === "idempotency-conflict" && stale.isError && stale.value.code === "stale-revision" && invalid.isError && invalid.value.code === "invalid-input", { conflict: conflict.value, stale: stale.value, invalid: invalid.value });
+  const unflagged = initial.value.objectives?.find((o: { name: string }) => o.name === "Use don't-cares");
+  if (!unflagged) throw new Error("Setup: unflagged don't-cares objective is missing");
+  const standalone = assessmentPayload(unflagged.name, unflagged.revision);
+  standalone.idempotencyKey = "unflagged-mcp-proof";
+  standalone.rubric.criteria[0].description = "Use optional unspecified combinations to enlarge valid power-of-two groups while covering every required one";
+  standalone.judgments[0].explanation = "The response explains optional use of unspecified combinations, valid grouping, and preserving required outputs.";
+  standalone.evidence[0] = { ...standalone.evidence[0], prompt: "How may don't-cares be used to simplify a K-map?", quote: "A don't-care can join adjacent ones to make a larger power-of-two group, but I leave it out when it doesn't help; its output is unspecified. I still cover every required one and never include a required zero." };
+  standalone.rationale = "The independent explanation correctly applies optional grouping of unspecified outputs.";
+  const direct = await tool(link, "record_assessment", { courseId, objectiveId: unflagged.id, assessment: standalone });
+  check("an unflagged objective can be confirmed directly (verified: never due)", !direct.isError && direct.value.status === "verified", direct.value);
+  const weak = await tool(link, "course_state", { courseId, detail: "weak" });
+  check("weak detail preserves rotation semantics and exposes the confirmed assessment", !weak.isError && weak.value.objectives?.find((o: { id: string }) => o.id === objective.id)?.learningProgress === 100 && !weak.value.dueNow?.includes(objective.id), weak.value.objectives);
+  check("direct confirmation does not create a phantom weak point", !weak.isError && !weak.value.objectives?.some((o: { id: string }) => o.id === unflagged.id), weak.value.objectives);
+  const summary = await tool(link, "course_state", { courseId, detail: "summary" });
+  check("summary remains compact without objective lines", !summary.isError && summary.value.objectives === undefined, summary.value.objectives);
+
+  // Progress moves only on new evidence (owner, 2026-12-13).
+  const revisionNow = async () => (await tool(link, "course_state", { courseId, detail: "full", topicIds: [objective.topicId] })).value.objectives?.find((o: { id: string }) => o.id === objective.id)?.revision as number;
+  const reused = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, idempotencyKey: "reuse-cited-proof", expectedRevision: await revisionNow() } });
+  check("confirming again on evidence an earlier assessment cited is refused with no-new-evidence", reused.isError && reused.value.code === "no-new-evidence" && /new evidence/i.test(reused.value.error), reused.value);
+  const unchanged = await tool(link, "record_assessment", { ...args, assessment: { ...assessment, idempotencyKey: "zero-change", expectedRevision: await revisionNow(), confirmed: false, rationale: "Nothing new: the earlier proof still stands." } });
+  check("an assessment that leaves progress unchanged is accepted on the same evidence", !unchanged.isError && unchanged.value.recorded === true && unchanged.value.progress === 100 && unchanged.value.status === "mastered", { recorded: unchanged.value.recorded, progress: unchanged.value.progress, status: unchanged.value.status, pending: unchanged.value.confirmationPending, error: unchanged.value.error });
+  const fresh = { ...assessment, idempotencyKey: "fresh-proof", expectedRevision: await revisionNow(), evidence: [{ ...assessment.evidence[0], prompt: "Simplify x + xy and explain.", quote: "x + xy = x: factor out x to get x(1 + y), and 1 + y is always one." }] };
+  const accepted2 = await tool(link, "record_assessment", { ...args, assessment: fresh });
+  const retried2 = await tool(link, "record_assessment", { ...args, assessment: fresh });
+  const countNow = async () => (await rows(`evidence_events?course_id=eq.${courseId}&objective_id=eq.${objective.id}&kind=eq.assessment&select=id`)).length;
+  const before2 = await countNow();
+  const retried3 = await tool(link, "record_assessment", { ...args, assessment: fresh });
+  check("new evidence is accepted, and its exact retry returns the original receipt", !accepted2.isError && accepted2.value.recorded === true && !retried2.isError && retried2.value.revision === accepted2.value.revision && !retried3.isError && (await countNow()) === before2, { accepted2: accepted2.value, retried2: retried2.value });
+
+  // Withdrawing a confirmation is a move: on evidence already cited it's refused, like any other.
+  // A new rubric version is a new scope: at 100 on old evidence it would withdraw the confirmation, so it needs new evidence.
+  const withdraw = await tool(link, "record_assessment", { ...args, assessment: { ...fresh, idempotencyKey: "withdraw-on-old", expectedRevision: await revisionNow(), confirmed: false, rubric: { ...fresh.rubric, version: "mcp-2" }, rationale: "Same work under a wider rubric." } });
+  check("taking a confirmation away on evidence already cited (a new rubric, same progress) is refused with no-new-evidence", withdraw.isError && withdraw.value.code === "no-new-evidence", withdraw.value);
+
+  // The answer tools hand back the saved event and the new revision, so the next assessment links it without a stale refusal.
+  const problem = "Simplify a + a'b.";
+  const work = await tool(link, "log_evidence", { courseId, objectiveId: objective.id, kind: "work", problem, response: "a + a'b = ab", basis: "known-answer", outcome: "incorrect", help: "none" });
+  check("log_evidence returns the saved event and the objective's new revision", !work.isError && typeof work.value.eventId === "string" && work.value.revision === (await revisionNow()), work.value);
+  const lowered = await tool(link, "record_assessment", { ...args, assessment: { ...fresh, idempotencyKey: "lower-on-linked-work", expectedRevision: work.value.revision, targetProgress: 60, confirmed: false, gaps: ["Apply absorption to a complemented term"], judgments: [{ ...fresh.judgments[0], verdict: "not-demonstrated", evidenceIds: ["slip"] }], evidence: [{ id: "slip", eventId: work.value.eventId, prompt: problem, quote: "a + a'b = ab", help: "none", basis: "known-answer" }], rationale: "A fresh wrong answer shows the method doesn't carry over yet." } });
+  check("an assessment on that revision, linking that event and judged not shown, lowers progress (no stale, no refusal)", !lowered.isError && lowered.value.progress === 60 && lowered.value.status !== "mastered", lowered.value);
+}
+
 async function anotherStudentsLink(A: Student, B: Student, courseId: string, objectiveIds: string[]) {
   section("3. Another student's link reaches nothing of this course");
   const bLink = await mintLink(B);
@@ -644,6 +717,7 @@ async function anotherStudentsLink(A: Student, B: Student, courseId: string, obj
   const before = (await rows(`evidence_events?course_id=eq.${courseId}&select=id`)).length;
   const [reviewBefore] = await rows<{ review: string }>(`objectives?id=eq.${objectiveId}&select=review`);
   const attempts: Array<[string, Record<string, unknown>]> = [
+    ["record_assessment", { courseId, objectiveId, assessment: assessmentPayload("Simplify with absorption", 0) }],
     ["course_state", { courseId }],
     ["next_questions", { courseId }],
     ["material_for", { courseId, objectiveIds: [objectiveId] }],
@@ -739,6 +813,7 @@ async function main() {
     const C = await createUser("c");
     const link = await linkLifecycle(A, B);
     const built = await courseFromTheChat(A, link, modelUrl);
+    await objectiveAssessments(A, link, built.courseId);
     await weakSpotsAndSettings(A, link, built.courseId);
     await reviewAndTimer(A, link, built.courseId);
     const [arch] = await rows<{ id: string }>(`courses?owner_id=eq.${A.id}&name=eq.Computer%20Architecture&deleted_at=is.null&select=id`);

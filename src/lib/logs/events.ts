@@ -91,6 +91,8 @@ export interface EventData {
   "grade.answer": Record<string, never>;
   "grade.fail": { model: string };
   "grade.lockout": { flaggedAnswers: number };
+  /** An app prose answer was saved but the grader's objective assessment wasn't (reason says why). */
+  "grade.assessment-dropped": Record<string, never>;
   "cram.enter": { via: "app" | "connector"; days: number | null; hoursTotal: number | null; materials: number | null };
   "cram.stop": { via: "app" | "connector"; daysIn: number | null };
   "exam.set": { via: "app" | "connector"; cramming: boolean; removed: boolean };
@@ -142,7 +144,7 @@ export const MILESTONES: ReadonlySet<EventName> = new Set<EventName>([
 ]);
 
 /** The connector's real tool names; anything else a caller names is logged as "unknown". */
-export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_weak_spots", "calendar", "chat_recap", "check_answer", "course_state", "edit_objectives", "edit_topics", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "orca_help", "questions_for", "record_answer", "send_feedback", "set_chat_course", "set_course", "set_exam", "set_preferences", "study_timer", "vault_material"] as const;
+export const CONNECTOR_TOOLS = ["add_material", "add_questions", "add_weak_spots", "calendar", "chat_recap", "check_answer", "course_state", "edit_objectives", "edit_topics", "flag_check", "log_evidence", "log_problem", "log_session", "material_for", "next_questions", "orca_help", "questions_for", "record_answer", "record_assessment", "send_feedback", "set_chat_course", "set_course", "set_exam", "set_preferences", "study_timer", "vault_material"] as const;
 
 /** The MCP client's self-reported name, mapped to a code (it is caller-supplied, so never stored as given). */
 export function connectorClient(name: unknown): ConnectorClient {

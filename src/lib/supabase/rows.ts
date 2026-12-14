@@ -2,6 +2,7 @@
  * Database rows ↔ the mastery code's types, for evidence, snapshots and the structure the fold
  * reads. Pure (loads under plain Node), so the server and the HTTP check script share it.
  */
+import { validateAssessment } from "../mastery/assessment.ts";
 import { attribution } from "../mastery/attribution.ts";
 import { type QuestionRef, fileQuestions, withCurrentTopics } from "../mastery/catalogue.ts";
 import { type ObjectiveAccumulator, dayKeyIn } from "../mastery/objective-state.ts";
@@ -16,6 +17,11 @@ export type SnapshotRow = Tables["objective_state"]["Row"];
 /** An evidence row as the fold reads it. `at` is normalised to the ISO form the server stamps. */
 export function eventFromRow(r: EvidenceRow): EvidenceEvent {
   const base = { id: r.id, at: new Date(r.at).toISOString(), courseId: r.course_id, topicId: r.topic_id, objectiveId: r.objective_id };
+  if (r.kind === "assessment") {
+    const parsed = validateAssessment(r.assessment);
+    if (!parsed.ok || r.policy_version !== 2 || !r.source || !r.session_id) throw new Error(`Assessment ${r.id} is invalid`);
+    return { ...base, kind: "assessment", policyVersion: 2, source: r.source as AnswerEvent["source"], sessionId: r.session_id, assessment: parsed.assessment };
+  }
   if (r.kind === "confusion") {
     if (r.flag_source === null) throw new Error(`Confusion event ${r.id} has no flag source`);
     // The table's CHECK constraints hold flag_source to FlagSource's values and its material and page to what the source needs.
@@ -32,6 +38,7 @@ export function eventFromRow(r: EvidenceRow): EvidenceEvent {
     return {
       ...base,
       kind: "work",
+      ...(r.policy_version != null ? { policyVersion: r.policy_version as 1 | 2 } : {}),
       problem: r.problem,
       ...(r.note !== null ? { response: r.note } : {}),
       basis: r.basis as WorkEvent["basis"],
@@ -53,6 +60,7 @@ export function eventFromRow(r: EvidenceRow): EvidenceEvent {
   return {
     ...base,
     kind: "answer",
+    ...(r.policy_version != null ? { policyVersion: r.policy_version as 1 | 2 } : {}),
     questionId: r.question_id,
     // The table's CHECK constraints hold these to the same values as the types.
     tier: r.tier as AnswerEvent["tier"],
@@ -82,14 +90,16 @@ export function eventToRow(e: EvidenceEvent): Omit<EvidenceRow, "owner_id"> {
   const common = { id: e.id, kind: e.kind, at: e.at, course_id: e.courseId, topic_id: e.topicId, objective_id: e.objectiveId };
   // Every column null unless the kind fills it.
   // chat_id: set by the database from the request's chat (stamp_chat); never by app code.
-  const empty = { chat_id: null, question_id: null, tier: null, outcome: null, grader: null, source: null, session_id: null, material_id: null, note: null, flag_source: null, page: null, help: null, confidence: null, error_type: null, problem: null, basis: null, signal: null, grader_note: null };
+  const empty = { chat_id: null, question_id: null, tier: null, outcome: null, grader: null, source: null, session_id: null, material_id: null, note: null, flag_source: null, page: null, help: null, confidence: null, error_type: null, problem: null, basis: null, signal: null, grader_note: null, assessment: null, policy_version: null };
   switch (e.kind) {
+    case "assessment":
+      return { ...common, ...empty, source: e.source, session_id: e.sessionId, policy_version: 2, assessment: e.assessment as unknown as EvidenceRow["assessment"] };
     case "answer":
-      return { ...common, ...empty, question_id: e.questionId, tier: e.tier, outcome: e.outcome, grader: e.grader, source: e.source, session_id: e.sessionId, note: e.response ?? null, help: e.help ?? null, confidence: e.confidence ?? null, error_type: e.errorType ?? null, grader_note: e.graderNote ? { ...e.graderNote } : null };
+      return { ...common, ...empty, policy_version: e.policyVersion ?? null, question_id: e.questionId, tier: e.tier, outcome: e.outcome, grader: e.grader, source: e.source, session_id: e.sessionId, note: e.response ?? null, help: e.help ?? null, confidence: e.confidence ?? null, error_type: e.errorType ?? null, grader_note: e.graderNote ? { ...e.graderNote } : null };
     case "confusion":
       return { ...common, ...empty, material_id: e.materialId, note: e.note, flag_source: e.flagSource, page: e.page };
     case "work":
-      return { ...common, ...empty, problem: e.problem, note: e.response ?? null, basis: e.basis, outcome: e.outcome, source: e.source, session_id: e.sessionId, help: e.help ?? null, confidence: e.confidence ?? null, error_type: e.errorType ?? null };
+      return { ...common, ...empty, policy_version: e.policyVersion ?? null, problem: e.problem, note: e.response ?? null, basis: e.basis, outcome: e.outcome, source: e.source, session_id: e.sessionId, help: e.help ?? null, confidence: e.confidence ?? null, error_type: e.errorType ?? null };
     case "signal":
       return { ...common, ...empty, signal: e.signal, note: e.note, source: e.source, session_id: e.sessionId };
     case "mark":

@@ -9,7 +9,7 @@ const COURSE = "c0000000-0000-4000-8000-000000000001";
 const AT = new Date("2026-11-13T15:00:00.000Z");
 const SINCE = "2026-11-10T09:00:00.000Z";
 
-const objective = (id: string, topicId: string, status: string): ObjectiveLine => ({ id, topicId, topic: `Topic ${topicId}`, name: `Objective ${id}`, status, recall: null, questions: 1, materialIds: [] });
+const objective = (id: string, topicId: string, status: string): ObjectiveLine => ({ id, topicId, topic: `Topic ${topicId}`, name: `Objective ${id}`, status, learningProgress: null, confirmationPending: false, assessmentPending: false, rubric: null, revision: 0, recall: null, questions: 1, materialIds: [] });
 const topics = [
   { id: "A", name: "Adders" },
   { id: "B", name: "Buses" },

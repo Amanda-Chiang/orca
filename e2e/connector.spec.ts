@@ -41,6 +41,8 @@ async function call(page: Page, url: string, name: string, args: Record<string, 
 /** Make a named link from Settings → AI connector and read its URL, shown once in the pop-up. */
 async function makeLink(page: Page, name: string): Promise<string> {
   const card = page.locator('[data-part="claude-connector"]');
+  const toggle = card.getByRole("button", { name: /AI chat connector/ });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
   await card.locator('[data-part="connector-create"]').click();
   await page.locator('[data-part="connector-name"]').fill(name);
   await page.locator('[data-part="connector-name-create"]').click();
@@ -61,7 +63,9 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   await seedState(student, { ...FIXTURE_STATE, objectives: { [F.course]: { ...FIXTURE_STATE.objectives[F.course], [id.noq]: noq } }, questionBank: { [F.course]: { ...bank, [F.twosComplement]: [...bank[F.twosComplement], mc, prose] } } });
   await page.goto("/settings?section=connections");
   const card = page.locator('[data-part="claude-connector"]');
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText(/Not connected/);
+  const toggle = card.getByRole("button", { name: /AI chat connector/ });
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("0 active links");
   // The name field stops at 40 characters: typing on does nothing.
   await card.locator('[data-part="connector-create"]').click();
   await page.locator('[data-part="connector-name"]').pressSequentially("x".repeat(45));
@@ -71,7 +75,7 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   const url = await makeLink(page, "Claude");
   expect(url).toMatch(/\/api\/mcp\/[A-Za-z0-9_-]{40,}$/);
   const other = await makeLink(page, "ChatGPT");
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 active links");
   await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT", "Claude"]);
   await expect(card).not.toContainText("/api/mcp/");
   // A second link with a name already in use is refused in the pop-up.
@@ -97,7 +101,7 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   const note = await page.request.post(url, { data: { jsonrpc: "2.0", method: "notifications/initialized" } });
   expect(note.status()).toBe(202);
   const tools = await rpc(page, url, "tools/list");
-  expect(tools.body!.result!.tools!.map((t) => t.name)).toEqual(["orca_help", "course_state", "next_questions", "set_exam", "set_course", "set_preferences", "send_feedback", "set_chat_course", "chat_recap", "questions_for", "check_answer", "record_answer", "flag_check", "add_weak_spots", "calendar", "edit_topics", "edit_objectives", "study_timer", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
+  expect(tools.body!.result!.tools!.map((t) => t.name)).toEqual(["orca_help", "course_state", "next_questions", "set_exam", "set_course", "set_preferences", "send_feedback", "set_chat_course", "chat_recap", "questions_for", "check_answer", "record_assessment", "record_answer", "flag_check", "add_weak_spots", "calendar", "edit_topics", "edit_objectives", "study_timer", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
   // course_state names the student's courses, so Claude finds Orca for a pasted problem without the server's instructions.
   expect(tools.body!.result!.tools!.find((t) => t.name === "course_state")!.description).toContain('courses in Orca: "Logic Fixture"');
 
@@ -170,22 +174,24 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   expect(held.rubric?.requiredIdeas).toEqual(["The top bit is the sign"]);
   // Claude graded it against the key, with a hint along the way (cram mode: grader claude, help on the event).
   const recorded = toolText(await call(page, url, "record_answer", { courseId: F.course, questionId: id.prose, outcome: "partial", response: "copy it", help: "hint", confidence: 2, errorType: "concept" }));
-  expect(recorded).toEqual({ recorded: true, objectiveId: F.signExtend, status: "learning" });
+  expect(recorded).toMatchObject({ recorded: true, objectiveId: F.signExtend, status: "learning" });
+  // The saved answer and the objective's revision, for the chat's record_assessment (eventId, expectedRevision).
+  expect(recorded).toMatchObject({ eventId: expect.any(String), revision: expect.any(Number) });
   // An exact answer Claude marked right that the stored key disagrees with: Orca's result is recorded instead (corrected).
   const corrected = toolText(await call(page, url, "record_answer", { courseId: F.course, questionId: F.ba2, outcome: "correct", response: "a" }));
-  expect(corrected).toEqual({ recorded: true, objectiveId: F.simplify, status: "learning", corrected: true });
+  expect(corrected).toMatchObject({ recorded: true, objectiveId: F.simplify, status: "learning", corrected: true });
   // The key agrees, but Claude showed the answer first: recorded as given, and the fold counts it as a miss (the objective's third: mixed up).
   const shown = toolText(await call(page, url, "record_answer", { courseId: F.course, questionId: F.ba1, outcome: "correct", response: "it is x", help: "shown" }));
-  expect(shown).toEqual({ recorded: true, objectiveId: F.simplify, status: "mixed-up" });
+  expect(shown).toMatchObject({ recorded: true, objectiveId: F.simplify, status: "mixed-up" });
 
   // A cram: a problem Claude set and judged, and what the student did, logged on the objective.
   const work = toolText(await call(page, url, "log_evidence", { courseId: F.course, objectiveId: F.signExtend, kind: "work", problem: "Sign-extend 1011 to 8 bits.", response: "11111011", basis: "known-answer", outcome: "correct", help: "none", confidence: 3 }));
-  expect(work).toEqual({ recorded: true, objectiveId: F.signExtend, status: "learning" });
+  expect(work).toMatchObject({ recorded: true, objectiveId: F.signExtend, status: "learning" });
   const harder = toolText(await call(page, url, "log_evidence", { courseId: F.course, objectiveId: F.signExtend, kind: "signal", signal: "asked-harder", note: "wanted a 16-bit one" }));
-  expect(harder).toEqual({ recorded: true, objectiveId: F.signExtend, status: "learning" });
+  expect(harder).toMatchObject({ recorded: true, objectiveId: F.signExtend, status: "learning" });
   // "Got it" on an objective not in rotation opens a check.
   const gotIt = toolText(await call(page, url, "log_evidence", { courseId: F.course, objectiveId: id.noq, kind: "signal", signal: "got-it" }));
-  expect(gotIt).toEqual({ recorded: true, objectiveId: id.noq, status: "check-due" });
+  expect(gotIt).toMatchObject({ recorded: true, objectiveId: id.noq, status: "check-due" });
   const noSuch = await call(page, url, "log_evidence", { courseId: F.course, objectiveId: "f0000000-0000-4000-8000-000000000099", kind: "signal", signal: "lost" });
   expect(noSuch.body!.result!.isError).toBe(true);
 
@@ -242,7 +248,10 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
 
   // Disconnect one link: it stops working at once, the other keeps working.
   await page.reload();
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 active links");
+  // The connections list opens collapsed after a reload.
+  const reloadedToggle = card.getByRole("button", { name: /AI chat connector/ });
+  if (await reloadedToggle.getAttribute("aria-expanded") === "false") await reloadedToggle.click();
   const claudeRow = card.locator('[data-part="connector-link"]').filter({ hasText: "Claude" });
   await expect(claudeRow).toContainText("Last used");
   await claudeRow.locator('[data-part="connector-revoke"]').click();
@@ -251,11 +260,11 @@ test("Settings mints the connector link once; Claude can read the course, ask a 
   await expect(confirm).toContainText("Disconnect Claude?");
   await confirm.locator('[data-part="connector-revoke-cancel"]').click();
   await expect(confirm).toHaveCount(0);
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 links");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("2 active links");
   await claudeRow.locator('[data-part="connector-revoke"]').click();
   await confirm.locator('[data-part="connector-revoke-yes"]').click();
   await expect(confirm).toHaveCount(0);
-  await expect(card.locator('[data-part="connector-status"]')).toHaveText("1 link");
+  await expect(card.locator('[data-part="connector-status"]')).toHaveText("1 active link");
   await expect(card.locator('[data-part="connector-link-name"]')).toHaveText(["ChatGPT work"]);
   expect((await rpc(page, url, "ping")).status).toBe(401);
   expect((await rpc(page, other, "ping")).status).toBe(200);
@@ -363,7 +372,7 @@ test("in a cram Orca makes no model calls: prose is handed back for Claude to gr
   expect(unanchored.materialId).toBeUndefined();
   // Claude marked an exact answer wrong with a kind of mistake; the key says it's right: Orca's result wins and no errorType is stored.
   const corrected = toolText(await call(page, url, "record_answer", { courseId: F.course, questionId: F.ba1, outcome: "incorrect", response: "x", errorType: "sign" }));
-  expect(corrected).toEqual({ recorded: true, objectiveId: F.simplify, status: "verified", corrected: true });
+  expect(corrected).toMatchObject({ recorded: true, objectiveId: F.simplify, status: "verified", corrected: true });
   const s = await stored(page, student);
   const answers = s.evidence.filter((e) => e.kind === "answer");
   expect(answers).toHaveLength(1);

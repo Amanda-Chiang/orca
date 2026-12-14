@@ -7,7 +7,9 @@
  * - map / objectives: the scenario's `extract` (what the file holds; default: nothing found), part
  *   by part (topics whose slide range meets the part's pages) and topic by topic (objectives whose
  *   topicRef is the topic);
- * - reconcile: "new"; grade: correct;
+ * - reconcile: "new"; grade: correct, and when the prompt carries an objective block (an app answer), an
+ *   assessment of the whole objective: confirmed at 100 for a correct unaided answer, 40 with a gap
+ *   otherwise (the stored criteria kept), or the scenario's `assessment` as given;
  * - generate: for every objective in the prompt's data block, short answers "<objective name>: case
  *   <i>?" with the exact answer "<i>" (as many as asked for, or `perObjective`);
  * - deep: the same for a deep review, "<objective name>: deep case <i>?", tier application;
@@ -40,6 +42,8 @@ export interface Scenario {
   links?: Array<{ from: string; to: string; type: string; reason?: string }>;
   /** What the grade step answers (default: correct). */
   grade?: { outcome: "correct" | "partial" | "incorrect"; satisfied?: string[]; misconception?: string | null; feedback?: string; errorType?: "arithmetic" | "units" | "sign" | "misread" | "notation" | "concept" | null };
+  /** What the grade step answers for the objective assessment (default: as described above; null leaves it out). */
+  assessment?: unknown;
   /** Wait this long before answering each call (to watch progress). */
   delayMs?: number;
   /** Hold this scenario's calls until POST /__release, without a long real-time timeout. */
@@ -147,8 +151,15 @@ function answer(step: string, prompt: string, scenario: Scenario): unknown {
         }),
       };
     }
-    case "grade":
-      return { satisfied: [], misconception: null, feedback: "The fake API graded it.", outcome: "correct", errorType: null, ...(scenario.grade ?? {}) };
+    case "grade": {
+      const grade = { satisfied: [], misconception: null, feedback: "The fake API graded it.", outcome: "correct", errorType: null, ...(scenario.grade ?? {}) };
+      const [objective] = blocks(prompt, "generated_question") as Array<{ objective: string; criteria: Array<{ id: string; description: string; required: boolean }> | null; help: string }>;
+      if (!objective) return grade;
+      if (scenario.assessment !== undefined) return { ...grade, assessment: scenario.assessment };
+      const criteria = objective.criteria ?? [{ id: "whole", description: `Show: ${objective.objective}`, required: true }];
+      const right = grade.outcome === "correct";
+      return { ...grade, assessment: { criteria, judgments: criteria.map((c) => ({ criterionId: c.id, verdict: right ? "demonstrated" : "partial", explanation: "The fake API judged it." })), targetProgress: right ? 100 : 40, gaps: right ? [] : ["Finish the reasoning."], rationale: "The fake API assessed the whole objective.", confirmed: right && objective.help === "none" } };
+    }
     default:
       throw new Error(`no answer for ${step}`);
   }

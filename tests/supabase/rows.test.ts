@@ -143,3 +143,15 @@ test("a partial grader note reads with what it has", () => {
   assert.deepEqual((eventFromRow({ ...row, grader_note: { feedback: "Right.", satisfied: ["a", 3], misconception: 7 } }) as AnswerEvent).graderNote, { feedback: "Right.", satisfied: ["a"], misconception: null });
   assert.deepEqual((eventFromRow({ ...row, grader_note: { satisfied: ["a"] } }) as AnswerEvent).graderNote, { satisfied: ["a"], misconception: null });
 });
+
+test("adaptive policies and complete assessment payloads survive the row round-trip", async () => {
+  const { validateAssessment } = await import("../../src/lib/mastery/assessment.ts");
+  const parsed = validateAssessment({ idempotencyKey: "quote-1", expectedRevision: 0, targetProgress: 100, rubric: { version: "1", objective: "Explain carry-save", criteria: [{ id: "why", description: "Explain why", required: true }] }, judgments: [{ criterionId: "why", verdict: "demonstrated", evidenceIds: ["proof"], explanation: "Explains the cause" }], evidence: [{ id: "proof", prompt: "Why?", quote: "Because the carry propagates later.", help: "none", basis: "known-answer" }], gaps: [], rationale: "The student supplied the reasoning", confirmed: true, guideVersion: "1" });
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const event = { kind: "assessment", id: "assessment", at: "2027-01-01T12:00:00.000Z", courseId: "c", topicId: "t", objectiveId: "o", source: "connector", sessionId: "chat", policyVersion: 2, assessment: parsed.assessment } as const;
+  assert.deepEqual(eventFromRow({ ...eventToRow(event), owner_id: "u" }), event);
+  for (const performance of [{ ...answer, policyVersion: 2 as const }, { ...work, policyVersion: 2 as const }]) assert.deepEqual(eventFromRow({ ...eventToRow(performance), owner_id: "u" }), performance);
+  const row = { ...eventToRow(event), owner_id: "u" };
+  assert.throws(() => eventFromRow({ ...row, assessment: { targetProgress: 100 } }), /invalid/);
+});

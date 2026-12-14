@@ -12,8 +12,9 @@ import type { ObjectiveState } from "./types.ts";
 /** The most a fading objective shows (the same ceiling as learning). */
 const FADING_CAP = 0.8;
 
-/** 0–100. */
-export function masteryPercent(state: ObjectiveState | undefined): number {
+/** 0–100; null when the adaptive rules have no judged progress yet (shown as "—", never as 0%). */
+export function masteryPercent(state: ObjectiveState | undefined): number | null {
+  if (state?.learningProgress !== undefined) return state.learningProgress;
   if (!state || state.status === "unseen") return 0;
   if (state.status === "mastered" || state.status === "retired") {
     return state.recall === null ? 100 : Math.round(Math.max(0, Math.min(1, state.recall)) * 100);
@@ -26,6 +27,23 @@ export function masteryPercent(state: ObjectiveState | undefined): number {
   const progress = Math.max(0, Math.min(1, state.credit / MASTERY_RULES.requiredCredit));
   const cap = state.status === "mixed-up" ? 40 : 80;
   return Math.round(progress * cap);
+}
+
+/** "60%", or "—" when progress isn't judged yet. */
+export function percentText(p: number | null): string {
+  return p === null ? "—" : `${p}%`;
+}
+
+/** Confirmed under the adaptive rules: every required part shown unaided (rule, grader, chat or the student's mark). */
+export function isConfirmed(state: ObjectiveState | undefined): boolean {
+  return state?.learningProgress === 100 && state.confirmationPending === false && state.assessmentPending === false && (state.status === "mastered" || state.status === "verified" || state.status === "retired");
+}
+
+/** What the percent alone doesn't say: 100% isn't mastery until an unaided demonstration confirms it, and a dropped assessment is pending. */
+export function progressNote(state: ObjectiveState | undefined): "Confirmation needed" | "Assessment pending" | null {
+  if (state?.assessmentPending) return "Assessment pending";
+  if (state?.confirmationPending && state.learningProgress === 100) return "Confirmation needed";
+  return null;
 }
 
 /** "back in review tomorrow" / "in 3 days", from the next spaced check; a weak point not mastered, or due now, waits for the next quick review (never the same day); unflagged objectives aren't scheduled. */

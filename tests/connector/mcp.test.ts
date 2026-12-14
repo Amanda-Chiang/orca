@@ -1,3 +1,5 @@
+import { EMPTY_ACCUMULATOR, applyAssessment, stateAt } from "../../src/lib/mastery/objective-state.ts";
+import type { AssessmentPayload, AssessmentEvent } from "../../src/lib/mastery/types.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -52,6 +54,12 @@ function fakeTools() {
   };
   const tools: ConnectorTools = {
     orcaHelp: readFeatureMap,
+    async recordAssessment(courseId, objectiveId, assessment, sessionId) {
+      const event: AssessmentEvent = { kind: "assessment", id: crypto.randomUUID(), at: "2026-12-13T12:00:00.000Z", courseId, objectiveId, topicId: TOPIC, sessionId, source: "connector", policyVersion: 2, assessment };
+      const accumulator = applyAssessment(EMPTY_ACCUMULATOR, event);
+      const state = stateAt(objectiveId, accumulator, new Date(event.at));
+      return { recorded: true, objectiveId, revision: 1, progress: state.learningProgress ?? null, confirmationPending: state.confirmationPending === true, assessmentPending: state.assessmentPending === true, status: state.status, event, snapshot: { objectiveId, accumulator, version: 1 } };
+    },
     async courses() {
       return [{ id: COURSE, name: "ALD" }];
     },
@@ -69,7 +77,7 @@ function fakeTools() {
         ...(options.detail === "summary"
           ? {}
           : {
-              objectives: [{ id: OBJ, topicId: TOPIC, topic: "Adders", name: "Explain carry-save", status: "unseen", recall: null, questions: 1, materialIds: [MATERIAL] }],
+              objectives: [{ id: OBJ, topicId: TOPIC, topic: "Adders", name: "Explain carry-save", status: "unseen", learningProgress: null, confirmationPending: false, assessmentPending: false, rubric: null, revision: 0, recall: null, questions: 1, materialIds: [MATERIAL] }],
               materials: [{ id: MATERIAL, filename: "L11_Adders.pdf", type: "Lecture" as const, heldBack: false }],
             }),
         dueNow: [OBJ],
@@ -249,12 +257,12 @@ test("notifications get 202 and no body; ping and tools/list answer", async () =
   assert.deepEqual((await handleRpc(rpc("ping"), tools, "s")).body, { jsonrpc: "2.0", id: 1, result: {} });
   const list = await handleRpc(rpc("tools/list"), tools, "s");
   const names = (list.body as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name);
-  assert.deepEqual(names, ["orca_help", "course_state", "next_questions", "set_exam", "set_course", "set_preferences", "send_feedback", "set_chat_course", "chat_recap", "questions_for", "check_answer", "record_answer", "flag_check", "add_weak_spots", "calendar", "edit_topics", "edit_objectives", "study_timer", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
+  assert.deepEqual(names, ["orca_help", "course_state", "next_questions", "set_exam", "set_course", "set_preferences", "send_feedback", "set_chat_course", "chat_recap", "questions_for", "check_answer", "record_assessment", "record_answer", "flag_check", "add_weak_spots", "calendar", "edit_topics", "edit_objectives", "study_timer", "material_for", "vault_material", "add_questions", "add_material", "log_problem", "log_session", "log_evidence"]);
   for (const t of TOOLS) {
     assert.ok(t.description.length > 80, `${t.name} explains when to use it`);
     assert.equal(t.inputSchema.type, "object");
   }
-  assert.equal(SERVER_INFO.version, "0.10");
+  assert.equal(SERVER_INFO.version, "0.11");
   const help = TOOLS.find((t) => t.name === "orca_help")!;
   assert.equal(help.annotations.readOnlyHint, true);
   const guide = await readFile(new URL("../../docs/FEATURE-MAP.md", import.meta.url), "utf8");
@@ -417,10 +425,10 @@ test("a tool that throws is reported as that tool's failure, not a protocol erro
   assert.match(String(text(reply).error), /boom/);
 });
 
-test("flag_check only records check me, for what the student asked about or got wrong", async () => {
+test("flag_check requests later checks for explicit requests or actual difficulty", async () => {
   const tool = TOOLS.find((t) => t.name === "flag_check");
   assert.ok(tool);
-  assert.match(tool.description, /asked about or got wrong/);
+  assert.match(tool.description, /explicit student requests or actual unresolved difficulty/);
   assert.match(INSTRUCTIONS, /flag_check/);
 });
 
@@ -953,7 +961,7 @@ test("tools/list names the student's courses in course_state, so a pasted proble
 test("the instructions treat homework, solution write-ups and concept questions as study sessions", () => {
   assert.match(INSTRUCTIONS, /homework or a problem set \(solving it, checking it, or writing up solutions or notes for it\)/);
   assert.match(INSTRUCTIONS, /even when Orca has none of the material/);
-  assert.match(INSTRUCTIONS, /Solutions or notes you write for them are not their work: flag_check what they cover, and record nothing as answered/);
+  assert.match(INSTRUCTIONS, /Solutions or notes you write for them are not their work: .*record nothing as answered/);
 });
 
 test("add_weak_spots passes cleaned spots through, defaults to struggled, and refuses what doesn't fit", async () => {
@@ -1385,4 +1393,61 @@ test("chat_recap is listed as a read with an optional courseId", () => {
   assert.match(def.description, /Read only/);
   assert.deepEqual(Object.keys(def.inputSchema.properties).sort(), ["chatId", "courseId"]);
   assert.equal(def.inputSchema.required, undefined);
+});
+
+const assessment = (): AssessmentPayload => ({ idempotencyKey: "chat-proof", expectedRevision: 0, targetProgress: 100,
+  rubric: { version: "1", objective: "Explain carry-save", criteria: [{ id: "why", description: "Explain deferred propagation", required: true }] },
+  judgments: [{ criterionId: "why", verdict: "demonstrated", evidenceIds: ["e"], explanation: "Explains the causal mechanism." }],
+  evidence: [{ id: "e", prompt: "Why carry-save?", quote: "Saving carries avoids waiting for propagation.", help: "none", basis: "known-answer" }],
+  gaps: [], rationale: "Independent reasoning covers the required objective.", confirmed: true, guideVersion: "1" });
+
+test("record_assessment accepts partial understanding, immediate independent confirmation and 100 pending", async () => {
+  const { tools, COURSE, OBJ } = fakeTools();
+  const send = (a: AssessmentPayload) => handleRpc(call("record_assessment", { courseId: COURSE, objectiveId: OBJ, assessment: a }), tools, "chat-session");
+  const partial = assessment(); partial.targetProgress = 60; partial.confirmed = false; partial.judgments[0].verdict = "partial"; partial.gaps = ["Needs a complete explanation"];
+  const p = text(await send(partial)); assert.equal(p.progress, 60); assert.equal(p.recorded, true);
+  const full = text(await send(assessment())); assert.equal(full.status, "verified"); assert.equal(full.confirmationPending, false);
+  // The reply is Orca's verdict only: no stored event, no snapshot.
+  assert.equal(full.event, undefined); assert.equal(full.snapshot, undefined);
+  const pending = assessment(); pending.confirmed = false; pending.evidence[0].help = "hint";
+  const wait = text(await send(pending)); assert.equal(wait.progress, 100); assert.equal(wait.confirmationPending, true); assert.notEqual(wait.status, "mastered");
+  const state = text(await handleRpc(call("course_state", { courseId: COURSE }), tools, "s"));
+  const objective = (state.objectives as Array<Record<string, unknown>>)[0];
+  assert.equal(objective.learningProgress, null); assert.equal(objective.revision, 0);
+});
+
+test("record_assessment rejects malformed and contradictory input before recording; failures stay actionable errors", async () => {
+  const { tools, COURSE, OBJ } = fakeTools();
+  let writes = 0;
+  const original = tools.recordAssessment; tools.recordAssessment = async (...args) => { writes++; return original(...args); };
+  const base = { courseId: COURSE, objectiveId: OBJ, assessment: assessment() };
+  const send = (args: unknown) => handleRpc(call("record_assessment", args), tools, "s");
+  const missingQuote = assessment(); missingQuote.evidence[0].quote = "";
+  const gaps = assessment(); gaps.gaps = ["Still cannot explain"];
+  const helped = assessment(); helped.evidence[0].help = "shown";
+  const linked = assessment(); linked.evidence[0].eventId = "not-a-uuid";
+  const bad = ["{bad json", null, { ...base, courseId: "course" }, { ...base, objectiveId: "obj" }, { ...base, extra: true }, { ...base, assessment: { ...assessment(), extra: true } }, { ...base, assessment: { ...assessment(), targetProgress: 101 } }, { ...base, assessment: missingQuote }, { ...base, assessment: gaps }, { ...base, assessment: helped }, { ...base, assessment: linked }];
+  for (const args of bad) { const r = await send(args); assert.equal(isError(r), true); assert.equal(text(r).code, "invalid-input"); assert.equal(text(r).recorded, undefined); }
+  assert.equal(writes, 0);
+  for (const code of ["stale-revision", "idempotency-conflict", "no-new-evidence", "unavailable"] as const) {
+    tools.recordAssessment = async () => ({ code, error: code === "stale-revision" ? "Read course_state and reconsider." : "Retry the original payload or a new key.", status: code === "unavailable" ? 503 : 409, currentRevision: 7 });
+    const r = await send(base); assert.equal(isError(r), true); assert.equal(text(r).code, code); assert.equal(text(r).currentRevision, 7); assert.equal(text(r).recorded, undefined);
+  }
+  tools.recordAssessment = async () => { throw new Error("private storage detail"); };
+  const thrown = await send(base); assert.equal(isError(thrown), true); assert.equal(text(thrown).code, "unavailable"); assert.match(String(text(thrown).error), /exact payload/); assert.equal(text(thrown).recorded, undefined);
+});
+
+test("record_assessment tells the chat AI that progress moves only on new evidence, and passes the refusal on", async () => {
+  const { tools, COURSE, OBJ } = fakeTools();
+  const list = await handleRpc(rpc("tools/list"), tools, "s");
+  const description = (list.body as { result: { tools: Array<{ name: string; description: string }> } }).result.tools.find((t) => t.name === "record_assessment")?.description ?? "";
+  assert.match(description, /OBJECTIVE ASSESSMENT part of the instructions/, "the guide is sent once, in the instructions");
+  assert.match(INSTRUCTIONS, /no-new-evidence/);
+  assert.match(INSTRUCTIONS, /cite the student's new work or keep progress unchanged/);
+  assert.match(INSTRUCTIONS, /revision from the check_answer, record_answer or log_evidence reply/);
+  tools.recordAssessment = async () => ({ code: "no-new-evidence", error: "Cite the new evidence or leave progress unchanged.", status: 409 });
+  const r = await handleRpc(call("record_assessment", { courseId: COURSE, objectiveId: OBJ, assessment: assessment() }), tools, "s");
+  assert.equal(isError(r), true);
+  assert.equal(text(r).code, "no-new-evidence");
+  assert.match(String(text(r).error), /new evidence/);
 });

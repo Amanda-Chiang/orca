@@ -63,6 +63,7 @@ export function CanvasConnectionCard() {
       title="Canvas"
       info="Connect CourseWorks and Orca pulls each course's slides, assignments and exam dates itself. No uploading."
       data-part="canvas-connection"
+      summary={status === null ? "Loading…" : status.connected ? "Connected" : "Not connected"}
       status={
         status?.connected ? (
           <span data-part="canvas-status">Connected{status.canvasUser ? ` as ${status.canvasUser}` : ""} to {status.baseUrl}.</span>
