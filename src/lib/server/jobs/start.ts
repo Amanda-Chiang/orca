@@ -13,7 +13,7 @@ import { scheduleStages } from "@/lib/server/staged/schedule";
  * - `ORCA_JOBS=trigger` (production): the job is sent to Trigger.dev (`src/trigger/jobs.ts`); its
  *   Trigger.dev run id is kept on the row.
  *
- * Either way the browser follows `pipeline_runs` through Realtime. Unset, ORCA_JOBS is inline in
+ * Either way the browser follows `pipeline_runs` by polling. Unset, ORCA_JOBS is inline in
  * development and an error in production, so a deploy can't silently run long jobs inside requests.
  * The mode is checked before any run row is written, so a bad setting leaves nothing queued.
  */

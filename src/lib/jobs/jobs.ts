@@ -8,7 +8,7 @@ import { PipelineDeferred } from "./staged/types.ts";
  *
  * A job's run row is created (queued) by whoever started it. The job claims it (running), writes
  * its progress there as it goes, and finishes it in the same save as the structure it built (done),
- * or records why it failed (failed). The browser follows the row through Realtime. Pages come from
+ * or records why it failed (failed). The browser follows the row by polling. Pages come from
  * `material_pages` only: the stored file is never read again here.
  */
 import type { Course, FlaggedQuestion, Material, MaterialPages, PipelineRun } from "../data.ts";

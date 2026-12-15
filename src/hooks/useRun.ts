@@ -10,7 +10,7 @@ import { DEAD_RUN_MS, HANDOFF_MS } from "@/lib/jobs/start";
 /** A finished job: its run won't change again. */
 export const isFinished = (run: Pick<PipelineRun, "status"> | null | undefined) => run?.status === "done" || run?.status === "failed";
 
-/** How often the run is read again in case a Realtime message was missed (it normally arrives first). */
+/** How often the run is read again while it is followed. */
 const POLL_MS = 5000;
 
 /** How often this browser asks the server to revive a staged run's queued phases (shared by every followed run). */
@@ -18,9 +18,9 @@ const REVIVE_MS = 60_000;
 let lastRevive = 0;
 
 /**
- * Follow one pipeline run as its job works on the server (Phase 4 plan, decision 8): the row through
- * Supabase Realtime (under row-level security, so only the student's own), read once when the
- * subscription is up and every few seconds as a backstop. When the run finishes, the store reads
+ * Follow one pipeline run as its job works on the server: the row is read at once and every few
+ * seconds (under row-level security, so only the student's own). No Supabase Realtime (2026-12-15:
+ * its change feed took ~97% of the production database's CPU and starved every other request). When the run finishes, the store reads
  * everything again, so the job's topics, objectives and questions are on screen. Null while it's
  * unknown; `missing` when there is no such run (or it isn't the student's). A run still running past
  * its job's limit has died (e.g. the server restarted): the server is asked once to check it
@@ -58,23 +58,11 @@ export function useRun(runId: string | null | undefined): { run: PipelineRun | n
         else if (alive) void read();
       }
     };
-    const channel = db
-      .channel(`run-${runId}`)
-      // A Realtime message is only a signal to read the row again: it can leave out large jsonb
-      // columns (an update that doesn't change `dropped` sends it as unchanged TOAST), so the
-      // payload isn't a whole run.
-      .on("postgres_changes", { event: "*", schema: "public", table: "pipeline_runs", filter: `id=eq.${runId}` }, () => {
-        if (alive) void read();
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") void read();
-      });
     void read();
     const poll = window.setInterval(() => void read(), POLL_MS);
     return () => {
       alive = false;
       window.clearInterval(poll);
-      void db.removeChannel(channel);
     };
   }, [runId]);
 
