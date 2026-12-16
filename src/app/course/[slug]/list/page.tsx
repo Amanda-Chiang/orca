@@ -129,7 +129,6 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
   const others = (view === "topics" ? everyTopic : allRows).filter((r) => r.offExam);
   // All weak spots: what still needs work first, then what's mastered, each in course order.
   const listed = view === "topics" ? topicRows : view === "current" ? current : view === "previous" ? previous : [...current, ...previous];
-  const counts: Record<View, number> = { topics: topicRows.length, weak: rows.length, current: current.length, previous: previous.length };
 
   // The same header as Path (title, line, progress bar, then the pills), so the pills sit at the same height on every tab.
   const trail = trailTopics(course).map((t) => {
@@ -174,7 +173,7 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                       label="Which topics"
                       value={view}
                       options={VIEWS}
-                      labels={Object.fromEntries(VIEWS.map((v) => [v, `${VIEW_LABEL[v]} · ${counts[v]}`]))}
+                      labels={Object.fromEntries(VIEWS.map((v) => [v, `${VIEW_LABEL[v]}${v === "previous" ? ` · ${previous.length}` : ""}`]))}
                       onChange={setView}
                       data-part="list-view"
                     />
