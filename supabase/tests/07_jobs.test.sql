@@ -54,8 +54,8 @@ select throws_ok(format($$insert into public.pipeline_runs (id, owner_id, course
 select throws_ok(format($$insert into public.pipeline_runs (id, owner_id, course_id, material_id, kind, at, model, status, progress) values (gen_random_uuid(), %L, %L, %L, 'upload', now(), 'x', 'done', '[1]')$$, :'A', :'course', :'material'),
   '23514', null, 'progress is an object');
 
-select ok(exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'pipeline_runs'),
-  'runs are in the Realtime publication');
+select ok(not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'pipeline_runs'),
+  'runs are not in the Realtime publication (it starved the database; the app polls)');
 
 select * from finish();
 rollback;
