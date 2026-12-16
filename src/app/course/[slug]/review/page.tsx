@@ -182,7 +182,7 @@ export default function ReviewPage({ params, searchParams }: PageProps<"/course/
               <motion.section variants={fadeUp} className="flex flex-col gap-[14px]" data-part="uploads-list">
                 <QueueControls courseId={course.id} uploads={uploads} />
                 {unbuilt.map((m) => (
-                  <UnbuiltCard key={m.id} material={m} slug={course.slug} built={builtFromMaterial(m.id, course.topics, catalogue, questionBank[course.id] ?? {})} />
+                  <UnbuiltCard key={m.id} material={m} course={course} built={builtFromMaterial(m.id, course.topics, catalogue, questionBank[course.id] ?? {})} />
                 ))}
                 {uploads.length === 0 && unbuilt.length === 0 ? (
                   <p className="text-[17px] font-semibold text-prussian">

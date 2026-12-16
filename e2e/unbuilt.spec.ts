@@ -24,11 +24,15 @@ test("a saved material with no job is listed on the Uploads tab by what it built
   await expect(built).toHaveAttribute("data-built", "yes");
   await expect(built.locator('[data-part="material-built"]')).toHaveText("Built: 2 topics · 3 objectives · 6 questions");
   await expect(built.locator('[data-part="build-material"]')).toHaveCount(0);
+  // It lists what it built as an upload's card does, from the same component.
+  await built.locator('[data-part="what-it-added"] summary').click();
+  await expect(built.locator('[data-part="added-topic"]')).toHaveCount(2);
 
   // The chat's material with nothing built: the AI builds it, not Orca.
   const fromChat = page.locator(`[data-part="unbuilt-card"][data-material="${id.chat}"]`);
   await expect(fromChat.locator('[data-part="material-built"]')).toHaveText("Not built yet: ask your AI to build topics from it.");
   await expect(fromChat.locator('[data-part="build-material"]')).toHaveCount(0);
+  await expect(fromChat.locator('[data-part="what-it-added"]')).toHaveCount(0);
 
   const card = page.locator(`[data-part="unbuilt-card"][data-material="${id.lone}"]`);
   await expect(card).toContainText("Lone notes.pdf");

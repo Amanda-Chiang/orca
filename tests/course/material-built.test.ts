@@ -21,8 +21,8 @@ test("a material's build is counted from what links to it, not from a run: live 
     elsewhere: obj("elsewhere", "u", { materialId: "other" }),
   };
   const bank = { t: [q("1", "byId"), q("2", "rejected"), q("3", "merged")], u: [q("4", "bySignal"), q("5", "elsewhere", "m"), q("6", "elsewhere")] };
-  assert.deepEqual(builtFromMaterial("m", topics, objectives, bank), { topics: 2, objectives: 2, questions: 3, byChat: true }, "rejected and merged-away objectives, an archived topic and other materials' questions don't count; a question anchored to it does");
-  assert.deepEqual(builtFromMaterial("none", topics, objectives, bank), { topics: 0, objectives: 0, questions: 0, byChat: false }, "nothing links to it: unbuilt");
+  assert.deepEqual(builtFromMaterial("m", topics, objectives, bank), { added: { topicsCreated: ["t"], objectivesCreated: ["byId"], objectivesAttached: ["bySignal"] }, topics: 2, objectives: 2, questions: 3, byChat: true }, "rejected and merged-away objectives, an archived topic and other materials' questions don't count; a question anchored to it does");
+  assert.deepEqual(builtFromMaterial("none", topics, objectives, bank), { added: { topicsCreated: [], objectivesCreated: [], objectivesAttached: [] }, topics: 0, objectives: 0, questions: 0, byChat: false }, "nothing links to it: unbuilt");
   const uploaded = { a: obj("a", "u", { materialId: "m2", runId: "r" }) };
   assert.equal(builtFromMaterial("m2", topics, uploaded, {}).byChat, false, "an upload's objectives aren't the chat's");
 });

@@ -3,11 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Card } from "@/components/ui/Card";
-import type { Material } from "@/lib/data";
+import type { Course, Material } from "@/lib/data";
 import type { MaterialBuilt } from "@/lib/course/material-built";
 import { useOrca } from "@/lib/store";
 import { removeMaterial, retryUpload } from "@/lib/uploads";
 import { DeleteUploadDialog } from "@/components/review/DeleteUploadDialog";
+import { WhatItAdded } from "@/components/review/WhatItAdded";
 
 /**
  * A material that was saved and read but has no job at all (the request that saved it died before
@@ -19,7 +20,8 @@ import { DeleteUploadDialog } from "@/components/review/DeleteUploadDialog";
  * add_questions), not Orca's model. So the card counts what links to the material (`built`) instead of
  * trusting the missing job, and offers Build only for material that isn't the chat's (2026-12-16).
  */
-export function UnbuiltCard({ material, slug, built }: { material: Material; slug: string; built: MaterialBuilt }) {
+export function UnbuiltCard({ material, course, built }: { material: Material; course: Course; built: MaterialBuilt }) {
+  const slug = course.slug;
   const router = useRouter();
   const { refresh } = useOrca();
   const [busy, setBusy] = useState(false);
@@ -80,6 +82,7 @@ export function UnbuiltCard({ material, slug, built }: { material: Material; slu
           )}
         </span>
       </div>
+      {hasBuilt && <WhatItAdded run={built.added} course={course} />}
       <DeleteUploadDialog open={confirming} filename={material.filename} built={hasBuilt} deleting={deleting} error={deleteError} onConfirm={() => void deleteFile()} onClose={() => !deleting && (setConfirming(false), setDeleteError(null))} />
       {problem && <span role="alert" className="text-[13px] font-semibold text-bad-text">{problem}</span>}
     </Card>
