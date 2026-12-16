@@ -42,6 +42,12 @@ export interface CramPlanInput {
   spentByDay?: Record<string, number>;
   /** Objectives with any evidence (an answer, work, a flag or a signal) at or after budget.since: a topic with one is in progress. */
   touchedObjectiveIds: string[];
+  /**
+   * Each piece of evidence since budget.since (an objective's, or a kind of problem's attempt when the
+   * units are types) with its time: what a past day shows as studied. Left out when the caller
+   * doesn't know it (every day's `studied` is then null).
+   */
+  touches?: Array<{ objectiveId: string; at: string }>;
   /** The budget was assumed (`defaultBudget`), not set by the student. */
   defaulted?: boolean;
   /**
@@ -73,6 +79,12 @@ export interface CramPlanDay {
   mock: { materialId: string; name: string; minutes: number } | null;
   /** A past day: whether what was studied reached the hours planned for it; null for today and later, and when the minutes aren't known. */
   met: boolean | null;
+  /**
+   * A past day: the topics actually worked on (evidence that day), most worked first, each with its
+   * share of the day's studied minutes by how much evidence it has (null when the minutes aren't
+   * known). Null for today and later, and when the caller gave no `touches`.
+   */
+  studied: Array<{ topicId: string; minutes: number | null }> | null;
 }
 
 export interface CramPlanTopic {
@@ -336,6 +348,7 @@ export function cramPlan(input: CramPlanInput): CramPlan {
   const beforeRanked = rankTopics(topics, nominalNeeds(topics));
   const beforePlanned = scheduleDays(before, topics, needsFor(topics, days.reduce((sum, d) => sum + perDay[d] * 60, 0), beforeRanked).need, beforeRanked);
   const spentByDay = input.spentByDay;
+  const studiedByDay = studiedDays(input.touches, input.topics, dayOf);
   const schedule: CramPlanDay[] = days.map((day) => {
     const past = day < today;
     const spent = spentByDay ? (spentByDay[day] ?? 0) : null;
@@ -349,6 +362,7 @@ export function cramPlan(input: CramPlanInput): CramPlan {
       spentMinutes: spent,
       met: past && spent !== null ? spent >= perDay[day] * 60 : null,
       mock: mock ? { ...mock, minutes: mockMinutes(day) } : null,
+      studied: past && studiedByDay ? studiedOn(studiedByDay.get(day), spent) : null,
     };
   });
 
@@ -375,4 +389,30 @@ export function cramPlan(input: CramPlanInput): CramPlan {
   }
 
   return { daysLeft, studyDays, perDay, hoursLeft, minutesToday, minutesPerDay: minutesToday, cut: cutIds, diagnostic, mockToday, verified: { done, total, share }, topics, today: todayPlanned, days: schedule, line, defaulted: input.defaulted ?? false, unit: input.unit ?? "topic" };
+}
+
+/** Evidence counts by day and topic (the topic whose objective it is; evidence on an objective outside the plan is left out). */
+function studiedDays(touches: CramPlanInput["touches"], topics: ReadonlyArray<{ id: string; objectives: ReadonlyArray<{ id: string }> }>, dayOf: DayOf): Map<string, Map<string, number>> | null {
+  if (!touches) return null;
+  const topicOf = new Map<string, string>();
+  for (const t of topics) for (const o of t.objectives) topicOf.set(o.id, t.id);
+  const byDay = new Map<string, Map<string, number>>();
+  for (const e of touches) {
+    const topicId = topicOf.get(e.objectiveId);
+    if (!topicId) continue;
+    const day = dayOf(e.at);
+    const counts = byDay.get(day) ?? new Map<string, number>();
+    counts.set(topicId, (counts.get(topicId) ?? 0) + 1);
+    byDay.set(day, counts);
+  }
+  return byDay;
+}
+
+/** A past day's topics, most evidence first, splitting the day's minutes (when known) by their share of it. */
+function studiedOn(counts: ReadonlyMap<string, number> | undefined, spent: number | null): Array<{ topicId: string; minutes: number | null }> {
+  if (!counts) return [];
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  return [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .map(([topicId, n]) => ({ topicId, minutes: spent === null ? null : Math.round((spent * n) / total) }));
 }

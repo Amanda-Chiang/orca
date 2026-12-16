@@ -205,6 +205,26 @@ test("past days carry the walk from the start of the cram, with whether they wer
   assert.deepEqual([dayOf(offMet, "2026-11-15").met, dayOf(offMet, "2026-11-14").met], [true, false]);
 });
 
+test("a past day shows what was studied: the topics worked on, most first, with their share of the day's minutes", () => {
+  const later = { ...base, today: "2026-11-13" };
+  assert.ok(cramPlan(later).days.every((d) => d.studied === null), "no touches given: unknown");
+  const touches = [
+    { objectiveId: "b1", at: "2026-11-10T10:00:00.000Z" },
+    { objectiveId: "a1", at: "2026-11-10T10:05:00.000Z" },
+    { objectiveId: "b1", at: "2026-11-10T10:10:00.000Z" },
+    { objectiveId: "zz", at: "2026-11-11T10:00:00.000Z" },
+    { objectiveId: "a2", at: "2026-11-13T10:00:00.000Z" },
+  ];
+  const plan = cramPlan({ ...later, touches, spentByDay: { "2026-11-10": 60, "2026-11-12": 30 } });
+  const day = (d: string) => plan.days.find((x) => x.day === d)!;
+  assert.deepEqual(day("2026-11-10").studied, [{ topicId: "B", minutes: 40 }, { topicId: "A", minutes: 20 }], "not the plan's topics");
+  assert.deepEqual(day("2026-11-11").studied, [], "an objective outside the plan is left out");
+  assert.deepEqual(day("2026-11-12").studied, [], "time on the timer only: minutes, no topics");
+  assert.equal(day("2026-11-13").studied, null, "today shows the plan");
+  const noMinutes = cramPlan({ ...later, touches });
+  assert.deepEqual(noMinutes.days[0].studied, [{ topicId: "B", minutes: null }, { topicId: "A", minutes: null }]);
+});
+
 test("a topic is done when every in-scope objective is verified, in progress once one has evidence since the cram started, else untouched", () => {
   const covered = (plan: ReturnType<typeof cramPlan>) => Object.fromEntries(plan.topics.map((t) => [t.id, t.covered]));
   assert.deepEqual(covered(cramPlan(base)), { A: "untouched", B: "untouched", C: "done", D: "untouched" });

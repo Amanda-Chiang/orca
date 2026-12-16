@@ -146,10 +146,10 @@ export async function cramFields(db: OrcaSupabase, ownerId: string, input: CramF
   for (const r of [sessions, events]) if (r.error) throw new Error(`Couldn't read the course: ${r.error.message}`);
 
   // The plan's units: the cramming exam's problem types once it has a map (touched = attempted since), else its topics.
-  const unitsOf = (exam: ExamLine, sinceIso: string): Pick<CramPlanInput, "topics" | "touchedObjectiveIds" | "unit"> =>
+  const unitsOf = (exam: ExamLine, sinceIso: string): Pick<CramPlanInput, "topics" | "touchedObjectiveIds" | "touches" | "unit"> =>
     input.byType && input.byType.examId === exam.id
-      ? { topics: typePlanTopics(input.byType.readiness), touchedObjectiveIds: typesTouchedSince(input.byType.attempts, sinceIso), unit: "problem-type" }
-      : { topics: planTopics(exam, input), touchedObjectiveIds: touchedSince(events.data ?? [], sinceIso), unit: "topic" };
+      ? { topics: typePlanTopics(input.byType.readiness), touchedObjectiveIds: typesTouchedSince(input.byType.attempts, sinceIso), touches: input.byType.attempts.filter((a) => a.at >= sinceIso).map((a) => ({ objectiveId: a.typeId, at: a.at })), unit: "problem-type" }
+      : { topics: planTopics(exam, input), touchedObjectiveIds: touchedSince(events.data ?? [], sinceIso), touches: (events.data ?? []).filter((e) => e.at >= sinceIso).map((e) => ({ objectiveId: e.objective_id, at: e.at })), unit: "topic" };
   const coverage = scoping ? coverageOf(planTopics(scoping, input)) : null;
   let plan: CourseState["plan"] = null;
   if (cramming && budget) {
