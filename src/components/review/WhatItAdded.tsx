@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import type { Course, Objective, PipelineRun } from "@/lib/data";
+import type { Course, Objective } from "@/lib/data";
+import type { Added } from "@/lib/course/material-built";
 import { useOrca } from "@/lib/store";
 import { rejectObjective, rejectTopic } from "@/lib/course/ops";
 import { InlineConfirm } from "@/components/ui/InlineConfirm";
@@ -20,8 +21,10 @@ function current(catalogue: Readonly<Record<string, Objective>>, id: string): Ob
  * are now (merges followed; objectives since archived left out), from the run's own record.
  * Each topic and objective can be rejected here, the same rejection as the Review tab (archived, and
  * restorable from the course's Objectives page); a topic asks first, since its objectives go with it.
+ * `run` is an upload's run, or what a material with no run links to (`builtFromMaterial`: material the
+ * AI chat built, 2026-12-16).
  */
-export function WhatItAdded({ run, course }: { run: PipelineRun; course: Course }) {
+export function WhatItAdded({ run, course }: { run: Added; course: Course }) {
   const { objectives, editStructure } = useOrca();
   const [openTopic, setOpenTopic] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<string | null>(null);
