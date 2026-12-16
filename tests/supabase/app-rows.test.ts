@@ -111,4 +111,6 @@ test("loading groups rows by course and puts questions in stock order", () => {
   const material = { id: "m", course_id: "c", owner_id: "u", chat_id: null, filename: "L01.pdf", type: "Lecture", assigned: null, due: null, reflect: false, reflection: null, storage_path: "u/m/L01.pdf", content_hash: "h", size_bytes: 10, mime: "application/pdf", handwritten: false, status: "ready", error: null, hidden_text: { items: 2, pages: [3] }, reading_since: null, held_back: false, stored_whole: false, created_at: owned.created_at };
   const withFiles = loadedState({ ...data, materials: [material, { ...material, id: "m2", status: "uploaded", hidden_text: null }, { ...material, id: "m3", status: "failed", error: "unreadable" }] });
   assert.deepEqual(withFiles.materials.map((m) => [m.id, m.hiddenText]), [["m", { items: 2, pages: [3] }]], "only read uploads are part of the course; the hidden-text record comes along");
+  const fromChat = loadedState({ ...data, materials: [material, { ...material, id: "tagged", chat_id: "chat-1" }, { ...material, id: "whole", stored_whole: true }] });
+  assert.deepEqual(fromChat.materials.map((m) => [m.id, m.fromChat ?? false]), [["m", false], ["tagged", true], ["whole", true]], "a material stamped with a chat or stored whole is the AI connector's");
 });
