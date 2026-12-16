@@ -400,6 +400,7 @@ export function materialFromRow(r: Row<"materials">): Material {
     ...(r.storage_path ? { storagePath: r.storage_path } : {}),
     heldBack: r.held_back,
     ...(r.stored_whole ? { storedWhole: true as const } : {}),
+    ...(r.chat_id || r.stored_whole ? { fromChat: true as const } : {}),
   };
 }
 

@@ -251,6 +251,8 @@ export interface Material {
   heldBack: boolean;
   /** Text from the chat stored whole, with no pages of its own (cited by a quote of it); absent for everything else. */
   storedWhole?: true;
+  /** Added by the AI connector (stamped with a chat, or stored whole): the chat builds from it (add_topics), Orca's model doesn't. Read only. */
+  fromChat?: true;
 }
 
 /** The topics a student sees: everything except archived (rejected or merged-away) ones. */
