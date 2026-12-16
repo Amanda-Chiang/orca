@@ -446,7 +446,7 @@ it runs in every web quiz (`src/lib/quiz/after-miss.ts`). Assumed while building
   Notes for Orca); emphasis from the material or the notes is what moves an objective.
 
 ### Before Phase 4's live checks (Task 10) — mostly settled
-- **Status (2026-11-04):** production runs on hosted Supabase `fbbimuspcsytjhbqlzzc`, OpenAI, and inline jobs; migrations reach it through the Deploy workflow. Trigger.dev isn't set up (the workflow can deploy the tasks once its secrets are set). What's left: the scripted live checks against production and the choice below.
+- **Status (2026-11-04):** production runs on hosted Supabase `fbbimuspcsytjhbqlzzc` (since 2026-12-16 `orsowfuojejxhyukqihy`), OpenAI, and inline jobs; migrations reach it through the Deploy workflow. Trigger.dev isn't set up (the workflow can deploy the tasks once its secrets are set). What's left: the scripted live checks against production and the choice below.
 - **Credentials the session needs** to run the live checks the invariants require: the owner's
   Supabase project (URL, publishable and secret keys, a personal access token to push migrations), a
   Trigger.dev project (secret key, project ref), `ANTHROPIC_API_KEY`, `SITE_URL` and
