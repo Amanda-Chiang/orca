@@ -173,7 +173,7 @@ export default function ListPage({ params }: PageProps<"/course/[slug]/list">) {
                       label="Which topics"
                       value={view}
                       options={VIEWS}
-                      labels={Object.fromEntries(VIEWS.map((v) => [v, `${VIEW_LABEL[v]}${v === "previous" ? ` · ${previous.length}` : ""}`]))}
+                      labels={VIEW_LABEL}
                       onChange={setView}
                       data-part="list-view"
                     />

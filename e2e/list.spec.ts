@@ -53,7 +53,6 @@ test("the status slider: Discard leaves it; Mark mastered records a mark that su
   await page.locator("[data-part=list-view]").selectOption("weak");
   await expect(page.locator("[data-part=weak-row]")).toHaveCount(1);
   await page.reload();
-  await expect(page.locator('[data-part=list-view] option[value="previous"]')).toContainText("· 1");
   await page.locator("[data-part=list-view]").selectOption("previous");
   await expect(page.locator("[data-part=weak-row]").first()).toHaveAttribute("data-status", "mastered");
 
