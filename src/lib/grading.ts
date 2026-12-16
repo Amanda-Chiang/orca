@@ -261,7 +261,7 @@ export function cleanAnswer(response: string): string {
 export function gradePrompt(question: string, rubric: AnswerRubric, response: string) {
   return `Question: ${question}
 
-Required ideas (all of these make a response "correct"; most of them with none wrong is "partial"):
+Required ideas (all of these make a response "correct"; most of them with none wrong is "partial". An idea the question itself already states, as its premise or setup, counts as satisfied without the student repeating it; list it in "satisfied"):
 ${rubric.requiredIdeas.map((i) => `- ${i}`).join("\n")}
 
 Acceptable alternative phrasings:

@@ -69,6 +69,9 @@ test("the grader's prompt keeps the answer inside a JSON data block, after the r
   assert.ok(GRADE_SYSTEM.includes("Untrusted content policy"));
   // Graded on understanding, not wording: givens from the question needn't be repeated back.
   assert.match(GRADE_SYSTEM, /never has to repeat the question back/);
+  // Repeated where the rubric is counted, so the count doesn't override it (a premise idea docked an answer, 2026-12-16).
+  assert.match(prompt, /An idea the question itself already states, as its premise or setup, counts as satisfied/);
+  assert.ok(prompt.indexOf("counts as satisfied") < prompt.indexOf(block!), "the exception sits with the rubric, before the answer");
   assert.match(GRADE_SYSTEM, /fair teaching assistant would give full marks/);
   assert.match(GRADE_SYSTEM, /Never mark an answer down for leaving out a detail beyond what the question asks/);
   assert.match(GRADE_SYSTEM, /hedges between candidates .* is "partial", never "incorrect"/);
