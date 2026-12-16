@@ -189,7 +189,8 @@ test("the schedule shows a column per day of the cram with its hours and topics,
   await seedState(student, {
     ...FIXTURE_STATE,
     results: [{ courseId: F.course, topicId: F.booleanAlgebra, mode: "topic", sessionId: "cram-0", correct: 1, total: 2, seconds: 3600, finishedAt: new Date(`${yesterday}T13:00:00`).toISOString() }],
-    evidence: [miss],
+    // Yesterday's session answered on Boolean Algebra: what yesterday's column shows.
+    evidence: [{ ...miss, id: crypto.randomUUID(), at: new Date(`${yesterday}T12:30:00`).toISOString(), sessionId: "cram-0" }, miss],
   });
   const seeded = await admin()
     .from("exams")
@@ -220,12 +221,13 @@ test("the schedule shows a column per day of the cram with its hours and topics,
   await expect(cols.nth(0).locator("[data-part=cram-day-col-hours]")).toHaveText("1 h");
   await expect(cols.nth(1).locator("[data-part=cram-day-col-hours]")).toHaveText("2 h · today");
   await expect(cols.nth(2).locator("[data-part=cram-day-col-hours]")).toHaveText("0.5 h");
-  // Today is a queue, the weak spot (Boolean Algebra, missed) first, filling today's 2 hours; yesterday carries the walk from the start, weak spot first too.
+  // Today is a queue, the weak spot (Boolean Algebra, missed) first, filling today's 2 hours; yesterday shows what was studied: Boolean Algebra, its 60 minutes.
   const topicsOf = async (col: ReturnType<typeof cols.nth>) => col.locator("[data-part=cram-day-topic]").evaluateAll((els) => els.map((el) => [el.getAttribute("data-topic"), Number((el.textContent ?? "").match(/(\d+) min/)?.[1] ?? 0)] as const));
   const todayTopics = await topicsOf(cols.nth(1));
   expect(todayTopics[0][0]).toBe(F.booleanAlgebra);
   expect(todayTopics.reduce((sum, t) => sum + t[1], 0)).toBe(120);
-  expect((await topicsOf(cols.nth(0)))[0][0]).toBe(F.booleanAlgebra);
+  expect(await topicsOf(cols.nth(0))).toEqual([[F.booleanAlgebra, 60]]);
+  await expect(cols.nth(0).locator("[data-part=cram-day-studied]")).toHaveCount(1);
   // The covered state: Boolean Algebra has an answer since the cram started, Two's Complement nothing yet.
   await cram.locator("[data-part=cram-scope-open]").click();
   const ba = page.locator(`[data-part=cram-scope] [data-part=cram-topic][data-topic="${F.booleanAlgebra}"]`);

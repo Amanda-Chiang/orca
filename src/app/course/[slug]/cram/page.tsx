@@ -662,12 +662,15 @@ function ScopePanel({ open, onClose, plan, topics, objectiveName, statusOf }: { 
 /**
  * One column of the schedule: the weekday, date and hours, then its topics with their minutes
  * (tinted by their covered state) and a practice test placed on it. Today is highlighted; a past day
- * is muted and shows the minutes studied on it when known (owner, 2026-11-16: nothing is late, so
- * no "short" marks).
+ * is muted and shows what was actually studied on it, the topics worked on and the minutes, when
+ * known (owner, 2026-12-16), in place of the plan; nothing is late, so no "short" marks (2026-11-16).
  */
 function ScheduleDay({ day, topicName, covered }: { day: CramPlanDay; topicName: (id: string) => string; covered: (id: string) => CramCovered }) {
   const frame = day.today ? "bg-wisteria/15 ring-wisteria" : day.past ? "bg-parchment ring-alice-deep opacity-60" : "bg-parchment ring-alice-deep";
   const mark = !day.past || day.spentMinutes === null ? null : `Studied ${minutesText(day.spentMinutes)}`;
+  // A past day shows what happened when it's known, not what the plan would have had.
+  const actual = day.past && day.studied !== null;
+  const shown: Array<{ topicId: string; minutes: number | null }> = actual ? (day.studied ?? []) : day.topics;
   return (
     <li
       className={`flex w-[128px] shrink-0 flex-col gap-[6px] rounded-[14px] px-[10px] py-[8px] ring-2 ring-inset ${frame}`}
@@ -690,25 +693,25 @@ function ScheduleDay({ day, topicName, covered }: { day: CramPlanDay; topicName:
           Practice test · {day.mock.minutes} min
         </p>
       )}
-      {day.topics.length > 0 ? (
-        <ul className="flex flex-col gap-[4px]">
-          {day.topics.slice(0, 4).map((t) => {
+      {shown.length > 0 ? (
+        <ul className="flex flex-col gap-[4px]" data-part={actual ? "cram-day-studied" : undefined}>
+          {shown.slice(0, 4).map((t) => {
             const state = covered(t.topicId);
             return (
               <li key={t.topicId} className={`rounded-[8px] px-[6px] py-[3px] text-[12px] font-semibold leading-tight ${state === "done" ? "bg-wisteria/25 text-prussian" : state === "in-progress" ? "bg-periwinkle/40 text-prussian" : "bg-alice text-prussian"}`} data-part="cram-day-topic" data-topic={t.topicId} data-covered={state}>
                 <span className="line-clamp-2 block">{topicName(t.topicId)}</span>
-                <span className="text-wisteria-deep">{t.minutes} min</span>
+                {t.minutes !== null && <span className="text-wisteria-deep">{actual ? "about " : ""}{t.minutes} min</span>}
               </li>
             );
           })}
-          {day.topics.length > 4 && (
+          {shown.length > 4 && (
             <li className="px-[6px] text-[12px] font-semibold text-wisteria-deep" data-part="cram-day-more">
-              +{day.topics.length - 4} more
+              +{shown.length - 4} more
             </li>
           )}
         </ul>
       ) : (
-        <p className="text-[12px] font-medium text-wisteria-deep">{day.hours > 0 ? "Nothing planned" : ""}</p>
+        <p className="text-[12px] font-medium text-wisteria-deep">{actual ? "No topics worked on" : day.hours > 0 ? "Nothing planned" : ""}</p>
       )}
       {mark && (
         <p className="mt-auto text-[12px] font-bold text-wisteria-deep" data-part="cram-day-col-mark">
