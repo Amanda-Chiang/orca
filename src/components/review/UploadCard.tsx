@@ -69,14 +69,14 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "
 /**
  * One upload's job: building (live progress), waiting (why), queued, failed (why), or done (what it
  * added and what was left out). An unfinished one follows its run on the server. `focused` is the
- * upload the page was opened for (`?run=`): the page already follows it (one Realtime channel per
+ * upload the page was opened for (`?run=`): the page already follows it (one poll per
  * run), and its parts keep the names the browser tests use.
  */
 /** `askFeedback`: the one built card on the page that may ask how the upload came out (owner, 2026-11-25). */
 export function UploadCard({ run: stored, material, focused = false, openSlides = false, askFeedback = false }: { run: PipelineRun; material: Material | undefined; focused?: boolean; openSlides?: boolean; askFeedback?: boolean }) {
   // Only an unfinished run is followed (a finished one won't change), and never twice.
-  // After Try again, Stop, Pause or Resume the card follows its run live (Realtime, with a poll as
-  // backstop) and shows each change as it lands (owner, 2026-11-24), instead of waiting for the store's
+  // After Try again, Stop, Pause or Resume the card follows its run live (polled every 5 s)
+  // and shows each change as it lands (owner, 2026-11-24), instead of waiting for the store's
   // full reload: Retrying… → Queued → Building → Added.
   const [follow, setFollow] = useState(false);
   const { run: live } = useRun(focused || (!follow && isFinished(stored)) ? null : stored.id);

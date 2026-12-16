@@ -15,7 +15,7 @@ import { useActiveTip } from "@/components/onboarding/active-tip";
 
 /** How long a toast stays when the pointer isn't on it. */
 const TOAST_MS = 5_000;
-/** How often unfinished uploads are read again, in case a Realtime message was missed. */
+/** How often unfinished uploads are read again. */
 const POLL_MS = 20_000;
 
 type Finished = { runId: string; ok: boolean; name: string | null };
@@ -26,12 +26,12 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
  * A toast when an upload finishes (owner, 2026-11-08): any of the student's uploads that finishes
- * while Orca is open (bulk uploads, Canvas imports and other devices too), done or failed. Uploads of
+ * while Orca is open (bulk uploads, Canvas imports and other devices too, once the store has them), done or failed. Uploads of
  * one course that finish while its toast is up share it ("3 uploads finished in DS"). Tapping it opens
  * the course's Uploads tab: one upload's card pinned, with "Which slides were hard?" open when it
  * was built (`?run=…&slides=1`); several, the tab itself. Nothing shows while the student is already
- * on that course's uploads. A finish is noticed from Realtime (as `FlagTopUpWatcher` does for
- * top-ups) or when an upload this tab saw unfinished turns up finished in the store; finished runs
+ * on that course's uploads. A finish is noticed by polling the unfinished uploads the store
+ * knows, or when an upload this tab saw unfinished turns up finished in the store; finished runs
  * the store loaded as finished are history and never toast.
  */
 export function UploadToasts() {
@@ -85,34 +85,8 @@ export function UploadToasts() {
     }
   }, [runs, announce]);
 
-  // Realtime: an upload finished (the store then reads what it built, and the effect above toasts it).
-  // Once subscribed, the building uploads are read once: one that finished between the store's load
-  // and the subscription sent its message before anyone listened (as `useRun` does for one run).
-  useEffect(() => {
-    const db = browserSupabase();
-    const catchUp = async () => {
-      const ids = runsRef.current.filter((r) => isUpload(r) && !isFinished(r) && r.status !== "paused").map((r) => r.id);
-      if (!ids.length) return;
-      const { data } = await db.from("pipeline_runs").select("id, status, structure_committed_at").in("id", ids);
-      if (data?.some((r) => r.status === "done" || r.status === "failed" || (r.structure_committed_at && !runsRef.current.find((stored) => stored.id === r.id)?.structureCommittedAt))) void refresh();
-    };
-    const channel = db
-      .channel("uploads-finished")
-      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "pipeline_runs", filter: "kind=eq.upload" }, (payload) => {
-        const row = payload.new as { id?: string; status?: string; structure_committed_at?: string | null };
-        if (row.structure_committed_at && !runsRef.current.find((r) => r.id === row.id)?.structureCommittedAt) void refresh();
-        if (!row.id || (row.status !== "done" && row.status !== "failed") || toldFinished.current.has(row.id)) return;
-        if (isFinished(runsRef.current.find((r) => r.id === row.id))) return;
-        toldFinished.current.add(row.id);
-        void refresh();
-      })
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") void catchUp();
-      });
-    return () => void db.removeChannel(channel);
-  }, [refresh]);
-
-  // Backstop: while uploads are building, read their status now and then.
+  // While uploads are building, read their status now and then (no Realtime since 2026-12-15: its
+  // change feed starved the production database).
   const building = runs.filter((r) => isUpload(r) && (r.status === "queued" || r.status === "running" || r.status === "waiting")).map((r) => r.id);
   const buildingKey = building.join(",");
   useEffect(() => {
