@@ -1263,7 +1263,7 @@ isOneToOne: false
 { Args: { "accumulator": Json,"expected_version": number,"objective": string,"owner": string,"rules_version": number }; Returns: boolean
                            },
 "save_structure":
-{ Args: { "course": string,"rows": Json }; Returns: undefined
+{ Args: { "course": string,"revision"?: number,"rows": Json }; Returns: undefined
                            },
 "save_structure_rows":
 { Args: { "course": string,"rows": Json }; Returns: undefined

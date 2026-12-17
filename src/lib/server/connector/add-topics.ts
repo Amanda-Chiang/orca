@@ -18,6 +18,7 @@ import { pendingReview } from "@/lib/course/review";
 import { findQuote } from "@/lib/material/quote";
 import { planWeakSpots, type WeakSpotInput } from "@/lib/course/weak-spots";
 import type { MaterialType } from "@/lib/data";
+import { withFreshStructure } from "@/lib/jobs/jobs";
 import { supabaseJobStore } from "@/lib/server/job-store";
 import { logEvent } from "@/lib/server/log";
 import { isEmpty, structureRows } from "@/lib/supabase/app-rows";
@@ -32,7 +33,13 @@ export const DUPLICATES_NOTE =
   "(don't add it; use that one, e.g. its topicId), the same as a rejected match (the student deleted it: drop it), or new " +
   "(send it again with notDuplicateOf listing the matches' ids).";
 
-export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: string, topics: ChatTopic[]): Promise<AddTopicsResult | { error: string; code?: string }> {
+/** Planned against the course as read and saved against that read; another writer in between (another call, an upload's commit) means a fresh read and plan, so an exact name made meanwhile is reused, not made twice. */
+export function addTopics(db: OrcaSupabase, ownerId: string, courseId: string, topics: ChatTopic[]): Promise<AddTopicsResult | { error: string; code?: string }> {
+  return withFreshStructure(() => addTopicsOnce(db, ownerId, courseId, topics),
+  (n) => logEvent("warn", "connector.structure-retry", { source: "connector", provider: "connector", userId: ownerId, courseId, reason: "structure-changed", data: { tool: "add_topics", attempt: n } }));
+}
+
+async function addTopicsOnce(db: OrcaSupabase, ownerId: string, courseId: string, topics: ChatTopic[]): Promise<AddTopicsResult | { error: string; code?: string }> {
   const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
   const refuse = (reason: string, error: string, ids: { materialId?: string } = {}) => {
     logEvent("warn", "connector.add-topics", { ...logged, reason, ...(ids.materialId ? { ids } : {}), data: {} });
@@ -94,7 +101,7 @@ export async function addTopics(db: OrcaSupabase, ownerId: string, courseId: str
   );
   const { after, outcomes } = planWeakSpots(before, spots, randomUUID);
   const rows = structureRows(before, { ...before, topics: after.topics, objectives: after.objectives });
-  if (!isEmpty(rows)) await store.save(courseId, rows);
+  if (!isEmpty(rows)) await store.save(courseId, rows, loaded.revision);
 
   const topicName = new Map(after.topics.map((t) => [t.id, t.name]));
   let i = 0;

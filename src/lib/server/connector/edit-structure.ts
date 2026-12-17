@@ -12,6 +12,7 @@ import { checkToken, confirmToken, structureState } from "@/lib/connector/confir
 import type { EditResult } from "@/lib/connector/mcp";
 import { pendingReview } from "@/lib/course/review";
 import { applyTopicEdits, type TopicEdit } from "@/lib/course/topic-edits";
+import { withFreshStructure } from "@/lib/jobs/jobs";
 import { supabaseJobStore } from "@/lib/server/job-store";
 import { logEvent } from "@/lib/server/log";
 import { serverSupabaseEnv } from "@/lib/supabase/env";
@@ -27,7 +28,13 @@ export const PREVIEW_NOTE =
   "Nothing has changed yet. Tell the student exactly these changes and ask whether to make them. Only after they say yes, " +
   "call again with the same changes and this confirmToken. If they change their mind, send the new changes without a token for a new preview.";
 
-export async function editStructure(db: OrcaSupabase, ownerId: string, courseId: string, kind: "topics" | "objectives", edits: TopicEdit[], token?: string): Promise<EditResult | { error: string; code: string }> {
+/** Saved against the course as read (see addTopics); a retry reads the course again, so a token from a preview of the course before the other write is refused, as the token says. */
+export function editStructure(db: OrcaSupabase, ownerId: string, courseId: string, kind: "topics" | "objectives", edits: TopicEdit[], token?: string): Promise<EditResult | { error: string; code: string }> {
+  return withFreshStructure(() => editStructureOnce(db, ownerId, courseId, kind, edits, token),
+  (n) => logEvent("warn", "connector.structure-retry", { source: "connector", provider: "connector", userId: ownerId, courseId, reason: "structure-changed", data: { tool: kind === "topics" ? "edit_topics" : "edit_objectives", attempt: n } }));
+}
+
+async function editStructureOnce(db: OrcaSupabase, ownerId: string, courseId: string, kind: "topics" | "objectives", edits: TopicEdit[], token?: string): Promise<EditResult | { error: string; code: string }> {
   const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
   const actions = edits.map((e) => e.action).join(",");
   const store = supabaseJobStore(db, ownerId);
@@ -61,7 +68,7 @@ export async function editStructure(db: OrcaSupabase, ownerId: string, courseId:
   }
   const rows = structureRows(before, { ...before, ...out.after });
   // Confirming what's already confirmed changes no row: nothing to save.
-  if (!isEmpty(rows)) await store.save(courseId, rows);
+  if (!isEmpty(rows)) await store.save(courseId, rows, loaded.revision);
   logEvent("info", "connector.edit-structure", { ...logged, data: { kind, actions, phase: "apply" } });
   return { done: out.done, toReview: pendingReview(out.after.topics, out.after.objectives).count };
 }

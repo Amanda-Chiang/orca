@@ -702,6 +702,12 @@ async function reviewAndTimer(A: Student, link: string, courseId: string) {
   check("add_topics flags nothing and writes no questions", (await rows(`evidence_events?objective_id=in.(${madeIds.join(",")})&select=id`)).length === 0 && (await rows(`questions?objective_id=in.(${madeIds.join(",")})&select=id`)).length === 0, "");
   const again = await tool(link, "add_topics", { courseId, topics: [{ newTopic: { name: "Flip-flops", summary: "Storing one bit." }, objectives: [{ name: "Trace a D flip-flop's output over a clock" }] }] });
   check("add_topics again reuses what's there instead of duplicating", !again.isError && again.value.topics[0].objectives[0].status === "existing" && (await rows(`topics?course_id=eq.${courseId}&name=eq.Flip-flops&select=id`)).length === 1, again.value);
+  // The same call twice at once (a client's retry, or two calls in parallel): each read the course before
+  // the other saved, so without the revision check both made it (exact duplicates in one topic, 2026-12-16).
+  const sendSame = () => tool(link, "add_topics", { courseId, topics: [{ topicId: madeTopic.topicId, objectives: [{ name: "Explain how a clock edge triggers a flip-flop" }] }] });
+  const pair = await Promise.all([sendSame(), sendSame(), sendSame()]);
+  const twins = await rows<{ id: string }>(`objectives?course_id=eq.${courseId}&name=eq.${encodeURIComponent("Explain how a clock edge triggers a flip-flop")}&select=id`);
+  check("add_topics sent three times at once makes the objective once; the others reuse it", pair.every((r) => !r.isError) && twins.length === 1 && pair.every((r) => r.value.topics[0].objectives[0].objectiveId === twins[0]?.id), { replies: pair.map((r) => r.value), twins });
   // Close but not the same name: held back for Claude to judge, as an upload's reconcile call would be asked.
   const close = await tool(link, "add_topics", { courseId, topics: [
     { newTopic: { name: "Flip-flop basics", summary: "Storing one bit." }, objectives: [{ name: "Name a flip-flop's inputs" }] },
