@@ -31,6 +31,40 @@ export interface LoadedCourse {
   notes: OrcaNotes | null;
   /** How the student marks confusion in their notes, screened; null when they haven't said (or it was refused). */
   markers: string | null;
+  /**
+   * `courses.structure_revision`, read before the structure: hand it back to `save` to refuse the save
+   * when another writer changed the topics or objectives since (StructureChanged). Absent from stores
+   * that don't track it (the tests' in-memory ones).
+   */
+  revision?: number;
+}
+
+/** A save named the revision it planned against and the course's topics or objectives had changed since (save_structure's 40001). */
+export class StructureChanged extends Error {
+  constructor() {
+    super("The course's topics or objectives changed while this was being saved.");
+    this.name = "StructureChanged";
+  }
+}
+
+/** How many times a read-plan-save is tried when another writer keeps changing the course in between. */
+export const STRUCTURE_TRIES = 3;
+
+/**
+ * Read the course, plan and save (`attempt`), again from a fresh read when the save finds the course
+ * changed since that read. Two writers that read the same course at once then can't both make the same
+ * objective: the second plans against what the first saved and reuses it. `attempt` must only write
+ * through the save that can throw StructureChanged, so a refused attempt has written nothing.
+ */
+export async function withFreshStructure<T>(attempt: () => Promise<T>, onRetry: (n: number) => void = () => {}): Promise<T> {
+  for (let n = 1; ; n++) {
+    try {
+      return await attempt();
+    } catch (e) {
+      if (!(e instanceof StructureChanged) || n >= STRUCTURE_TRIES) throw e;
+      onRetry(n);
+    }
+  }
 }
 
 /** Everything a job reads and writes, for one student (every method is scoped to them). */
@@ -65,8 +99,11 @@ export interface JobStore {
   recordFlags(courseId: string, events: ConfusionEvent[]): Promise<{ recorded: number; failed: Array<{ id: string; message: string }> }>;
   /** Add to a finished run's left-out list (what couldn't be done after its save). */
   noteDropped(runId: string, items: PipelineRun["dropped"]): Promise<void>;
-  /** save_structure for the course: the rows that changed and the finished run, in one transaction. */
-  save(courseId: string, rows: StructureRows): Promise<void>;
+  /**
+   * save_structure for the course: the rows that changed and the finished run, in one transaction. With
+   * `revision` (LoadedCourse's), throws StructureChanged and writes nothing when the course changed since.
+   */
+  save(courseId: string, rows: StructureRows, revision?: number): Promise<void>;
 }
 
 export interface JobDeps {

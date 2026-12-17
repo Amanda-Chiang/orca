@@ -4,7 +4,7 @@
  * carried in the job's payload, never anything the browser sent.
  */
 import type { Material, MaterialPages, PipelineRun } from "@/lib/data";
-import type { JobStore, LoadedCourse, WaitingProgress } from "@/lib/jobs/jobs";
+import { type JobStore, type LoadedCourse, StructureChanged, type WaitingProgress } from "@/lib/jobs/jobs";
 import { LIMITS } from "@/lib/limits";
 import { fileQuestions, withCurrentTopics } from "@/lib/mastery/catalogue";
 import { checkBudget } from "@/lib/server/usage";
@@ -76,7 +76,8 @@ export function supabaseJobStore(db: OrcaSupabase, ownerId: string): JobStore {
     },
 
     async course(courseId): Promise<LoadedCourse | null> {
-      const { data: course, error } = await db.from("courses").select("id, name, short, orca_notes").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
+      // The revision first: a write landing during the reads below then makes a save with it refuse, never pass.
+      const { data: course, error } = await db.from("courses").select("id, name, short, orca_notes, structure_revision").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
       if (error) throw new Error(`Couldn't read the course: ${error.message}`);
       if (!course) return null;
       const { data: profile, error: profileError } = await db.from("profiles").select("orca_notes, marker_notes").eq("owner_id", ownerId).single();
@@ -104,7 +105,7 @@ export function supabaseJobStore(db: OrcaSupabase, ownerId: string): JobStore {
         bank,
         relations: relations.map(relationFromRow),
       };
-      return { course: { id: course.id, name: course.name, short: course.short, topics: structure.topics }, structure, notes, markers: markers.ok ? markers.text : null };
+      return { course: { id: course.id, name: course.name, short: course.short, topics: structure.topics }, structure, notes, markers: markers.ok ? markers.text : null, revision: course.structure_revision };
     },
 
     async materials(courseId): Promise<Material[]> {
@@ -193,7 +194,7 @@ export function supabaseJobStore(db: OrcaSupabase, ownerId: string): JobStore {
       );
     },
 
-    async save(courseId, rows) {
+    async save(courseId, rows, revision) {
       // save_structure takes the owner from the course row; check it's this student's first.
       const { data, error } = await db.from("courses").select("id").eq("owner_id", ownerId).eq("id", courseId).is("deleted_at", null).maybeSingle();
       if (error) throw new Error(`Couldn't read the course: ${error.message}`);
@@ -205,7 +206,9 @@ export function supabaseJobStore(db: OrcaSupabase, ownerId: string): JobStore {
         if (readError) throw new Error(`Couldn't read the run: ${readError.message}`);
         if (live?.status !== "running") throw new Error(`the run was ${live?.status === "failed" ? "stopped" : (live?.status ?? "removed")} before its work could be saved`);
       }
-      check("save the course", await db.rpc("save_structure", { course: courseId, rows: rows as unknown as Json }));
+      const saved = await db.rpc("save_structure", { course: courseId, rows: rows as unknown as Json, ...(revision !== undefined ? { revision } : {}) });
+      if (saved.error?.code === "40001") throw new StructureChanged();
+      check("save the course", saved);
     },
   };
 }

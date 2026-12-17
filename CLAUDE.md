@@ -622,7 +622,7 @@ model), `docs/TO-DISCUSS.md` (open questions). In short:
   Storage bucket, the `thumbnails` bucket (slide previews drawn while an upload is processed, read by
   "Which slides were hard?"; `src/lib/server/thumbnails.ts`, 2026-11-24), `save_structure`, the `objective_state` snapshots with `record_evidence`,
   `save_snapshot` and their stale-mark triggers, and the consistent reads `course_structure` and
-  `my_data`) and the pgTAP tests; generated types are in
+  `my_data`) (since 2026-12-17 `save_structure` also takes the `courses.structure_revision` its caller read and refuses with 40001 once the topics or objectives changed since; the connector's add_topics, add_weak_spots and edit_* tools plan again from a fresh read, `withFreshStructure` in `src/lib/jobs/jobs.ts`, so two calls at once can't both make the same objective; the browser's saves don't send one yet) and the pgTAP tests; generated types are in
   `src/lib/supabase/database.types.ts`; env variables are listed in `.env.example`. Every table is
   owner-only under RLS, children reference parents with the owner or course in the key, and the
   browser can't write evidence or snapshots: only `POST /api/evidence` does, with the service
