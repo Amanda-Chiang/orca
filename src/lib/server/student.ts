@@ -74,7 +74,7 @@ export async function forStudent(request: Request, a: RouteLog | Handler, b?: Ha
     if (error instanceof PipelineDeferred) {
       log.set({ reason: `deferred-${error.reason}` });
       log.end(429);
-      return Response.json({ error: error.message, retryAfterSeconds: error.reason === "capacity" || error.reason === "held" ? 5 : 60 }, { status: 429, headers: { ...NO_STORE, "retry-after": error.reason === "capacity" || error.reason === "held" ? "5" : "60" } });
+      return Response.json({ error: error.message, retryAfterSeconds: ["capacity", "held", "busy"].includes(error.reason) ? 5 : 60 }, { status: 429, headers: { ...NO_STORE, "retry-after": ["capacity", "held", "busy"].includes(error.reason) ? "5" : "60" } });
     }
     log.fail(error);
     log.end(500);
