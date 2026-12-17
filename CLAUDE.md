@@ -210,6 +210,10 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   before the chat and now, what it added and changed (labelled), timer minutes; every read pages past PostgREST's 1,000
   rows and the rest is counted into `more`. The `study-session-recap` prompt asks for it. `session_id` stays
   `connector:<day>` because the mastery rules read it. Assumptions in `docs/TO-DISCUSS.md`.
+- **"ORCA" in a chat** (2026-12-15, owner; connector v0.13, no migration): a student who writes ORCA in a Claude or ChatGPT
+  chat has Claude flag what they were unsure of there as checks (`flag_check`, not struggled; `add_weak_spots` for what no
+  objective covers), then reply with what was saved, one hint said a new way, and an offer to explain or practise. One
+  paragraph of `INSTRUCTIONS`; dry-run on an AVL-tree chat before it was written.
 - **Since 2026-12-13: courses built by the chat, and confirmed edits** (owner; connector v0.12 (v0.11 is main's record_assessment), twenty-seven tools,
   migration `20261214110000`). **Orca's model builds nothing from material added in the chat:** `add_material` (text or pages) stores the
   material and its pages and starts no upload job (`addTextMaterial` `build: false`); its reply tells Claude to build.

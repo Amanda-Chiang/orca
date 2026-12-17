@@ -10,7 +10,7 @@ Orca maps class material into learning objectives, finds weak spots, and schedul
 | --- | --- | --- |
 | Courses and material | Build each class | Create or import a course; add files, folders, links, text, or AI chats. |
 | Topics and objectives | Check extracted skills | Uploads & review: confirm, rename, merge, or reject. Objectives describe what you can do. |
-| Weak spots | Focus practice | Flag hard slides, topics, objectives, homework confusion, or handwritten marks; missed answers also flag weaknesses. |
+| Weak spots | Focus practice | Flag hard slides, topics, objectives, homework confusion, or handwritten marks; missed answers also flag weaknesses. In a Claude or ChatGPT chat, say "ORCA" to save what you didn't get as checks. |
 | Quick reviews and dives | Retain and deepen skills | Due today offers spaced reviews; open a topic for harder questions at your chosen length. |
 | Knowledge Atlas | Understand connections | Explore topic relationships and prerequisites; hover links for explanations, open nodes for practice. |
 | Path and List | Choose what to study | Path shows the trail; List shows weak-topic status. Mark mastered or needing review, or open History. |

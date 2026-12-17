@@ -277,7 +277,8 @@ test("notifications get 202 and no body; ping and tools/list answer", async () =
     assert.ok(t.description.length > 80, `${t.name} explains when to use it`);
     assert.equal(t.inputSchema.type, "object");
   }
-  assert.equal(SERVER_INFO.version, "0.12");
+  assert.equal(SERVER_INFO.version, "0.13");
+  assert.match(INSTRUCTIONS, /ORCA: when the student writes ORCA/, "the ORCA word saves the chat's weak spots as checks");
   const help = TOOLS.find((t) => t.name === "orca_help")!;
   assert.equal(help.annotations.readOnlyHint, true);
   const guide = await readFile(new URL("../../docs/FEATURE-MAP.md", import.meta.url), "utf8");

@@ -37,7 +37,7 @@ import { CHAT_ID_PROPERTY, chatGate, resolveChat, type ChatClient, type ChatHow,
 
 export const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
-export const SERVER_INFO = { name: "orca", version: "0.12" } as const;
+export const SERVER_INFO = { name: "orca", version: "0.13" } as const;
 
 /** The one prompt Orca offers: a recap of this chat's study session, through chat_recap. */
 export const RECAP_PROMPT = { name: "study-session-recap", description: "Recap this chat's study session from Orca: weak spots, mastery changes and what changed." } as const;
@@ -108,7 +108,14 @@ export const INSTRUCTIONS =
   "Then, as the work goes: record the student's actual attempts (check_answer, record_answer, log_evidence) and assess what they demonstrated with record_assessment (its guide says how); flag_check the objectives touched (asked about means to be " +
   "checked, not weak); a weak spot with no objective in course_state goes to add_weak_spots, on your own (don't ask the student first; " +
   "Orca puts it in review for them; say in one line what you added; then write about 2 questions for each new one with add_questions, since no material in Orca teaches it); lost, or the same question twice, is a miss (log_evidence); a problem the student " +
-  "worked themselves is log_evidence work, right or wrong. Solutions or notes you write for them are not " +
+  "worked themselves is log_evidence work, right or wrong. " +
+  "ORCA: when the student writes ORCA as a word on its own (any case: 'ORCA, I still don't get this', 'orca save this'), they are telling Orca that what this chat covered " +
+  "is something they didn't fully get. Look back over the chat for what they were unsure of (what they asked about more than once, steps they got wrong, what they said they " +
+  "don't get) and leave out what they clearly got. flag_check the matching objectives as checks (not struggled; read course_state detail full if you don't have them), and " +
+  "send what no objective covers to add_weak_spots. Don't ask first. Then reply in a few short lines: what you saved, in plain words, and that Orca will check each with a " +
+  "question; one short hint on the part they're stuck on, said a new way rather than repeating what you already said; and a one-line offer to walk through it fully or give a " +
+  "practice question. No worked example unless they ask. " +
+  "Solutions or notes you write for them are not " +
   "their work: flag_check what they cover, and record nothing as answered. After teaching something new or after a miss, offer one next step when the evidence leaves a gap (never another check after sufficient proof), a quick check " +
   "from the bank (next_questions for that topic) or a practice problem of that kind (log_problem on a " +
   "mapped exam, else log_evidence), but not mid-problem and not while a cram plan runs, since the plan " +
