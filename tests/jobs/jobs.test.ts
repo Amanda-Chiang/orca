@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { FlaggedQuestion, Material, MaterialPages, Objective, PipelineRun, QuizQuestion, Topic } from "../../src/lib/data.ts";
-import { type JobStore, deepReview, processMaterial, topUp } from "../../src/lib/jobs/jobs.ts";
+import { type JobStore, STRUCTURE_TRIES, StructureChanged, deepReview, processMaterial, topUp, withFreshStructure } from "../../src/lib/jobs/jobs.ts";
 import type { CallStep, Progress } from "../../src/lib/pipeline/run.ts";
 import type { StepInput } from "../../src/lib/pipeline/schemas.ts";
 import type { StructureRows, StructureState } from "../../src/lib/supabase/app-rows.ts";
@@ -399,4 +399,24 @@ test("the course's Notes for Orca reach the upload's writing calls (generate's i
     assert.ok(calls.length > 0, step);
     for (const c of calls) assert.deepEqual(c.notes, notes, step);
   }
+});
+
+test("withFreshStructure reads and plans again when the save finds the course changed, at most STRUCTURE_TRIES times", async () => {
+  let calls = 0;
+  const retried: number[] = [];
+  const result = await withFreshStructure(async () => {
+    calls += 1;
+    if (calls < 3) throw new StructureChanged();
+    return "saved";
+  }, (n) => retried.push(n));
+  assert.equal(result, "saved");
+  assert.deepEqual(retried, [1, 2], "each refused save is logged with its attempt");
+
+  let always = 0;
+  await assert.rejects(withFreshStructure(async () => { always += 1; throw new StructureChanged(); }), StructureChanged);
+  assert.equal(always, STRUCTURE_TRIES, "gives up after the last try, with the same error");
+
+  let other = 0;
+  await assert.rejects(withFreshStructure(async () => { other += 1; throw new Error("database down"); }), /database down/);
+  assert.equal(other, 1, "any other failure isn't retried");
 });

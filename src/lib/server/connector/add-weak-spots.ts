@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { AddWeakSpotsResult, FlagCheckResult } from "@/lib/connector/mcp";
 import type { FlagStrength } from "@/lib/mastery/types";
 import { planWeakSpots, type WeakSpotInput } from "@/lib/course/weak-spots";
+import { withFreshStructure } from "@/lib/jobs/jobs";
 import { supabaseJobStore } from "@/lib/server/job-store";
 import { logEvent } from "@/lib/server/log";
 import { structureRows } from "@/lib/supabase/app-rows";
@@ -17,7 +18,13 @@ import type { OrcaSupabase } from "@/lib/supabase/server";
 
 type Flag = (courseId: string, objectiveIds: string[], said: string, strength: FlagStrength) => Promise<FlagCheckResult | { error: string }>;
 
-export async function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: string, spots: Array<WeakSpotInput & { said: string }>, strength: FlagStrength, flag: Flag): Promise<AddWeakSpotsResult | { error: string }> {
+/** Saved against the course as read (see addTopics); the flags come after the save, so a retried attempt has flagged nothing. */
+export function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: string, spots: Array<WeakSpotInput & { said: string }>, strength: FlagStrength, flag: Flag): Promise<AddWeakSpotsResult | { error: string }> {
+  return withFreshStructure(() => addWeakSpotsOnce(db, ownerId, courseId, spots, strength, flag),
+  (n) => logEvent("warn", "connector.structure-retry", { source: "connector", provider: "connector", userId: ownerId, courseId, reason: "structure-changed", data: { tool: "add_weak_spots", attempt: n } }));
+}
+
+async function addWeakSpotsOnce(db: OrcaSupabase, ownerId: string, courseId: string, spots: Array<WeakSpotInput & { said: string }>, strength: FlagStrength, flag: Flag): Promise<AddWeakSpotsResult | { error: string }> {
   const store = supabaseJobStore(db, ownerId);
   const loaded = await store.course(courseId);
   if (!loaded) return { error: "No such course." };
@@ -27,7 +34,7 @@ export async function addWeakSpots(db: OrcaSupabase, ownerId: string, courseId: 
   const logged = { source: "connector", provider: "connector", userId: ownerId, courseId } as const;
 
   if (created > 0) {
-    await store.save(courseId, structureRows(before, { ...before, topics: after.topics, objectives: after.objectives }));
+    await store.save(courseId, structureRows(before, { ...before, topics: after.topics, objectives: after.objectives }), loaded.revision);
   }
 
   // Flag each spot that has an objective now, with what the student said about it: one flag call per

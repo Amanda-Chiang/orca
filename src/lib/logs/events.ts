@@ -121,6 +121,8 @@ export interface EventData {
   "connector.add-questions": { sent: number; added?: number; refused?: number };
   "connector.add-topics": { topics?: number; created?: number; existing?: number; refused?: number; held?: number; anchored?: number; quoted?: number };
   "connector.feedback": { rating: "up" | "down" | null; chars: number };
+  // A structure save found the course changed since it was read (40001) and planned again; reason "structure-changed".
+  "connector.structure-retry": { tool: "add_topics" | "add_weak_spots" | "edit_topics" | "edit_objectives"; attempt: number };
   "connector.weak-spots": { created: number; newTopics?: number; existing?: number; refused?: number; flagErrors?: number; today?: number };
   "calendar-feed.fetch": Record<string, never>;
   "calendar-feed.fail": Record<string, never>;
