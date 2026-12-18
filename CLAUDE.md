@@ -420,8 +420,10 @@ own courses (Data Structures, Fundamentals of Computer Systems) on the hosted pr
   `/api/google/picker-token`) and `POST /api/materials/google-drive` downloads each pick (Google formats as PDF)
   through `addFetchedFile` (`src/lib/server/fetched-file.ts`, shared with share links). Env vars and the Google Cloud
   steps: `docs/SETUP-HOSTED.md` §11. Not tested against Google itself in CI.
-- **Two hosted Supabase projects.** Production is `fbbimuspcsytjhbqlzzc` (the live site's; its
-  keys are Vercel's Production env vars). `mtztzsxgcopohlokragm` is a second hosted project Amanda
+- **Two hosted Supabase projects.** Production is `orsowfuojejxhyukqihy` (the live site's since
+  2026-12-16, free plan; its keys are Vercel's and Trigger.dev's Production env vars). The old production
+  project `fbbimuspcsytjhbqlzzc` stopped serving its API on 2026-12-15 (Realtime's change feed
+  starved it) and was copied whole into the new one; it is kept untouched as a fallback. `mtztzsxgcopohlokragm` is a second hosted project Amanda
   uses for development. `.env` may point at either (it has pointed at each at different times):
   check `NEXT_PUBLIC_SUPABASE_URL` before anything that reads or writes hosted data. The Supabase
   CLI doesn't read `.env`: `db push` and `--linked` commands go to the project in
